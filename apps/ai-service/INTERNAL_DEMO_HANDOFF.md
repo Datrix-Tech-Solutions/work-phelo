@@ -157,12 +157,10 @@ including benign paraphrases.
 - `Who can read my demo conversation?`
 
 Catalog version `workphelo-product-guidance-v1` assigns a stable ID to each
-question and answer. All entries are pending Product review and their approval
-metadata has empty approver and timestamp fields. Review the copy before
-authorizing any human demo. Future external inference requires separately
-approved entries and provider authorization. The local mock receives the matched
-server-owned question as its only message. Historical conversation messages are
-excluded from generation.
+question and answer. All four entries are pending in the Product approval
+manifest. Review the copy before authorizing any human demo. The isolated local
+mock receives the matched server-owned question as its only message. The
+separate external disclosure policy is described below.
 
 The screen applies after committed receipt resolution. Exact retries use the
 original key and content and can return a still-live committed result even if its
@@ -249,6 +247,64 @@ CI's disposable resource runner also executes all 18 demo integration scenarios
 and rejects silent skips, alongside real PostgreSQL/Redis safeguard coverage.
 
 ## Separate real-LLM approval gate
+
+The checked-in `src/inference/product-guidance-approvals.ts` manifest carries one
+record for each entry in the active catalog and purpose
+`external-product-guidance`. The record keys are catalog version, entry ID and
+purpose. `contentSha256` is the lowercase SHA-256 hex of the UTF-8 bytes produced
+by `JSON.stringify` on this fixed-order array, with the exact catalog text and
+no normalization.
+
+```text
+["workphelo.product-guidance.approval.v1", catalogVersion, entryId, question, answer, purpose]
+```
+
+Each decision history starts at `pending`. An authorized Product reviewer can
+approve or reject. Approval requires a reviewer account ID, decision timestamp,
+the digest attested to in the review (`reviewedContentSha256`), explicit expiry
+and a link to the review. Rejection requires the same decision evidence without
+expiry. An authorized Product reviewer or designated security revoker can
+append a `revoked` decision after approval using their own account ID, decision
+timestamp, attested digest and review link. Keep the original approval in the
+history. Rejection and revocation are terminal for the tuple. Any edit to
+published catalog content or reconsideration after a terminal decision needs a
+new catalog version and fresh review, including entries carried over unchanged.
+
+Use the reviewer's stable numeric GitHub account ID and a direct review link
+on a WorkPhelo PR (`/pull/<number>#pullrequestreview-<number>`). The linked
+Product review must explicitly attest to the exact catalog version, entry ID,
+digest and purpose, with approval expiry. An independent merge reviewer checks
+the review author against the authorized Product reviewer roster, confirms the
+ID and timestamp, compares the attested tuple and expiry to the manifest, and
+checks the exact question and answer against the digest. Apply the same
+attribution check to rejection or revocation. A populated field, Git commit,
+passing CI result, or URL shape alone cannot establish approval. The runtime
+builder checks the checked-in evidence structure and content binding. The
+independent review establishes authority and provenance.
+
+Use UTC timestamps in canonical `YYYY-MM-DDTHH:mm:ss.sssZ` form. Decision
+timestamps cannot be in the future. A revocation must be later than the
+approval. Approval expiry must be later than approval, and authorization ends
+at the exact expiry timestamp.
+
+The unwired `buildApprovedGuidanceInput` helper accepts a single exact
+question as a selector and emits only the server-owned catalog question and
+answer when the full manifest is valid and the chosen approval is current.
+Missing, stale, ambiguous, malformed or conflicting records deny disclosure.
+The helper accepts no provider messages, conversation history, tenant records,
+browser metadata or secrets. The mock-only `InferenceProvider` and its token
+remain local. A future external adapter must call the builder at the actual
+outbound boundary, immediately before submission, and serialize only its
+successful result. TypeScript types alone cannot enforce this boundary. The
+selector must originate with the verified current append after the existing
+checks and committed-receipt resolution.
+
+Revocation, expiry and catalog retirement govern new external submissions.
+Valid committed retries still return the exact stored result through the
+existing receipt path. An older deployment may continue using its bundled
+approval state until every serving instance receives a revocation. Before
+activating external inference, require emergency outbound disablement and a
+rollback control that prevents restoring revoked approvals.
 
 Before any external model: approve provider terms, data location/retention/training
 policy and credentials; approve a versioned product-guidance corpus and a fail-closed
