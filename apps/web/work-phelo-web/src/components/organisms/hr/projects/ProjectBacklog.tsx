@@ -1,12 +1,13 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { ChevronRight, Search, Timer } from 'lucide-react';
+import { Search, Timer } from 'lucide-react';
 import { Button } from '@/components/atoms/Button';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { QuickAddTaskRow } from '@/components/molecules/hr/projects/QuickAddTaskRow';
 import { TaskTimeBadge } from '@/components/molecules/hr/projects/TaskTimeBadge';
 import { AvatarStack } from '@/components/atoms/AvatarStack';
+import { ListCell, ListRow, ListSection } from '@/components/molecules/shared/ListSection';
 import { TableButton } from '@/components/atoms/TableButton';
 import { ThreeDotMenu } from '@/components/organisms/shared/DataTable';
 import { Modal } from '@/components/organisms/shared/Modal';
@@ -59,71 +60,9 @@ function formatDue(dateStr: string) {
   return `Due ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
 }
 
-interface SectionProps {
-  title: React.ReactNode;
-  /** Shown after the title, e.g. the dates and state of a sprint. */
-  meta?: React.ReactNode;
-  count: number;
-  collapsed: boolean;
-  onToggle: () => void;
-  actions?: React.ReactNode;
-  children: React.ReactNode;
-}
-
-/** A collapsible group of tasks: a header you click to fold it, and its rows below. */
-function Section({ title, meta, count, collapsed, onToggle, actions, children }: SectionProps) {
-  return (
-    <section className={cardClass('overflow-hidden')}>
-      <div
-        role="button"
-        tabIndex={0}
-        aria-expanded={!collapsed}
-        onClick={onToggle}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onToggle();
-          }
-        }}
-        className="flex items-center gap-3 px-4 py-1 min-h-10 cursor-pointer hover:bg-gray-50 transition-colors"
-      >
-        <ChevronRight
-          className={cn(
-            'w-4 h-4 shrink-0 text-gray-400 transition-transform',
-            !collapsed && 'rotate-90',
-          )}
-        />
-        <div className="flex items-center gap-2 min-w-0 flex-wrap">
-          <span className="text-sm font-semibold text-gray-900">{title}</span>
-          {meta}
-          <span className="text-xs text-gray-400">
-            {count} {count === 1 ? 'task' : 'tasks'}
-          </span>
-        </div>
-        {actions && (
-          <div
-            className="ml-auto flex items-center gap-3 shrink-0"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {actions}
-          </div>
-        )}
-      </div>
-      {!collapsed && children}
-    </section>
-  );
-}
-
 /** A small labelled date, since the rows have no column headers. */
 function DateCell({ label, value, overdue }: { label: string; value?: string; overdue?: boolean }) {
-  return (
-    <div className="flex flex-col leading-tight min-w-0">
-      <span className="text-[10px] font-medium uppercase tracking-wide text-gray-400">{label}</span>
-      <span className={cn('text-xs truncate', overdue ? 'text-red-500' : 'text-gray-700')}>
-        {value ? formatDate(value) : '—'}
-      </span>
-    </div>
-  );
+  return <ListCell label={label} value={value ? formatDate(value) : '—'} danger={overdue} />;
 }
 
 interface Props {
@@ -232,22 +171,13 @@ export function ProjectBacklog({ projectId, layout = 'backlog', viewToggle }: Pr
     const icon = config?.workTypes.find((w) => w.name === row.task.workType)?.icon ?? 'TASK';
     const done = row.task.status === 'DONE';
     return (
-      <div
+      <ListRow
         key={row.id}
-        role="button"
-        tabIndex={0}
         onClick={() => openDetails(row.id)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') openDetails(row.id);
-        }}
-        className={cn(
-          isList ? LIST_ROW_GRID : ROW_GRID,
-          'px-4 py-1 border-t border-gray-100 cursor-pointer hover:bg-gray-50 transition-colors text-sm text-gray-800',
-        )}
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <WorkTypeIconBadge icon={icon} size="lg" />
-          <div className="min-w-0">
+        gridClassName={isList ? LIST_ROW_GRID : ROW_GRID}
+        leading={<WorkTypeIconBadge icon={icon} size="lg" />}
+        heading={
+          <>
             <p
               className={cn(
                 'font-medium text-gray-900 truncate',
@@ -259,8 +189,9 @@ export function ProjectBacklog({ projectId, layout = 'backlog', viewToggle }: Pr
             {!isList && row.task.dueDate && (
               <p className="text-xs text-gray-400 mt-0.5">{formatDue(row.task.dueDate)}</p>
             )}
-          </div>
-        </div>
+          </>
+        }
+      >
         <TypeChipSelect
           value={objectiveByTaskId[row.id] ?? ''}
           options={objectiveChipChoices}
@@ -302,7 +233,7 @@ export function ProjectBacklog({ projectId, layout = 'backlog', viewToggle }: Pr
             />
           </>
         )}
-      </div>
+      </ListRow>
     );
   };
 
@@ -421,7 +352,7 @@ export function ProjectBacklog({ projectId, layout = 'backlog', viewToggle }: Pr
             if (filtering && sprintRows.length === 0) return null;
             const state = sprintState(sprint, today);
             return (
-              <Section
+              <ListSection
                 key={sprint.id}
                 title={
                   <span className="flex items-center gap-1.5">
@@ -446,12 +377,12 @@ export function ProjectBacklog({ projectId, layout = 'backlog', viewToggle }: Pr
                   ? sprintRows.map(renderRow)
                   : empty('No tasks in this sprint yet. Use Edit to add some.')}
                 {!sprint.completedAt && createFooter(sprint.id)}
-              </Section>
+              </ListSection>
             );
           })}
 
           {(!filtering || backlogRows.length > 0) && (
-            <Section
+            <ListSection
               title="Backlog"
               count={backlogRows.length}
               collapsed={collapsed.has('backlog')}
@@ -461,7 +392,7 @@ export function ProjectBacklog({ projectId, layout = 'backlog', viewToggle }: Pr
                 ? backlogRows.map(renderRow)
                 : empty(tasks.length === 0 ? 'No tasks yet.' : 'Every task is in a sprint.')}
               {createFooter()}
-            </Section>
+            </ListSection>
           )}
         </>
       )}

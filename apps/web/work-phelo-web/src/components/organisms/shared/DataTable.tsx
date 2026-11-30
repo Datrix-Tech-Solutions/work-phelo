@@ -30,7 +30,7 @@ export interface RowAction {
   onClick: () => void;
   danger?: boolean;
   /** Additional color options beyond the default/danger split. */
-  variant?: 'success';
+  variant?: 'success' | 'green';
 }
 
 interface DataTableProps<T extends { id: string | number }> {
@@ -186,7 +186,9 @@ export function ThreeDotMenu({ actions }: { actions: RowAction[] }) {
                           ? 'text-red-600'
                           : action.variant === 'success'
                             ? 'text-blue-600'
-                            : 'text-gray-700',
+                            : action.variant === 'green'
+                              ? 'text-green-600'
+                              : 'text-gray-700',
                       )}
                     >
                       {action.label}
@@ -525,7 +527,9 @@ export function DataTable<T extends { id: string | number }>({
                                       ? 'text-red-600 hover:bg-red-50'
                                       : action.variant === 'success'
                                         ? 'text-blue-600 hover:bg-blue-50'
-                                        : 'text-brand hover:bg-brand/5',
+                                        : action.variant === 'green'
+                                          ? 'text-green-600 hover:bg-green-50'
+                                          : 'text-brand hover:bg-brand/5',
                                   )}
                                 >
                                   {action.label}

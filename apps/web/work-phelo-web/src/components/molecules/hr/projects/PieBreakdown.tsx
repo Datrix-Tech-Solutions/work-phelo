@@ -11,6 +11,8 @@ export interface PieSlice {
   label: string;
   value: number;
   color: string;
+  /** More rows for the slice's tooltip, e.g. what its value is made of. */
+  details?: { label: string; value: string }[];
 }
 
 interface Props {
@@ -80,6 +82,7 @@ export function PieBreakdown({
                   label: valueLabel ?? `${unit.charAt(0).toUpperCase()}${unit.slice(1)}s`,
                   value: formatValue(active.value),
                 },
+                ...(active.details ?? []),
               ]}
               className="left-1/2 -top-1"
             />

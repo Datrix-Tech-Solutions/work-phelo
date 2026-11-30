@@ -3,7 +3,11 @@
 import { useState } from 'react';
 import { BarChart } from '@mui/x-charts/BarChart';
 import { Skeleton } from '@/components/atoms/Skeleton';
-import { bucketTooltip, ChartTooltip } from '@/components/molecules/shared/ChartTooltip';
+import {
+  bucketTooltip,
+  ChartTooltip,
+  ChartTooltipRow,
+} from '@/components/molecules/shared/ChartTooltip';
 import { useElementSize } from '@/hooks/useElementSize';
 import type { SeriesBucket } from '@/lib/periodSeries';
 import { cardClass, chartCardHoverClass, cn } from '@/lib/utils';
@@ -38,6 +42,8 @@ interface PeriodBarChartProps {
   onBarClick?: (bucketIndex: number, seriesIndex: number) => void;
   /** With one series of counts or totals, the tooltip also shows each bucket's share. */
   showShare?: boolean;
+  /** Replaces the tooltip's rows for a bucket, e.g. to break its total down. */
+  tooltipRows?: (bucketIndex: number) => ChartTooltipRow[];
   className?: string;
 }
 
@@ -65,6 +71,7 @@ export function PeriodBarChart({
   horizontal,
   onBarClick,
   showShare,
+  tooltipRows,
   className,
 }: PeriodBarChartProps) {
   const [plotRef, plotSize] = useElementSize<HTMLDivElement>();
@@ -229,6 +236,7 @@ export function PeriodBarChart({
               hovered,
               showShare,
             )}
+            {...(tooltipRows && { rows: tooltipRows(hovered) })}
             footer={onBarClick && 'Click a bar for details'}
             className={horizontal ? undefined : '-top-1'}
             style={

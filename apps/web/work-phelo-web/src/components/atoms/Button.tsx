@@ -2,7 +2,7 @@ import { ButtonHTMLAttributes, forwardRef } from 'react';
 import { cn } from '@/lib/utils';
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
+  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'success';
   size?: 'xs' | 'sm' | 'md' | 'lg';
   isLoading?: boolean;
   loadingText?: string;
@@ -36,6 +36,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         'border border-(--module-btn-bg,var(--color-brand)) text-(--module-btn-bg,var(--color-brand)) bg-transparent hover:border-2 hover:bg-[color-mix(in_oklab,var(--module-btn-bg,var(--color-brand))_8%,transparent)] focus:ring-(--module-btn-bg,var(--color-brand)) transition-all',
       ghost:
         'text-gray-700 border border-(--glass-border,rgba(255,255,255,0.55)) hover:bg-(--surface-hover,var(--color-gray-100)) focus:ring-(--focus-ring,var(--color-gray-400)) shadow-none hover:shadow-none',
+      success:
+        'bg-green-600 text-white border border-(--glass-border,rgba(255,255,255,0.55)) hover:bg-green-700 focus:ring-green-500 shadow-[0_4px_12px_-2px_rgba(22,163,74,0.4)] hover:shadow-[0_8px_18px_-4px_rgba(22,163,74,0.5)]',
       danger:
         'bg-red-600 text-white border border-(--glass-border,rgba(255,255,255,0.55)) hover:bg-red-700 focus:ring-red-500 shadow-[0_4px_12px_-2px_rgba(220,38,38,0.4)] hover:shadow-[0_8px_18px_-4px_rgba(220,38,38,0.5)]',
     };

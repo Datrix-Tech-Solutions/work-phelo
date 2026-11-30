@@ -70,7 +70,7 @@ function GoalObjectives({ goal, employees }: { goal: Goal; employees: Employee[]
       <div>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-gray-900">Objectives: {goal.name}</h2>
+            <h2 className="text-base font-semibold text-gray-900">Goals: {goal.name}</h2>
             <p className="text-sm text-gray-500 mt-0.5">
               What each employee on this goal has been set. Pick an employee to see theirs
             </p>
@@ -100,7 +100,7 @@ function GoalObjectives({ goal, employees }: { goal: Goal; employees: Employee[]
               placeholder="Search employees"
               className="rounded-input border border-gray-200 px-3 py-1.5 text-sm outline-none focus:border-brand"
             />
-            <ul className="flex flex-col gap-1 max-h-[32rem] overflow-y-auto">
+            <ul className="flex flex-col gap-1 max-h-128 overflow-y-auto">
               {shown.map((e) => (
                 <li key={e.id}>
                   <button
@@ -135,7 +135,9 @@ function GoalObjectives({ goal, employees }: { goal: Goal; employees: Employee[]
           <div className="flex flex-col gap-4 min-w-0">
             <div className="flex items-center justify-between gap-3">
               <h3 className="text-sm font-semibold text-gray-900">
-                {selected ? `${selected.firstName} ${selected.lastName}` : 'Select an employee'}
+                {selected
+                  ? `${selected.firstName} ${selected.lastName}'s objectives`
+                  : 'Select an employee'}
               </h3>
             </div>
 

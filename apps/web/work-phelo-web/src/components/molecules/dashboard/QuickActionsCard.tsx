@@ -14,6 +14,7 @@ import {
   Trophy,
   CalendarRange,
   FolderKanban,
+  Timer,
   LucideIcon,
 } from 'lucide-react';
 import { waterIconStyle } from '@/lib/utils';
@@ -166,6 +167,14 @@ export function QuickActionsCard({
         color: '#9333ea',
         onClick: goTo('projects'),
         allowed: canProjects,
+      },
+      {
+        key: 'manage-timesheet',
+        label: 'Time Sheet',
+        icon: Timer,
+        color: '#db2777',
+        onClick: goTo('timesheet'),
+        allowed: true,
       },
       {
         key: 'manage-assets',
