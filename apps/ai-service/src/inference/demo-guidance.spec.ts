@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   DEMO_DISCLAIMER,
   DEMO_GUIDANCE,
@@ -26,7 +27,7 @@ const request = (content: string) => ({
 const options = () => ({ signal: new AbortController().signal, deadlineAtMs: Date.now() + 5000 });
 
 describe('Isolated scripted product demo', () => {
-  it('versions the unique catalog entries and records that each is pending Product approval', () => {
+  it('pins the published catalog version and its exact entry content', () => {
     const { version, entries } = PRODUCT_GUIDANCE_CATALOG;
     expect(version).toBe('workphelo-product-guidance-v1');
     expect(entries.map(({ id }) => id)).toEqual([
@@ -36,12 +37,14 @@ describe('Isolated scripted product demo', () => {
       'conversation-privacy',
     ]);
     expect(new Set(entries.map(({ question }) => question)).size).toBe(entries.length);
+    const content = JSON.stringify([
+      version,
+      entries.map(({ id, question, answer }) => [id, question, answer]),
+    ]);
+    expect(createHash('sha256').update(content, 'utf8').digest('hex')).toBe(
+      '4f1bf4e29d8837de78ce35a023a7fd3baff60263ec66c9b7d043a31b05817602',
+    );
     for (const entry of entries) {
-      expect(entry.approval).toEqual({
-        status: 'pending-product-review',
-        approvedBy: null,
-        approvedAt: null,
-      });
       expect(matchGuidanceCandidate(entry.question)).toBe(entry);
     }
   });

@@ -1,3 +1,4 @@
+// This token and its message-based contract are scoped to the local mock.
 export const INFERENCE_PROVIDER = Symbol('INFERENCE_PROVIDER');
 
 export interface InferenceRequest {
@@ -28,6 +29,7 @@ export interface InferenceResult {
   };
 }
 
+/** External adapters must authorize catalog content at the outbound boundary. */
 export interface InferenceProvider {
   generateText(request: InferenceRequest, options: InferenceOptions): Promise<InferenceResult>;
 }
