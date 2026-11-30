@@ -44,10 +44,17 @@ export default function HRLayout({
   // doesn't want to rely on hover to see it expanded.
   const [pinned, setPinned] = useState(false);
 
-  // Payroll, Appraisal, Leave, Recruitment and Projects each have their own dedicated navigation now
+  // Payroll, Appraisal, Leave, Recruitment, Projects and Time Sheet each have their own dedicated navigation now
   // (their own layout.tsx), same pattern as Accounting/Operations — hand off
   // chrome entirely instead of nesting HR's sidebar/TopNav around them.
-  const SELF_CONTAINED_SECTIONS = ['payroll', 'appraisal', 'leave', 'recruitment', 'projects'];
+  const SELF_CONTAINED_SECTIONS = [
+    'payroll',
+    'appraisal',
+    'leave',
+    'recruitment',
+    'projects',
+    'timesheet',
+  ];
   if (
     SELF_CONTAINED_SECTIONS.some((section) => pathname.startsWith(`/${tenantSlug}/hr/${section}`))
   ) {

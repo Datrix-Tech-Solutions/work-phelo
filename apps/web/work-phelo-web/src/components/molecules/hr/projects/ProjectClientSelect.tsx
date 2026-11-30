@@ -27,6 +27,10 @@ interface Props {
   value: string;
   onChange: (value: string, client?: PickedProjectClient) => void;
   error?: string;
+  /** The client behind `value` when it was set from outside, so it shows even if no list has it. */
+  selected?: PickedProjectClient;
+  /** Clients not to offer, by id, e.g. archived ones. The picked one still shows. */
+  hiddenIds?: string[];
 }
 
 /**
@@ -40,6 +44,8 @@ export function ProjectClientSelect({
   value,
   onChange,
   error,
+  selected,
+  hiddenIds,
 }: Props) {
   const toast = useToast();
   const marketingEnabled = useAuthStore((s) => !!s.user?.moduleConfig?.marketing);
@@ -80,10 +86,11 @@ export function ProjectClientSelect({
   const [picked, setPicked] = useState<PickedProjectClient | null>(null);
   const options = useMemo<SearchSelectOption[]>(() => {
     const list = new Map(clients);
-    if (picked && !list.has(clientValue(picked.source, picked.id))) {
-      list.set(clientValue(picked.source, picked.id), picked);
+    for (const c of [picked, selected]) {
+      if (c && !list.has(clientValue(c.source, c.id))) list.set(clientValue(c.source, c.id), c);
     }
     return [...list.entries()]
+      .filter(([key, c]) => key === value || !hiddenIds?.includes(c.id))
       .sort(([, a], [, b]) => a.name.localeCompare(b.name))
       .map(([key, c]) => ({
         value: key,
@@ -92,12 +99,13 @@ export function ProjectClientSelect({
         // search matches sublabels, so typing "market" would wrongly find every marketing client.
         ...(marketingEnabled && c.source === 'MARKETING' ? { tag: 'Marketing' } : {}),
       }));
-  }, [clients, picked, marketingEnabled]);
+  }, [clients, picked, selected, marketingEnabled, value, hiddenIds]);
 
   const searching = query.trim() !== search || marketing.isFetching || projectClients.isFetching;
 
   function handleChange(next: string) {
-    const client = next ? (clients.get(next) ?? picked ?? undefined) : undefined;
+    // Re-picking one no list has leaves it as it is.
+    const client = next ? (clients.get(next) ?? picked ?? selected) : undefined;
     setPicked(client ?? null);
     onChange(next, client);
   }

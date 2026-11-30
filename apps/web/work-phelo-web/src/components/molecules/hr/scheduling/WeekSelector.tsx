@@ -63,7 +63,7 @@ interface WeekSelectorProps {
   endOffset?: number;
   /** Replaces the week range text, e.g. when paging by month. */
   label?: string;
-  unit?: 'week' | 'month';
+  unit?: 'day' | 'week' | 'month' | 'year';
 }
 
 export function WeekSelector({

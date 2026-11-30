@@ -125,6 +125,12 @@ export function CreatableSearchSelect({
         if (highlightedIndex >= 0) selectRow(highlightedIndex);
         else if (showCreate) handleCreate();
         break;
+      case 'Tab':
+        // Leaving by keyboard keeps what was typed, as clicking away does.
+        if (query.trim()) onChange?.(query.trim());
+        setOpen(false);
+        setQuery('');
+        break;
       case 'Escape':
         e.preventDefault();
         setOpen(false);
