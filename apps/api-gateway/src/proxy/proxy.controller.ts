@@ -92,6 +92,8 @@ const FORWARDED_AUTH_CONTEXT_HEADERS = [
   'x-gateway-auth-context',
 ] as const;
 
+const AI_GUIDANCE_PATH = '/api/v1/ai/guidance';
+
 const DEFAULT_PROXY_TIMEOUT_MS = 30_000;
 const MAX_PROXY_TIMEOUT_MS = 300_000;
 
@@ -315,6 +317,26 @@ export class ProxyController {
     // pathParts: ['api', 'v1', 'auth', 'login', ...]
     const pathParts = req.path.split('/').filter(Boolean);
     const { service, consumedPathParts } = this.resolveDownstream(pathParts);
+    const guidance =
+      pathParts[2]?.toLowerCase() === 'ai' &&
+      pathParts[consumedPathParts]?.toLowerCase() === 'guidance';
+    if (guidance) {
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.method !== 'GET' || req.path !== AI_GUIDANCE_PATH) {
+        return res.status(404).json({ message: 'Not found', statusCode: 404 });
+      }
+      if (
+        req.originalUrl !== AI_GUIDANCE_PATH ||
+        req.headers['transfer-encoding'] !== undefined ||
+        ![undefined, '0'].includes(req.headers['content-length']) ||
+        req.headers['idempotency-key'] !== undefined
+      ) {
+        return res.status(400).json({
+          message: 'Invalid guidance request',
+          statusCode: 400,
+        });
+      }
+    }
     const serviceUrl = service ? getGatewayServiceUrl(service) : undefined;
 
     if (
@@ -381,6 +403,11 @@ export class ProxyController {
     }
 
     if (!serviceUrl) {
+      if (guidance)
+        return res.status(503).json({
+          message: 'Product guidance is unavailable',
+          statusCode: 503,
+        });
       const availableServices = Object.keys(this.services);
 
       return res.status(503).json({
@@ -589,9 +616,28 @@ export class ProxyController {
 
     const proxyReq = this.createProxyRequest(isHttps, options, (proxyRes) => {
       cleanupProxyListeners();
+      if (guidance && proxyRes.statusCode !== 200) {
+        proxyRes.resume();
+        const status = proxyRes.statusCode ?? 503;
+        const publicStatus = [400, 401, 403, 404, 429, 503, 504].includes(
+          status,
+        )
+          ? status
+          : 503;
+        res.status(publicStatus).json({
+          message: 'Product guidance is unavailable',
+          statusCode: publicStatus,
+        });
+        return;
+      }
       res.status(proxyRes.statusCode || 200);
       Object.entries(proxyRes.headers).forEach(([key, value]) => {
-        if (key.toLowerCase() === 'transfer-encoding') return;
+        const header = key.toLowerCase();
+        if (
+          header === 'transfer-encoding' ||
+          (guidance && header === 'cache-control')
+        )
+          return;
         if (value !== undefined) {
           res.setHeader(key, value);
         }

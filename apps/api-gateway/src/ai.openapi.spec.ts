@@ -20,6 +20,7 @@ import { isSwaggerEnabled } from '@work-phelo/config';
 const root = '/api/v1/ai';
 const expected = [
   `get ${root}/eligibility`,
+  `get ${root}/guidance`,
   `post ${root}/conversations`,
   `get ${root}/conversations`,
   `get ${root}/conversations/{id}`,
@@ -69,7 +70,7 @@ describe('Generated Gateway AI OpenAPI contract', () => {
   const operation = (method: string, path: string) =>
     (document.paths[path] as Record<string, OperationObject>)[method];
 
-  it('serves the existing /docs UI and /docs-json with exactly six concrete AI operations', async () => {
+  it('serves the existing /docs UI and /docs-json with exactly seven concrete AI operations', async () => {
     expect(
       (await fetch(origin + '/docs', { headers: { Connection: 'close' } }))
         .status,
@@ -101,11 +102,16 @@ describe('Generated Gateway AI OpenAPI contract', () => {
       (match) =>
         `${match[1].toLowerCase()} ${match[2].replace('/api/', root + '/').replace(':conversationId', '{id}')}`,
     );
-    expect([...actual, `get ${root}/eligibility`].sort()).toEqual(
-      [...expected].sort(),
+    const guidance = readFileSync(
+      join(__dirname, '../../ai-service/src/guidance/guidance.controller.ts'),
+      'utf8',
     );
+    expect(guidance).toContain("@Get('guidance')");
+    expect(
+      [...actual, `get ${root}/eligibility`, `get ${root}/guidance`].sort(),
+    ).toEqual([...expected].sort());
   });
-  it('serves an AI-only document from the same six operations and component definitions', async () => {
+  it('serves an AI-only document from the same seven operations and component definitions', async () => {
     const response = await fetch(origin + root + '/docs-json', {
       headers: { Connection: 'close' },
     });
@@ -223,7 +229,13 @@ describe('Generated Gateway AI OpenAPI contract', () => {
       expect(operation(method, path).description).toContain(
         'restricted/careers',
       );
-      expect(operation(method, path).description).toContain('NOT a real LLM');
+      if (path === root + '/guidance') {
+        expect(operation(method, path).description).toContain(
+          'Guidance uses no conversation or inference',
+        );
+      } else {
+        expect(operation(method, path).description).toContain('NOT a real LLM');
+      }
     }
   });
   it('documents idempotency only for create/append and conditional Origin for cookie mutations', () => {
@@ -308,6 +320,34 @@ describe('Generated Gateway AI OpenAPI contract', () => {
     expect(schema('AiDemoReply').properties!.role).toEqual({
       type: 'string',
       enum: ['DEMO_ASSISTANT'],
+    });
+  });
+  it('documents a bounded, closed and read-only guidance publication', () => {
+    const guidance = operation('get', root + '/guidance');
+    expect(guidance.parameters).toEqual([]);
+    expect(guidance.requestBody).toBeUndefined();
+    expect(guidance.responses['200']).toMatchObject({
+      headers: {
+        'Cache-Control': { schema: { type: 'string', enum: ['no-store'] } },
+      },
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/AiProductGuidance' },
+        },
+      },
+    });
+    expect(schema('AiProductGuidance')).toMatchObject({
+      required: ['version', 'entries'],
+      additionalProperties: false,
+      properties: { version: { nullable: true }, entries: { maxItems: 4 } },
+    });
+    expect(schema('AiProductGuidanceEntry')).toMatchObject({
+      required: ['id', 'question', 'answer'],
+      additionalProperties: false,
+      properties: {
+        question: { enum: [...AI_DEMO_QUESTIONS] },
+        answer: { maxLength: 1024 },
+      },
     });
   });
   it('makes demo eligibility optional and always reports real inference unavailable', () => {

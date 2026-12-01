@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { HealthController } from '../health/health.controller';
 import { EligibilityController } from '../eligibility/eligibility.controller';
+import { GuidanceController } from '../guidance/guidance.controller';
 import { TrustedAuthGuard } from '../auth/trusted-auth.guard';
 import { ConversationAuthorizationService } from './conversation-authorization.service';
 
@@ -17,10 +18,20 @@ const probes = Object.freeze([
     path: '/api/ready',
   }),
 ]);
-const eligibilityHandler = Object.getOwnPropertyDescriptor(
-  EligibilityController.prototype,
-  'eligibility',
-)?.value as unknown;
+const authenticatedReads = Object.freeze([
+  Object.freeze({
+    controller: EligibilityController,
+    handler: Object.getOwnPropertyDescriptor(EligibilityController.prototype, 'eligibility')
+      ?.value as unknown,
+    path: '/api/eligibility',
+  }),
+  Object.freeze({
+    controller: GuidanceController,
+    handler: Object.getOwnPropertyDescriptor(GuidanceController.prototype, 'guidance')
+      ?.value as unknown,
+    path: '/api/guidance',
+  }),
+]);
 
 @Injectable()
 export class FoundationOnlyGuard implements CanActivate {
@@ -39,10 +50,13 @@ export class FoundationOnlyGuard implements CanActivate {
       return true;
     }
     if (
-      context.getClass() === EligibilityController &&
-      context.getHandler() === eligibilityHandler &&
       req.method === 'GET' &&
-      req.path === '/api/eligibility'
+      authenticatedReads.some(
+        ({ controller, handler, path }) =>
+          context.getClass() === controller &&
+          context.getHandler() === handler &&
+          req.path === path,
+      )
     ) {
       context.switchToHttp().getResponse<Response>().setHeader('Cache-Control', 'no-store');
       return this.authentication.canActivate(context);

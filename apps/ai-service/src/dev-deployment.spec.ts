@@ -15,6 +15,9 @@ import { configureApplication } from './app.setup';
 import { parseRuntimeEnv } from './config/runtime-env';
 import { AI_CLIENT_FACTORY } from './persistence/ai-database.service';
 import { INFERENCE_PROVIDER } from './inference/inference-provider';
+import { PRODUCT_GUIDANCE_CATALOG } from './inference/demo-guidance';
+import * as guidance from './guidance/guidance-catalog';
+import * as outbound from './inference/outbound-execution';
 
 // Jest loads actual Gateway source without making it part of AI's production rootDir.
 const loadGateway = require;
@@ -170,6 +173,7 @@ describe('Actual Gateway -> AI with DEV eligibility-only configuration', () => {
   const original = process.env;
   let ai: INestApplication<Server>, gateway: INestApplication<Server>, auth: Server;
   let allowed = true;
+  const outboundCoordinator = jest.spyOn(outbound, 'createOutboundCoordinator');
   const database = jest.fn(() => {
     throw new Error('Database forbidden');
   });
@@ -250,6 +254,8 @@ describe('Actual Gateway -> AI with DEV eligibility-only configuration', () => {
     expect(database).not.toHaveBeenCalled();
     expect(infer).not.toHaveBeenCalled();
     expect(admit).not.toHaveBeenCalled();
+    expect(outboundCoordinator).not.toHaveBeenCalled();
+    outboundCoordinator.mockRestore();
   });
   it('starts healthy/ready with real inference unavailable and no persistence', async () => {
     await request(ai.getHttpServer())
@@ -293,6 +299,153 @@ describe('Actual Gateway -> AI with DEV eligibility-only configuration', () => {
       .set('Authorization', `Bearer ${token({ scope: 'careers' })}`)
       .expect(403);
   });
+  it.each(['Bearer', 'cookie'])(
+    'serves an empty in-app catalog via %s while execution is disabled',
+    async (mode) => {
+      const call = request(gateway.getHttpServer()).get('/api/v1/ai/guidance');
+      if (mode === 'cookie') call.set('Cookie', `access_token=${token()}`);
+      else call.set('Authorization', `Bearer ${token()}`);
+      await call.expect('Cache-Control', 'no-store').expect(200, { version: null, entries: [] });
+    },
+  );
+
+  it('returns only the reviewed static entry when one synthetic fixture is approved', async () => {
+    const release = guidance.IN_APP_GUIDANCE_RELEASE;
+    const { id, question } = PRODUCT_GUIDANCE_CATALOG.entries[0];
+    const answer = 'Synthetic reviewed guidance; no tenant record was used.';
+    const approval = {
+      status: 'approved' as const,
+      reviewerId: '120',
+      reviewUrl:
+        'https://github.com/Datrix-Tech-Solutions/work-phelo/pull/123#pullrequestreview-456',
+      decidedAt: new Date(Date.now() - 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      reviewedContentSha256: guidance.guidanceContentDigest(
+        release.version,
+        release.sourceCatalogVersion,
+        { id, question, answer },
+      ),
+    };
+    const override = jest.replaceProperty(guidance, 'IN_APP_GUIDANCE_RELEASE', {
+      ...release,
+      entries: release.entries.map((entry) =>
+        entry.id === id ? { ...entry, answer, decisions: [...entry.decisions, approval] } : entry,
+      ),
+    });
+    try {
+      await request(gateway.getHttpServer())
+        .get('/api/v1/ai/guidance')
+        .set('Authorization', `Bearer ${token()}`)
+        .expect('Cache-Control', 'no-store')
+        .expect(200, { version: release.version, entries: [{ id, question, answer }] });
+    } finally {
+      override.restore();
+    }
+  });
+
+  it('checks current session, access scope and tenant through the existing boundary', async () => {
+    const path = '/api/v1/ai/guidance';
+    const server = gateway.getHttpServer();
+    await request(server).get(path).expect('Cache-Control', 'no-store').expect(401);
+    await request(server)
+      .get(path)
+      .set('Authorization', `Bearer ${token({ scope: 'careers' })}`)
+      .expect(403);
+    await request(server)
+      .get(path)
+      .set('Authorization', `Bearer ${token({ tenantId: 'other-tenant' })}`)
+      .expect(403);
+    allowed = false;
+    try {
+      await request(server).get(path).set('Authorization', `Bearer ${token()}`).expect(401);
+    } finally {
+      allowed = true;
+    }
+  });
+
+  it('strips spoofed Gateway context and denies direct forged AI identity', async () => {
+    const headers = {
+      'x-gateway-auth-context': 'forged-assertion',
+      'x-gateway-permissions-signature': 'forged-permissions',
+      'x-tenant-id': 'other-tenant',
+      'x-user-role': 'SUPER_ADMIN',
+      'x-user-permissions': '["spoofed"]',
+    };
+    const qualified = { ...headers, Authorization: `Bearer ${token()}` };
+    await request(gateway.getHttpServer()).get('/api/v1/ai/guidance').set(headers).expect(401);
+    await request(gateway.getHttpServer())
+      .get('/api/v1/ai/guidance')
+      .set(qualified)
+      .expect(200, { version: null, entries: [] });
+    await request(ai.getHttpServer())
+      .get('/api/guidance')
+      .set(qualified)
+      .expect('Cache-Control', 'no-store')
+      .expect(401);
+  });
+
+  it.each([
+    ['/api/guidance?question=private-fixture', false],
+    ['/api/guidance', true],
+  ])(
+    'rejects unexpected input at the AI controller after trusted authentication (%s)',
+    async (path, withBody) => {
+      const accessToken = token();
+      const permissions = '[]';
+      const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+      const assertion = jwt.sign(
+        {
+          user: {
+            id: 'synthetic-user',
+            tenantId: 'synthetic-tenant',
+            role: 'EMPLOYEE',
+            email: '',
+            tenantSlug: 'synthetic',
+            tenantName: 'Synthetic',
+            firstName: 'Test',
+            moduleConfig: {},
+            featureConfig: {},
+          },
+          permissionsHash: hash(permissions),
+          tokenHash: hash(accessToken),
+        },
+        secret,
+        { issuer: 'workphelo-gateway', audience: 'ai', expiresIn: 30 },
+      );
+      const call = request(ai.getHttpServer())
+        .get(path)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .set('x-gateway-auth-context', assertion)
+        .set('x-user-permissions', permissions);
+      if (withBody) call.send({ question: 'private-fixture' });
+      const response = await call.expect('Cache-Control', 'no-store').expect(400);
+      expect(response.text).not.toContain('private-fixture');
+    },
+  );
+
+  it('rejects unexpected Gateway methods, aliases, input and bodies without echoing them', async () => {
+    const server = gateway.getHttpServer();
+    const path = '/api/v1/ai/guidance';
+    const authorization = `Bearer ${token()}`;
+    await request(server).head(path).set('Authorization', authorization).expect(404);
+    await request(server).post(path).set('Authorization', authorization).send({}).expect(404);
+    await request(server)
+      .get(path + '/')
+      .set('Authorization', authorization)
+      .expect(404);
+    const query = await request(server)
+      .get(path + '?question=private-fixture')
+      .set('Authorization', authorization)
+      .expect('Cache-Control', 'no-store')
+      .expect(400);
+    expect(query.text).not.toContain('private-fixture');
+    await request(server)
+      .get(path)
+      .set('Authorization', authorization)
+      .send({ question: 'private-fixture' })
+      .expect(400);
+  });
+
   it('keeps conversations, inference and internal public probes unavailable', async () => {
     await request(gateway.getHttpServer()).post('/api/v1/ai/conversations').send({}).expect(503);
     await request(ai.getHttpServer()).get('/api/conversations').expect(503);

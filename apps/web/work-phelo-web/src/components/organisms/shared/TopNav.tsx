@@ -8,6 +8,7 @@ import { cardClass, cn, popupClass } from '@/lib/utils';
 import { Avatar } from '@/components/atoms/Avatar';
 import { CompanyWordmark, WorkPheloWordmark } from '@/components/atoms/WorkPheloWordmark';
 import { Modal } from '@/components/organisms/shared/Modal';
+import { ProductGuidancePanel } from '@/components/organisms/shared/ProductGuidancePanel';
 import { SidePanel } from '@/components/organisms/shared/SidePanel';
 import { Button } from '@/components/atoms/Button';
 import { useAuthStore } from '@/store/auth.store';
@@ -414,8 +415,17 @@ export function TopNav({ showMenuButton = false, onMenuClick, tabs, userInitials
             )}
           </button>
 
-          {/* Help */}
-          {/* {user?.role !== 'SUPER_ADMIN' && <HelpCenter />} */}
+          {user?.id && user.tenantId && user.tenantSlug && !logoutOpen && !isLoggingOut && (
+            <ProductGuidancePanel
+              key={JSON.stringify([
+                user.id,
+                user.tenantId,
+                user.tenantSlug,
+                user.role,
+                pathname.split('/')[1],
+              ])}
+            />
+          )}
 
           {/* Apps grid — back to module launcher */}
           {/* <button

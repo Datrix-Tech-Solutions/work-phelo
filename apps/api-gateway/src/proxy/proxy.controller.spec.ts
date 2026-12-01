@@ -484,3 +484,62 @@ describe('ProxyController Reinsurance foundation', () => {
     expect(fakeProxyRequest.destroy).toHaveBeenCalled();
   });
 });
+
+describe('ProxyController Product Guidance boundary', () => {
+  const path = '/api/v1/ai/guidance';
+
+  it.each([
+    ['HEAD', path, path, {}, 404],
+    ['POST', path, path, {}, 404],
+    ['GET', path + '/', path + '/', {}, 404],
+    ['GET', '/api/v1/AI/Guidance', '/api/v1/AI/Guidance', {}, 404],
+    ['GET', path + '/other-topic', path + '/other-topic', {}, 404],
+    ['GET', path, path + '?question=private-canary', {}, 400],
+    ['GET', path, path + '?', {}, 400],
+    ['GET', path, path, { 'content-length': '1' }, 400],
+    ['GET', path, path, { 'transfer-encoding': 'chunked' }, 400],
+    ['GET', path, path, { 'idempotency-key': 'private-canary' }, 400],
+  ])(
+    'rejects %s %s outside the exact read contract',
+    async (method, requestPath, originalUrl, headers, expected) => {
+      const controller = new ProxyController();
+      const downstream = mockCreateProxyRequest(controller, {});
+      const setHeader = jest.fn();
+      const json = jest.fn();
+      const status = jest.fn().mockReturnValue({ json });
+
+      await controller.proxy(
+        { method, path: requestPath, originalUrl, headers } as never,
+        { setHeader, status } as never,
+      );
+
+      expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+      expect(status).toHaveBeenCalledWith(expected);
+      expect(JSON.stringify(json.mock.calls)).not.toContain('private-canary');
+      expect(downstream).not.toHaveBeenCalled();
+      downstream.mockRestore();
+    },
+  );
+
+  it('sanitizes the response when guidance routing is unavailable', async () => {
+    const oldUrl = process.env.AI_SERVICE_URL;
+    delete process.env.AI_SERVICE_URL;
+    const setHeader = jest.fn();
+    const json = jest.fn();
+    const status = jest.fn().mockReturnValue({ json });
+    try {
+      await new ProxyController().proxy(
+        { method: 'GET', path, originalUrl: path, headers: {} } as never,
+        { setHeader, status } as never,
+      );
+      expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+      expect(status).toHaveBeenCalledWith(503);
+      expect(json).toHaveBeenCalledWith({
+        message: 'Product guidance is unavailable',
+        statusCode: 503,
+      });
+    } finally {
+      if (oldUrl !== undefined) process.env.AI_SERVICE_URL = oldUrl;
+    }
+  });
+});
