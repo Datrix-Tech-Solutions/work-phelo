@@ -81,16 +81,24 @@ function isCatalogText(value: unknown): value is string {
   );
 }
 
-/**
- * Resolve one exact question against the server's catalog and approval records.
- * A future external adapter must call this at submission time and serialize only the result.
- */
-export function buildApprovedGuidanceInput(
+export interface AuthorizedGuidance {
+  readonly binding: Readonly<{
+    catalogVersion: string;
+    entryId: string;
+    purpose: typeof EXTERNAL_GUIDANCE_PURPOSE;
+    contentSha256: string;
+  }>;
+  readonly expiresAtMs: number;
+  readonly input: Readonly<{ question: string; answer: string }>;
+}
+
+/** Internal approval decision. Only input is eligible for outbound serialization. */
+export function authorizeGuidance(
   submittedQuestion: string,
-): Readonly<{ question: string; answer: string }> | undefined {
+  now = Date.now(),
+): Readonly<AuthorizedGuidance> | undefined {
   if (typeof submittedQuestion !== 'string') return undefined;
   const catalog: unknown = PRODUCT_GUIDANCE_CATALOG;
-  const now = Date.now();
   const records = PRODUCT_GUIDANCE_APPROVALS;
   if (
     !Number.isFinite(now) ||
@@ -123,7 +131,7 @@ export function buildApprovedGuidanceInput(
     questions.add(entry.question);
   }
 
-  let approved: Readonly<{ question: string; answer: string }> | undefined;
+  let approved: Readonly<AuthorizedGuidance> | undefined;
   for (const record of records as readonly unknown[]) {
     if (
       !hasKeys(record, ['catalogVersion', 'entryId', 'purpose', 'contentSha256', 'decisions']) ||
@@ -148,8 +156,24 @@ export function buildApprovedGuidanceInput(
     const expiresAt = approvalExpiry(record.decisions, now, digest);
     if (record.contentSha256 !== digest || expiresAt === undefined) return undefined;
     if (expiresAt !== null && now < expiresAt && entry.question === submittedQuestion) {
-      approved = Object.freeze(entry);
+      approved = Object.freeze({
+        binding: Object.freeze({
+          catalogVersion: version,
+          entryId: record.entryId,
+          purpose: EXTERNAL_GUIDANCE_PURPOSE,
+          contentSha256: digest,
+        }),
+        expiresAtMs: expiresAt,
+        input: Object.freeze(entry),
+      });
     }
   }
   return approved;
+}
+
+/** Resolve one exact question to the approved server-owned content. */
+export function buildApprovedGuidanceInput(
+  submittedQuestion: string,
+): Readonly<{ question: string; answer: string }> | undefined {
+  return authorizeGuidance(submittedQuestion)?.input;
 }
