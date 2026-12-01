@@ -1,0 +1,138 @@
+# Provider governance and outbound execution
+
+Phase 4 supplies an unwired coordinator for tests with a recording transport and
+simulated authority, ledger, and clock. It adds no provider, service registration,
+route, runtime flag, credential, or network egress. DEV remains eligibility-only.
+The mock and public HTTP contracts are preserved.
+
+## Authorization and submission
+
+The coordinator accepts an opaque append grant and a cancellation signal. A future
+trusted verifier must bind the grant to the current verified append, owner, exact
+submitted question, proof deadline, and stable logical operation ID. It must verify
+ownership and resolve the committed receipt before requesting a submission.
+Derive the operation identity from the existing tenant, owner, operation, and
+idempotency-key scope. It must survive new proofs, process restarts, policy
+revisions, and changed input under the same key. Preserve the existing fingerprint
+conflict behavior. The verifier in tests only recognizes explicitly issued fixture
+capabilities.
+
+Product approval and execution authorization are independent. The coordinator
+resolves the question through the Product approval manifest and requires a current
+execution decision for the exact catalog version, entry ID, purpose, and content
+digest. It validates the policy's effective window, revision, provider, model,
+pricing revision, and request limits. The authority supplies the externally held
+current revision fence. Missing authorization, old revisions, policy outage, and
+mismatched approval or transport identity deny admission. Independently verify the
+Product review author and exact attestation before publishing any outbound policy,
+as described in [the demo handoff](INTERNAL_DEMO_HANDOFF.md).
+
+After an acknowledged reservation, the coordinator rechecks Product approval and
+the same execution policy at the simulated submission fence. A policy change
+visible at that fence denies the attempt, even if the new policy would authorize
+new work. This recheck leaves a race in a real deployment: revocation can commit
+on another instance after the final policy read and before the first outbound
+write. Before activation, the relay must fence stale submitters at actual egress
+and order transport initiation with authoritative policy changes. It must also
+signal revocation to in-flight calls. The tests model these signals and do not
+establish atomic revocation across instances.
+
+The transport receives only the frozen catalog question and answer as content
+and a server-selected output token limit. Caller text selects a catalog entry but
+is never copied into the payload. The transport has no access to transcripts,
+tenant records, browser metadata, approval records, or credential inputs from the
+caller. Keep the generic mock interface local.
+
+## Reservations and deadlines
+
+The ledger contract requires one durable, atomic claim before submission. In a
+future implementation, the claim must record the logical operation, policy
+revision, catalog binding, provider, model, pricing revision, request count,
+input and output token maxima, and worst-case cost in integer currency
+millionths. Enforce global, tenant, and user request, token, and monetary
+budgets and concurrency across replicas in that same decision. Use a verified
+pricing schedule and tokenizer or a conservative proven input bound, including
+provider request framing. The coordinator checks byte ceilings and reserves the
+configured token maxima. It does not measure provider tokens, know provider
+pricing, or enforce aggregate limits independently of the ledger.
+
+A denied reservation, failed write, or lost acknowledgement yields no send.
+In production, the ledger must admit at most one attempt per claimed operation
+across crashes and lost responses. Record the claim outside the conversation
+transaction before any provider side effect.
+
+`NOT_SUBMITTED` means the coordinator did not invoke transport for this call.
+It says nothing about an earlier attempt for the same operation or whether a
+ledger write with a lost acknowledgement committed. `UNKNOWN` means the
+coordinator invoked transport and cannot rule out a charge. Keep the full
+worst-case hold and the logical operation claim through reconciliation. Neither
+outcome triggers automatic resubmission. The coordinator never releases or
+settles a reservation. Future reconciliation may release resources for a proven
+non-submission while retaining the operation claim. A concurrency hold for an
+uncertain submission needs a verified provider-side execution bound or
+reconciliation before reuse.
+
+Verify a provider-side hard spending ceiling wherever WorkPhelo cannot bound
+every billable unit. The in-memory test ledger models the atomic claim contract.
+It provides no durability, crash recovery, cross-instance enforcement, or
+actual provider spending control.
+
+The coordinator clips work to the verified request deadline, Product expiry,
+execution expiry, and configured timeout. It propagates caller cancellation and
+revocation. A future adapter must also bound connection, response headers,
+and response body bytes before buffering. Disable redirects, automatic retries,
+streaming, and fallback models. The initial pilot allows a single attempted
+submission per logical operation. Reconcile an ambiguous attempt before taking
+any follow-up action. Committed retries continue returning their stored result.
+
+The initial pilot accepts only the canonical, single-field JSON response
+generated by serializing an object with an `answer` property equal to the exact
+approved plain text. The coordinator returns the server-owned answer and
+rejects any variation, extra field, duplicate key, or oversized body. It
+returns fixed error codes and submission state without propagating diagnostics.
+This output rule applies to the constrained pilot. Review any broader output
+contract separately.
+
+## Future relay requirements
+
+Before activation, approve one provider account, endpoint, model, and region.
+Record enforced data location, training opt-out, retention and deletion
+terms, provider logging settings, subprocessors, incident handling, request
+and token accounting, and the price schedule. Validate the provider-specific
+controls before issuing a credential. Use a dedicated, least-privilege
+credential managed by an approved secret store. Test rotation and emergency
+revocation.
+
+A dedicated relay must be the only component with provider credentials and
+network access to the approved endpoint. Restrict egress and prevent stale
+relay instances from initiating new requests. The execution revision,
+revocations, budget, and attempt history must live outside application and relay
+releases and survive rollback. Never use a cached allow decision. A disconnected
+or stale submitter must fail closed. Verify cross-instance fencing, live
+revocation, crash recovery, reconciliation, and independent egress closure in
+an isolated environment before activation. The relay and these controls are
+future infrastructure.
+
+## Activation, emergency stop, and rollback
+
+1. Start disabled. Record the approved release and policy revision, independent
+   Product attestation, provider terms, spend and concurrency limits, and a
+   bounded activation window. Require sign-off from Product, Security,
+   Operations, and the budget owner. Verify that missing approval, stale
+   revisions, and disabled execution each produce no outbound requests.
+2. Enable only the named release and pinned policy for the approved window. Audit
+   actor, time, policy revision, catalog binding, opaque operation ID, attempt
+   outcome, and cost. Restrict access to accounting and reconciliation records.
+   Keep request text, raw responses, credentials, and tenant records out of logs
+   and traces.
+3. For emergency stop, publish a higher-revision deny policy, stop new
+   submissions at the relay, and signal cancellation for outstanding calls.
+   Independently close provider egress or revoke the dedicated credential if
+   the relay cannot be trusted to stop. Verify that no new submissions are
+   admitted. Work already accepted by a provider can still complete or incur
+   cost, so preserve and reconcile its holds.
+4. Roll back with outbound execution disabled. Preserve the authorization
+   revision fence, revocations, claims, spend ledger, and audit trail. Confirm
+   that older code and policy cannot restore outbound access. A new activation
+   requires a fresh authorization decision and verification. Reverting this
+   unwired Phase 4 patch requires no data rollback.
