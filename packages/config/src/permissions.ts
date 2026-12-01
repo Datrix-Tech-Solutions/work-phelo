@@ -116,6 +116,8 @@ export enum Permission {
   UPDATE_TIME_PROGRAMME = 'update:time_programme',
   READ_TIME_FINANCES = 'read:time_finances',
   CREATE_TIME_INVOICE = 'create:time_invoice',
+  READ_TIME_APPROVALS = 'read:time_approvals',
+  DECIDE_TIME_APPROVALS = 'decide:time_approvals',
 
   READ_ANNOUNCEMENTS = 'read:announcements',
   MANAGE_ANNOUNCEMENTS = 'manage:announcements',

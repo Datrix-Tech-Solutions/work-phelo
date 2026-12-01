@@ -21,6 +21,8 @@ interface CreatableSearchSelectProps {
   error?: string;
   /** Greys the control out and ignores input. */
   disabled?: boolean;
+  /** 'xs' is a slightly shorter control for dense rows; 'sm' is the standard height. */
+  size?: 'xs' | 'sm';
 }
 
 function ChevronDown({ open }: { open: boolean }) {
@@ -39,6 +41,7 @@ export function CreatableSearchSelect({
   onChange,
   error,
   disabled = false,
+  size = 'sm',
 }: CreatableSearchSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -193,7 +196,8 @@ export function CreatableSearchSelect({
 
       <div
         className={cn(
-          'flex items-center border rounded-input px-4 transition-colors',
+          'flex items-center border rounded-input transition-colors',
+          size === 'xs' ? 'px-3' : 'px-4',
           disabled && 'opacity-60 cursor-not-allowed',
           open
             ? 'bg-transparent border-(--module-btn-bg,var(--color-brand)) ring-2 ring-(--module-btn-bg,var(--color-brand))/30'
@@ -218,7 +222,10 @@ export function CreatableSearchSelect({
           aria-activedescendant={
             open && highlightedIndex >= 0 ? `${listboxId}-option-${highlightedIndex}` : undefined
           }
-          className="flex-1 py-2 text-sm bg-transparent focus:outline-none text-gray-900 placeholder:text-gray-400 min-w-0"
+          className={cn(
+            'flex-1 bg-transparent focus:outline-none text-gray-900 placeholder:text-gray-400 min-w-0',
+            size === 'xs' ? 'py-1.5 text-sm' : 'py-2 text-sm',
+          )}
         />
 
         <div className="flex items-center gap-1 shrink-0 ml-2">
@@ -228,7 +235,7 @@ export function CreatableSearchSelect({
               onClick={handleClear}
               className="text-gray-400 hover:text-gray-500 transition-colors p-0.5"
             >
-              <Icons.X className="w-5 h-5" />
+              <Icons.X className={size === 'xs' ? 'w-4 h-4' : 'w-5 h-5'} />
             </button>
           )}
           <button

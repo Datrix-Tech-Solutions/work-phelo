@@ -193,6 +193,7 @@ const DEFAULT_PERMISSION_TEMPLATE_DEFINITIONS: readonly DefaultPermissionTemplat
           PermissionAction.EDIT,
         ],
         'timesheet.finances': [PermissionAction.VIEW, PermissionAction.CREATE],
+        'timesheet.approvals': [PermissionAction.VIEW, PermissionAction.EDIT],
         announcements: [PermissionAction.VIEW, PermissionAction.EDIT],
       },
     },

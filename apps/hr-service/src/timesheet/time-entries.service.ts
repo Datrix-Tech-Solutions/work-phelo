@@ -31,9 +31,13 @@ export interface TimeTotal {
 
 const WITH_ACTIVITY = {
   activity: { select: { name: true } },
+  submission: { select: { submission: { select: { status: true } } } },
 } satisfies Prisma.TimeLogInclude;
 
-type LogWithActivity = TimeLog & { activity: { name: string } };
+type LogWithActivity = TimeLog & {
+  activity: { name: string };
+  submission: { submission: { status: string } } | null;
+};
 
 const serialize = (log: LogWithActivity) => ({
   id: log.id,
@@ -44,6 +48,8 @@ const serialize = (log: LogWithActivity) => ({
   startTime: toTime(log.startMinute),
   endTime: toTime(log.endMinute),
   createdAt: log.createdAt.toISOString(),
+  /** Set while the time is waiting for approval or approved, when it can't be changed. */
+  approval: log.submission?.submission.status ?? null,
 });
 
 type Span = { startMinute: number; endMinute: number };
@@ -174,6 +180,16 @@ export class TimeEntriesService {
       if (replaced.length !== replaceIds.length) {
         throw new BadRequestException(
           'Some of this time has changed since it was opened. Open the day again',
+        );
+      }
+
+      // Time waiting for approval, or approved, stays as it is.
+      const held = await tx.timeSubmissionEntry.count({
+        where: { logId: { in: replaceIds } },
+      });
+      if (held) {
+        throw new BadRequestException(
+          'Submitted time can’t be changed until it is approved or rejected',
         );
       }
 

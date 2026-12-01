@@ -47,6 +47,7 @@ describe('TimeEntriesService', () => {
         update: jest.fn().mockResolvedValue(log()),
       },
       timeDayLock: { count: jest.fn().mockResolvedValue(0) },
+      timeSubmissionEntry: { count: jest.fn().mockResolvedValue(0) },
       timeProgramme: {
         findMany: jest.fn().mockResolvedValue([
           {
@@ -155,6 +156,25 @@ describe('TimeEntriesService', () => {
     expect(tx.timeLog.deleteMany.mock.calls[0][0].where.id).toEqual({
       in: ['l2'],
     });
+  });
+
+  it('changes nothing in time that is waiting for approval or approved', async () => {
+    tx.timeLog.findMany.mockResolvedValueOnce([log()]);
+    tx.timeSubmissionEntry.count.mockResolvedValue(1);
+    await expect(save([entry({ id: 'l1' })], ['l1'])).rejects.toThrow(
+      'approved or rejected',
+    );
+    expect(tx.timeLog.update).not.toHaveBeenCalled();
+    expect(tx.timeLog.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('says whether each entry is held for approval', async () => {
+    prisma.timeLog.findMany.mockResolvedValue([
+      log({ submission: { submission: { status: 'PENDING' } } }),
+      log({ id: 'l2', submission: null }),
+    ]);
+    const entries = await service.findAll('t1', user());
+    expect(entries.map((e) => e.approval)).toEqual(['PENDING', null]);
   });
 
   it('lets only someone with the permission lock days', async () => {

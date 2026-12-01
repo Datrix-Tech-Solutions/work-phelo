@@ -88,6 +88,8 @@ export interface TimeEntry extends TimeEntryInput {
   id: string;
   /** When it was saved (ISO). Missing on records from before this was kept. */
   createdAt?: string;
+  /** Set while the time is waiting for approval or approved, when it can't be changed. */
+  approval?: 'PENDING' | 'APPROVED' | null;
 }
 
 /** Time added up: one person's on one activity of a programme. */
@@ -126,4 +128,36 @@ export interface Invoice extends InvoiceInput {
   state: string | null;
   /** ISO. */
   createdAt: string;
+}
+
+/** The hours a person aims for, and the working time they are paced against. */
+export interface TimeGoals {
+  /** 0 when not set. */
+  dailyHours: number;
+  weeklyHours: number;
+  /** The days worked, 0 for Sunday to 6 for Saturday. */
+  workDays: number[];
+  /** HH:mm, 24-hour. */
+  dayStart: string;
+  dayEnd: string;
+}
+
+export type ApprovalFrequency = 'Daily' | 'Weekly' | 'Monthly';
+
+export type ApprovalDecision = 'Approved' | 'Rejected';
+
+/** One person's submitted time, waiting to be approved or rejected until it has a decision. */
+export interface TimeApproval {
+  id: string;
+  name: string;
+  pendingMinutes: number;
+  frequency: ApprovalFrequency;
+  submittedAt: string;
+  employeeId: string;
+  /** The period submitted, YYYY-MM-DD, inclusive. */
+  from: string;
+  to: string;
+  decision?: ApprovalDecision;
+  /** ISO. */
+  decidedAt?: string;
 }

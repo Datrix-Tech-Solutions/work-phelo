@@ -67,7 +67,9 @@ export const PERMISSION_TAG_GROUPS: PermissionTagGroup[] = [
       { key: 'view_all_time_programmes', label: 'View All Time Sheet Programmes' },
       { key: 'manage_time_programmes', label: 'Manage Time Sheet Programmes' },
       { key: 'view_time_finances', label: 'View Time Sheet Finances' },
-      { key: 'manage_time_invoices', label: 'Manage Time Sheet Invoices' },
+      { key: 'manage_time_finances', label: 'Manage Time Sheet Finances' },
+      { key: 'view_time_approvals', label: 'View All Time Sheet Approvals' },
+      { key: 'manage_time_approvals', label: 'Manage Time Sheet Approvals' },
     ],
   },
   {
@@ -197,7 +199,12 @@ export const PERMISSION_TAG_MAPPING: Record<
     { resource: 'timesheet.programmes', action: 'EDIT' },
   ],
   view_time_finances: [{ resource: 'timesheet.finances', action: 'VIEW' }],
-  manage_time_invoices: [
+  view_time_approvals: [{ resource: 'timesheet.approvals', action: 'VIEW' }],
+  manage_time_approvals: [
+    { resource: 'timesheet.approvals', action: 'VIEW' },
+    { resource: 'timesheet.approvals', action: 'EDIT' },
+  ],
+  manage_time_finances: [
     { resource: 'timesheet.finances', action: 'VIEW' },
     { resource: 'timesheet.finances', action: 'CREATE' },
   ],

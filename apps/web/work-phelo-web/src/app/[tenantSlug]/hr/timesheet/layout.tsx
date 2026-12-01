@@ -9,6 +9,7 @@ import { ModuleRail } from '@/components/organisms/shared/ModuleRail';
 import { useTimesheetSidebarGroups } from '@/hooks/hr/useTimesheetSidebarGroups';
 import { useHrSidebarGroups } from '@/hooks/hr/useHrSidebarGroups';
 import { AppBackground } from '@/components/atoms/AppBackground';
+import { DailyGoalCelebration } from '@/components/organisms/hr/timesheet/DailyGoalCelebration';
 import { useModuleThemeScope } from '@/hooks';
 
 /**
@@ -63,6 +64,7 @@ export default function TimesheetLayout({
           {children}
         </main>
       </div>
+      <DailyGoalCelebration />
     </AppBackground>
   );
 }

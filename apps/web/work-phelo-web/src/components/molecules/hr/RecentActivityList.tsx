@@ -128,7 +128,7 @@ const EVENT_STYLES: Record<RecentActivityType, EventStyle> = {
   PROJECT_TASK_MOVED: { icon: ListChecks, color: '#2a78d6', title: () => 'task progress changed' },
 };
 
-function timeAgo(iso: string) {
+export function timeAgo(iso: string) {
   const diff = Date.now() - new Date(iso).getTime();
   const minutes = Math.floor(diff / 60_000);
   if (minutes < 1) return 'just now';

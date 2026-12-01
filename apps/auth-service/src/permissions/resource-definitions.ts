@@ -138,6 +138,12 @@ export const RESOURCES = [
     module: 'HR',
     description: 'Time Sheet: rates, costs, budgets and invoices',
   },
+  {
+    name: 'timesheet.approvals',
+    module: 'HR',
+    description:
+      "Time Sheet: everyone's submitted time, approving and rejecting it, and how often it is submitted",
+  },
   { name: 'announcements', module: 'HR', description: 'Company announcements' },
   { name: 'documents', module: 'HR', description: 'Employee documents' },
   { name: 'allowances', module: 'HR', description: 'Employee allowances' },

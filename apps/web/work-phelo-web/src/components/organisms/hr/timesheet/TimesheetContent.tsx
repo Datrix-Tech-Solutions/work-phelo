@@ -6,6 +6,7 @@ import { useDepartmentOptions } from '@/hooks/hr/useDepartments';
 import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
 import { usePermission } from '@/hooks/hr/usePermission';
 import { useSaveAction } from '@/hooks/hr/useSaveAction';
+import { useSubmittedEntries } from '@/hooks/hr/useSubmittedEntries';
 import { useTimeEntries } from '@/hooks/hr/useTimeEntries';
 import { Permission } from '@/lib/permissionMap';
 import { isDayLocked, isLocked, lockableDays } from '@/lib/timesheetLock';
@@ -19,6 +20,7 @@ import type { TimeEntry } from '@/types/timesheet';
 import { AddTimePanel } from '@/components/organisms/hr/timesheet/AddTimePanel';
 import { TimesheetDayGrid } from '@/components/organisms/hr/timesheet/TimesheetDayGrid';
 import { TimesheetMonthCalendar } from '@/components/organisms/hr/timesheet/TimesheetMonthCalendar';
+import { SubmitTimesheetButton } from '@/components/organisms/hr/timesheet/SubmitTimesheetButton';
 import {
   getTimesheetColumns,
   periodRange,
@@ -75,6 +77,7 @@ export function TimesheetContent() {
     { ...periodRange(columns), employeeId: isMe ? me?.id : undefined },
     !isMe || !!me,
   );
+  const submitted = useSubmittedEntries(entries);
   const isLoading = (isMe ? meLoading : employeesLoading) || recordsLoading || entriesLoading;
 
   const nameOf = (employeeId: string) => {
@@ -101,7 +104,12 @@ export function TimesheetContent() {
   const closeMonth = () => setOpenMonth((m) => ({ ...m, isOpen: false }));
   const openFrom = (mode: 'edit' | 'duplicate') => {
     if (!openDay) return;
-    setSource({ mode, entries: entriesOn(openDay.employeeId, openDay.date) });
+    const dayEntries = entriesOn(openDay.employeeId, openDay.date);
+    setSource({
+      mode,
+      // Submitted time can be copied, but is left out of an edit so it stays as it is.
+      entries: mode === 'edit' ? dayEntries.filter((e) => !submitted.has(e.id)) : dayEntries,
+    });
     setOpenDay(undefined);
     closeMonth();
     setDraggedTimes(undefined);
@@ -126,6 +134,9 @@ export function TimesheetContent() {
         onNext={() => setDate((d) => shiftTimesheetDate(view, d, 1))}
         onToday={setDate}
         // A year is locked a month at a time, from the month's own panel.
+        submit={
+          isMe ? <SubmitTimesheetButton employee={me} shown={periodRange(columns)} /> : undefined
+        }
         lock={
           view === 'yearly' || !canLock
             ? undefined
@@ -211,6 +222,7 @@ export function TimesheetContent() {
           employeeName={nameOf(openDay.employeeId)}
           entries={entriesOn(openDay.employeeId, openDay.date)}
           programmeNames={programmeNames}
+          submitted={submitted}
           isOwn={openDay.employeeId === me?.id}
           locked={isDayLocked(lockedDays, openDay.employeeId, openDay.date)}
           onToggleLock={

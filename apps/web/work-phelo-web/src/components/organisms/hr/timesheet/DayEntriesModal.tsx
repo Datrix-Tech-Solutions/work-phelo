@@ -1,6 +1,7 @@
 import { Button } from '@/components/atoms/Button';
 import { LockButton } from '@/components/molecules/hr/timesheet/LockButton';
 import { Modal } from '@/components/organisms/shared/Modal';
+import type { SubmittedState } from '@/hooks/hr/useSubmittedEntries';
 import { formatDate } from '@/lib/formatters';
 import { formatWorked, totalMinutes, workedMinutes } from '@/lib/timesheetTime';
 import { TimeEntry } from '@/types/timesheet';
@@ -12,6 +13,8 @@ interface Props {
   /** Everything the person logged that day. */
   entries: TimeEntry[];
   programmeNames: Map<string, string>;
+  /** Entries waiting for approval or approved, which can't be changed. */
+  submitted: Map<string, SubmittedState>;
   /** Only your own time can be changed or copied. */
   isOwn: boolean;
   /** A locked day can be copied from, but not changed. */
@@ -29,6 +32,7 @@ export function DayEntriesModal({
   employeeName,
   entries,
   programmeNames,
+  submitted,
   isOwn,
   locked,
   onToggleLock,
@@ -36,6 +40,8 @@ export function DayEntriesModal({
   onEdit,
   onClose,
 }: Props) {
+  const canEdit = !locked && entries.some((e) => !submitted.has(e.id));
+
   return (
     <Modal
       isOpen
@@ -53,7 +59,7 @@ export function DayEntriesModal({
               <Button variant="outline" onClick={onDuplicate}>
                 Duplicate
               </Button>
-              {!locked && <Button onClick={onEdit}>Edit</Button>}
+              {canEdit && <Button onClick={onEdit}>Edit</Button>}
             </>
           ) : (
             <Button variant="outline" onClick={onClose}>
@@ -80,7 +86,15 @@ export function DayEntriesModal({
                 <span className="truncate text-sm font-medium text-gray-900">
                   {programmeNames.get(entry.programmeId) ?? 'Unknown project'}
                 </span>
-                <span className="truncate text-xs text-gray-500">{entry.activity || '—'}</span>
+                <span className="truncate text-xs text-gray-500">
+                  {entry.activity || '—'}
+                  {submitted.get(entry.id) === 'pending' && (
+                    <span className="font-medium text-orange-600"> · Awaiting approval</span>
+                  )}
+                  {submitted.get(entry.id) === 'approved' && (
+                    <span className="font-medium text-green-700"> · Approved</span>
+                  )}
+                </span>
               </div>
               <span className="text-sm font-medium tabular-nums text-gray-700">
                 {formatWorked(workedMinutes(entry))}
