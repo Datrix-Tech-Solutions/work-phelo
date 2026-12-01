@@ -13,10 +13,21 @@ import {
   PickedProjectClient,
   ProjectClientSelect,
 } from '@/components/molecules/hr/projects/ProjectClientSelect';
+import {
+  ClientBillingErrors,
+  ClientBillingFields,
+  ClientBillingValues,
+  EMPTY_BILLING,
+  resolveEntityTypeId,
+  validateBilling,
+} from '@/components/molecules/marketing/ClientBillingFields';
 import { SidePanel } from '@/components/organisms/shared/SidePanel';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
+import { useTimeTotals } from '@/hooks/hr/useTimeEntries';
+import { useTimeInvoiceBilling, useTimeInvoices } from '@/hooks/hr/useTimeInvoices';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
 import { useToast } from '@/hooks/useToast';
-import { CURRENCIES, DEFAULT_CURRENCY } from '@/lib/payroll-engine/constants';
+import { apiErrorMessage } from '@/lib/apiError';
+import { DEFAULT_CURRENCY } from '@/lib/payroll-engine/constants';
 import { invoiceTotal, nextInvoiceNumber, programmeInvoiceLines } from '@/lib/programmeInvoice';
 import { summariseProgramme } from '@/lib/programmeSummary';
 import { formatMoney, toDateKey } from '@/lib/timesheetTime';
@@ -29,17 +40,10 @@ interface Form {
   client?: PickedProjectClient;
   issueDate: string;
   dueDate: string;
-  currency: string;
   lines: LineDraft[];
 }
 
 const emptyLine = (key: number): LineDraft => ({ key, name: '', amount: 0 });
-
-const CURRENCY_CHOICES = CURRENCIES.map((c) => ({
-  value: c.code,
-  label: c.code,
-  sublabel: c.label,
-}));
 
 interface Props {
   isOpen: boolean;
@@ -55,22 +59,34 @@ interface Props {
 /** A new invoice for a client. Not tied to one programme, so a client's page can use it too. */
 export function InvoicePanel({ isOpen, onClose, client, defaultLines, lockProjects }: Props) {
   const toast = useToast();
-  const { programmes, entries, invoices, addInvoice, donorDetails } = useTimesheetData();
+  const { programmes, donorDetails } = useTimeSheetRecords();
+  const { totals } = useTimeTotals();
+  const invoices = useTimeInvoices();
   const archivedClients = Object.keys(donorDetails).filter((id) => donorDetails[id].archived);
   // Null until something is changed, so the form follows what it was opened with.
   const [draft, setDraft] = useState<Form | null>(null);
   const [error, setError] = useState('');
+  const [billing, setBilling] = useState<ClientBillingValues>(EMPTY_BILLING);
+  const [billingErrors, setBillingErrors] = useState<ClientBillingErrors>({});
+  // One id per invoice: sending it again never creates a second one.
+  const [submissionId, setSubmissionId] = useState(() => crypto.randomUUID());
 
   const form: Form = draft ?? {
     number: nextInvoiceNumber(invoices),
     client,
     issueDate: toDateKey(new Date()),
     dueDate: '',
-    currency: DEFAULT_CURRENCY,
     lines: defaultLines.length
       ? defaultLines.map((line, i) => ({ ...line, key: i + 1 }))
       : [emptyLine(1)],
   };
+
+  const { options, lockedEntityTypeId, blockedReason, send } = useTimeInvoiceBilling(
+    form.client,
+    isOpen,
+  );
+  const currency = options?.baseCurrency ?? DEFAULT_CURRENCY;
+  const total = invoiceTotal(form.lines);
 
   const change = (changes: Partial<Form>) => {
     setError('');
@@ -99,7 +115,7 @@ export function InvoicePanel({ isOpen, onClose, client, defaultLines, lockProjec
     // Names aren't needed to work out the amount.
     const summary = summariseProgramme(
       programme,
-      entries.filter((e) => e.programmeId === programmeId),
+      totals.filter((t) => t.programmeId === programmeId),
       () => '',
     );
     changeLine(key, programmeInvoiceLines(programme, summary)[0]);
@@ -108,6 +124,9 @@ export function InvoicePanel({ isOpen, onClose, client, defaultLines, lockProjec
   const handleClose = () => {
     setDraft(null);
     setError('');
+    setBilling(EMPTY_BILLING);
+    setBillingErrors({});
+    setSubmissionId(crypto.randomUUID());
     onClose();
   };
 
@@ -121,30 +140,43 @@ export function InvoicePanel({ isOpen, onClose, client, defaultLines, lockProjec
     if (!form.client) return 'Select the client';
     if (!form.issueDate || !form.dueDate) return 'Pick the issue date and the due date';
     if (form.dueDate < form.issueDate) return 'The due date is before the issue date';
-    if (!form.currency) return 'Select the currency';
     if (form.lines.some((l) => !l.programmeId || l.amount <= 0)) {
       return 'Give every line a project and an amount';
     }
     return '';
   };
 
-  const handleSave = () => {
+  /** The billing choices, with the amount the lines come to. */
+  const billingValues = { ...billing, amount: total.toFixed(2) };
+
+  const handleSend = () => {
     const problem = findProblem();
-    if (problem || !form.client) return setError(problem);
-    addInvoice({
-      number: form.number.trim(),
-      client: form.client,
-      issueDate: form.issueDate,
-      dueDate: form.dueDate,
-      currency: form.currency,
-      lines: form.lines.map((l) => ({
-        name: l.name,
-        amount: l.amount,
-        programmeId: l.programmeId,
-      })),
-    });
-    toast.success('Invoice saved');
-    handleClose();
+    if (problem) return setError(problem);
+    if (blockedReason || !options) return setError(blockedReason ?? '');
+    const errors = validateBilling(billingValues, options, lockedEntityTypeId);
+    setBillingErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
+    send.mutate(
+      {
+        submissionId,
+        number: form.number.trim(),
+        issueDate: form.issueDate,
+        dueDate: form.dueDate,
+        lines: form.lines,
+        entityTypeId: resolveEntityTypeId(billingValues, options, lockedEntityTypeId),
+        transactionTypeId: billingValues.transactionTypeId,
+        amount: total,
+        description: billingValues.description.trim() || undefined,
+      },
+      {
+        onSuccess: () => {
+          toast.success('Invoice sent to Accounting');
+          handleClose();
+        },
+        onError: (e) => setError(apiErrorMessage(e, 'Failed to send the invoice')),
+      },
+    );
   };
 
   return (
@@ -152,28 +184,39 @@ export function InvoicePanel({ isOpen, onClose, client, defaultLines, lockProjec
       isOpen={isOpen}
       onClose={handleClose}
       title="Add Invoice"
-      description="Check the details and lines before saving."
+      description="Accounting will receive it as a draft, to review and post."
       footer={
         <div className="flex justify-end gap-3">
           <Button variant="secondary" onClick={handleClose}>
             Cancel
           </Button>
-          <Button onClick={handleSave}>Save Invoice</Button>
+          <Button
+            onClick={handleSend}
+            disabled={!!blockedReason}
+            isLoading={send.isPending}
+            loadingText="Sending…"
+          >
+            Send to Accounting
+          </Button>
         </div>
       }
     >
       <div className="flex flex-col gap-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <ProjectClientSelect
+            // A new client has no projects to invoice.
+            allowCreate={false}
             hiddenIds={archivedClients}
             label="Client"
-            placeholder="Select or add a client"
+            placeholder="Select a client"
             value={form.client ? clientValue(form.client.source, form.client.id) : ''}
             selected={form.client}
-            onChange={(_, next) =>
+            onChange={(_, next) => {
+              setBilling(EMPTY_BILLING);
+              setBillingErrors({});
               // Another client's projects don't belong on the invoice.
-              change({ client: next, ...(lockProjects ? {} : { lines: [emptyLine(1)] }) })
-            }
+              change({ client: next, ...(lockProjects ? {} : { lines: [emptyLine(1)] }) });
+            }}
           />
           <Input
             label="Invoice Number"
@@ -182,7 +225,7 @@ export function InvoicePanel({ isOpen, onClose, client, defaultLines, lockProjec
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <DatePicker
             label="Issue Date"
             value={form.issueDate}
@@ -193,12 +236,6 @@ export function InvoicePanel({ isOpen, onClose, client, defaultLines, lockProjec
             value={form.dueDate}
             minDate={form.issueDate || undefined}
             onChange={(dueDate) => change({ dueDate })}
-          />
-          <SearchSelect
-            label="Currency"
-            options={CURRENCY_CHOICES}
-            value={form.currency}
-            onChange={(currency) => change({ currency })}
           />
         </div>
 
@@ -256,10 +293,24 @@ export function InvoicePanel({ isOpen, onClose, client, defaultLines, lockProjec
 
         <div className="flex justify-between gap-3 border-t border-gray-200 pt-3">
           <span className="text-sm font-semibold text-gray-600">Total</span>
-          <span className="text-sm font-bold text-gray-900">
-            {formatMoney(invoiceTotal(form.lines), form.currency)}
-          </span>
+          <span className="text-sm font-bold text-gray-900">{formatMoney(total, currency)}</span>
         </div>
+
+        {form.client && blockedReason && (
+          <p className="text-sm font-medium text-amber-600">{blockedReason}</p>
+        )}
+        {form.client && !blockedReason && options && (
+          <div className="border-t border-gray-200 pt-3">
+            <ClientBillingFields
+              options={options}
+              values={billingValues}
+              onChange={setBilling}
+              errors={billingErrors}
+              lockedEntityTypeId={lockedEntityTypeId}
+              lockAmount
+            />
+          </div>
+        )}
 
         {error && <p className="text-sm text-red-500">{error}</p>}
       </div>

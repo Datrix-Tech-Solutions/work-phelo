@@ -76,10 +76,15 @@ export function ClientProjectsList({ projects, nameOf, onOpen }: Props) {
                 </span>
               )}
             </div>
-            <ActivityCell label="Budget" value={formatMoney(programme.budget)} />
+            <ActivityCell
+              label="Budget"
+              value={programme.access?.finances ? formatMoney(programme.budget) : '—'}
+            />
             <ActivityCell
               label="Amount to Bill"
-              value={formatMoney(amountToBill(programme, summary))}
+              value={
+                programme.access?.finances ? formatMoney(amountToBill(programme, summary)) : '—'
+              }
             />
           </ActivityRow>
         );

@@ -49,6 +49,7 @@ function setup(
         ),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    timeInvoice: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
   const accounting = {
     isConfigured: jest.fn().mockReturnValue(true),

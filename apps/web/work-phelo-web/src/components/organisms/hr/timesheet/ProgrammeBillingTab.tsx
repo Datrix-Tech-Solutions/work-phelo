@@ -41,7 +41,8 @@ function SetupCard({
 }: {
   title: string;
   note?: string;
-  onEdit: () => void;
+  /** Left out for those who may only look. */
+  onEdit?: () => void;
   children: React.ReactNode;
 }) {
   return (
@@ -51,9 +52,11 @@ function SetupCard({
           <h2 className="text-sm font-bold text-gray-900">{title}</h2>
           {note && <span className="text-xs text-gray-400">{note}</span>}
         </div>
-        <TableButton variant="blue" onClick={onEdit} aria-label={`Edit ${title}`} title="Edit">
-          <Pencil className="w-3.5 h-3.5" />
-        </TableButton>
+        {onEdit && (
+          <TableButton variant="blue" onClick={onEdit} aria-label={`Edit ${title}`} title="Edit">
+            <Pencil className="w-3.5 h-3.5" />
+          </TableButton>
+        )}
       </div>
       {children}
     </section>
@@ -74,12 +77,17 @@ export function ProgrammeBillingTab({ programme, summary }: Props) {
   const tracking = trackingStatus(programme.tracking, summary);
   const trackingInfo = TRACKING_METHODS.find((m) => m.value === programme.tracking?.method);
 
+  const canEdit = !!programme.access?.edit;
+
   const billed = members.filter((m) => m.minutes > 0);
 
   return (
     <>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <SetupCard title="Billing Method" onEdit={() => setEditing('billing')}>
+        <SetupCard
+          title="Billing Method"
+          onEdit={canEdit ? () => setEditing('billing') : undefined}
+        >
           <div className="flex flex-col gap-0.5">
             <span className="text-base font-semibold text-gray-900">{methodInfo?.label}</span>
             <span className="text-sm text-gray-500">{methodInfo?.description}</span>
@@ -91,7 +99,10 @@ export function ProgrammeBillingTab({ programme, summary }: Props) {
           </div>
         </SetupCard>
 
-        <SetupCard title="Budget Tracking" onEdit={() => setEditing('tracking')}>
+        <SetupCard
+          title="Budget Tracking"
+          onEdit={canEdit ? () => setEditing('tracking') : undefined}
+        >
           {tracking ? (
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -115,9 +126,11 @@ export function ProgrammeBillingTab({ programme, summary }: Props) {
           ) : (
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm text-gray-500">Not set up yet.</span>
-              <Button size="xs" variant="outline" onClick={() => setEditing('tracking')}>
-                Set Up Tracking
-              </Button>
+              {canEdit && (
+                <Button size="xs" variant="outline" onClick={() => setEditing('tracking')}>
+                  Set Up Tracking
+                </Button>
+              )}
             </div>
           )}
         </SetupCard>

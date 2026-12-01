@@ -5,10 +5,12 @@ import { useParams, useRouter } from 'next/navigation';
 import { Avatar } from '@/components/atoms/Avatar';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { Column, DataTable, RowAction } from '@/components/organisms/shared/DataTable';
-import { useToast } from '@/hooks/useToast';
+import { usePermission } from '@/hooks/hr/usePermission';
+import { useSaveAction } from '@/hooks/hr/useSaveAction';
+import { Permission } from '@/lib/permissionMap';
 import { DonorClientModal } from '@/components/organisms/hr/timesheet/DonorClientModal';
 import { useProjectClients } from '@/hooks/hr/useProjectClients';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
 import { ProjectClient } from '@/types/hr';
 import { DonorClientDetails } from '@/types/timesheet';
 
@@ -68,7 +70,10 @@ export function DonorsClientsTable() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [editing, setEditing] = useState<DonorClientRow>();
   const [status, setStatus] = useState('active');
-  const toast = useToast();
+  const { save } = useSaveAction();
+  const canCreate = usePermission(Permission.CREATE_TIME_PROGRAMME);
+  const canUpdate = usePermission(Permission.UPDATE_TIME_PROGRAMME);
+  const canManage = canCreate || canUpdate;
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
   useEffect(() => {
@@ -77,7 +82,7 @@ export function DonorsClientsTable() {
   }, [search]);
 
   const { data: clients = [], isLoading } = useProjectClients(debouncedSearch);
-  const { donorDetails, updateDonorDetails } = useTimesheetData();
+  const { donorDetails, updateDonorDetails } = useTimeSheetRecords();
   const rows: DonorClientRow[] = clients
     .map((c) => ({ ...c, ...donorDetails[c.id] }))
     .filter((c) => !!c.archived === (status === 'archived'));
@@ -87,10 +92,12 @@ export function DonorsClientsTable() {
     setPanelOpen(true);
   };
 
-  const setArchived = (row: DonorClientRow, archived: boolean) => {
-    updateDonorDetails(row.id, { archived });
-    toast.success(archived ? 'Donor or client archived' : 'Donor or client restored');
-  };
+  const setArchived = (row: DonorClientRow, archived: boolean) =>
+    save(
+      () => updateDonorDetails(row.id, { archived }),
+      'Failed to update the donor or client',
+      archived ? 'Donor or client archived' : 'Donor or client restored',
+    );
 
   const actions = (row: DonorClientRow): RowAction[] => [
     { label: 'Edit', onClick: () => openForm(row) },
@@ -105,7 +112,7 @@ export function DonorsClientsTable() {
         columns={COLUMNS}
         data={rows}
         isLoading={isLoading}
-        rowActions={actions}
+        rowActions={canManage ? actions : undefined}
         extraFilters={
           <div className="w-40">
             <SearchSelect
@@ -126,7 +133,9 @@ export function DonorsClientsTable() {
         searchPlaceholder="Search donors and clients..."
         searchValue={search}
         onSearch={setSearch}
-        actionButton={{ label: 'Add Donor or Client', onClick: () => openForm() }}
+        actionButton={
+          canManage ? { label: 'Add Donor or Client', onClick: () => openForm() } : undefined
+        }
         currentPage={1}
         totalPages={1}
         onPageChange={() => {}}

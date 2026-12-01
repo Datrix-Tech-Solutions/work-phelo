@@ -7,7 +7,10 @@ import {
   ActivityRow,
 } from '@/components/molecules/hr/timesheet/ActivityList';
 import { MemberRateField } from '@/components/molecules/hr/timesheet/MemberRateField';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
+import { useSaveAction } from '@/hooks/hr/useSaveAction';
+import { useTimeInvoices } from '@/hooks/hr/useTimeInvoices';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
+import { cn } from '@/lib/utils';
 import { isActivityDone, programmeActivities } from '@/lib/programmeActivities';
 import { amountToBill } from '@/lib/programmeBilling';
 import { invoicedAmount } from '@/lib/programmeInvoice';
@@ -23,21 +26,21 @@ interface Props {
 }
 
 export function ProgrammeOverviewTab({ programme, summary }: Props) {
-  const { entries, invoices, setMemberRate } = useTimesheetData();
+  const { setMemberRate } = useTimeSheetRecords();
+  const invoices = useTimeInvoices();
+  const { save } = useSaveAction();
+  const seesMoney = !!programme.access?.finances;
   const { budget, estimatedHours } = programme;
   const { minutes, rate, cost, members } = summary;
   const minutesLeft = Math.round(estimatedHours * 60) - minutes;
   const billable = amountToBill(programme, summary);
   const invoiced = invoicedAmount(invoices, programme.id);
-  const activities = programmeActivities(
-    programme,
-    entries.filter((e) => e.programmeId === programme.id),
-  );
+  const activities = programmeActivities(programme);
   const completed = activities.filter((name) => isActivityDone(programme, name)).length;
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className={cn('grid grid-cols-1 gap-3 sm:grid-cols-2', seesMoney && 'xl:grid-cols-4')}>
         <KpiCard
           label="Spent Hours"
           value={hoursText(minutes)}
@@ -55,29 +58,33 @@ export function ProgrammeOverviewTab({ programme, summary }: Props) {
           }
           subPlacement="below"
         />
-        <KpiCard
-          label="Total Budget"
-          value={formatMoney(budget)}
-          icon={Wallet}
-          sub={[
-            { label: 'Spent', value: formatMoney(cost) },
-            {
-              label: budget - cost < 0 ? 'Over' : 'Remaining',
-              value: formatMoney(Math.abs(budget - cost)),
-            },
-          ]}
-          subPlacement="below"
-        />
-        <KpiCard
-          label="Billable Amount"
-          value={formatMoney(billable)}
-          icon={Receipt}
-          sub={[
-            { label: 'Invoiced', value: formatMoney(invoiced) },
-            { label: 'Uninvoiced', value: formatMoney(Math.max(billable - invoiced, 0)) },
-          ]}
-          subPlacement="below"
-        />
+        {seesMoney && (
+          <>
+            <KpiCard
+              label="Total Budget"
+              value={formatMoney(budget)}
+              icon={Wallet}
+              sub={[
+                { label: 'Spent', value: formatMoney(cost) },
+                {
+                  label: budget - cost < 0 ? 'Over' : 'Remaining',
+                  value: formatMoney(Math.abs(budget - cost)),
+                },
+              ]}
+              subPlacement="below"
+            />
+            <KpiCard
+              label="Billable Amount"
+              value={formatMoney(billable)}
+              icon={Receipt}
+              sub={[
+                { label: 'Invoiced', value: formatMoney(invoiced) },
+                { label: 'Uninvoiced', value: formatMoney(Math.max(billable - invoiced, 0)) },
+              ]}
+              subPlacement="below"
+            />
+          </>
+        )}
         <KpiCard
           label="Tasks Completed"
           value={completed}
@@ -99,20 +106,32 @@ export function ProgrammeOverviewTab({ programme, summary }: Props) {
             leading={<Avatar name={member.name} size={32} />}
             name={member.name}
             detail={member.role}
-            gridClassName="grid-cols-[minmax(0,1fr)_120px_220px]"
+            gridClassName={
+              seesMoney
+                ? 'grid-cols-[minmax(0,1fr)_120px_220px]'
+                : 'grid-cols-[minmax(0,1fr)_120px]'
+            }
           >
             <ActivityCell label="Time Logged" value={formatWorked(member.minutes)} />
-            <div className="flex flex-col gap-0.5">
-              <span className="text-[10px] font-medium uppercase tracking-wide text-gray-400">
-                Rate per Hour
-              </span>
-              <MemberRateField
-                name={member.name}
-                value={member.ownRate ?? 0}
-                defaultRate={rate}
-                onSave={(next) => setMemberRate(programme.id, member.id, next)}
-              />
-            </div>
+            {seesMoney && (
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[10px] font-medium uppercase tracking-wide text-gray-400">
+                  Rate per Hour
+                </span>
+                <MemberRateField
+                  name={member.name}
+                  value={member.ownRate ?? 0}
+                  defaultRate={rate}
+                  readOnly={!programme.access?.edit}
+                  onSave={(next) =>
+                    save(
+                      () => setMemberRate(programme.id, member.id, next),
+                      'Failed to save the rate',
+                    )
+                  }
+                />
+              </div>
+            )}
           </ActivityRow>
         ))}
       </ActivityList>

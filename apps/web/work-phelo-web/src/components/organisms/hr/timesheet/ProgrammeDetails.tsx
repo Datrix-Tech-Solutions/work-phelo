@@ -12,8 +12,11 @@ import { ProgrammeOverview } from '@/components/organisms/hr/timesheet/Programme
 import { ProgrammeInvoiceTab } from '@/components/organisms/hr/timesheet/ProgrammeInvoiceTab';
 import { ProgrammeOverviewTab } from '@/components/organisms/hr/timesheet/ProgrammeOverviewTab';
 import { useEmployeeOptions } from '@/hooks/hr/useEmployees';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
-import { useToast } from '@/hooks/useToast';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
+import { usePermission } from '@/hooks/hr/usePermission';
+import { useSaveAction } from '@/hooks/hr/useSaveAction';
+import { useTimeTotals } from '@/hooks/hr/useTimeEntries';
+import { Permission } from '@/lib/permissionMap';
 import { ProgrammePanel } from '@/components/organisms/hr/timesheet/ProgrammePanel';
 import { pageBreadcrumb, pageContent } from '@/lib/layout';
 import { summariseProgramme } from '@/lib/programmeSummary';
@@ -41,14 +44,16 @@ export function ProgrammeDetails({
   listLabel = 'Programmes & Projects',
   clientHref,
 }: Props) {
-  // The records are in this browser, so the server has nothing to render them from.
+  // Who is signed in is only known in the browser, which decides what is offered here.
   const inBrowser = useInBrowser();
   const [tab, setTab] = useState<DetailsTab>('overview');
   // Kept after the panel closes, so it doesn't change while sliding away.
   const [panelMode, setPanelMode] = useState<'edit' | 'duplicate'>('edit');
   const [panelOpen, setPanelOpen] = useState(false);
-  const toast = useToast();
-  const { programmes, entries, updateProgramme } = useTimesheetData();
+  const { save, saving } = useSaveAction();
+  const { programmes, updateProgramme, isLoading } = useTimeSheetRecords();
+  const { totals } = useTimeTotals();
+  const canCreate = usePermission(Permission.CREATE_TIME_PROGRAMME);
   const { data: employees = [] } = useEmployeeOptions();
 
   if (!inBrowser) return null;
@@ -63,7 +68,7 @@ export function ProgrammeDetails({
   if (!programme) {
     return (
       <div className={`${pageBreadcrumb} shrink-0`}>
-        <TimesheetBreadcrumb trail={trail} current="Project not found" />
+        <TimesheetBreadcrumb trail={trail} current={isLoading ? 'Loading…' : 'Project not found'} />
       </div>
     );
   }
@@ -71,21 +76,28 @@ export function ProgrammeDetails({
   const names = new Map(employees.map((e) => [e.id, `${e.firstName} ${e.lastName}`]));
   const nameOf = (employeeId: string) => names.get(employeeId) ?? 'Unknown employee';
 
-  const logged = entries
-    .filter((e) => e.programmeId === id)
-    // Newest first.
-    .sort((a, b) => `${b.date}${b.startTime}`.localeCompare(`${a.date}${a.startTime}`));
-  const summary = summariseProgramme(programme, logged, nameOf);
+  const summary = summariseProgramme(
+    programme,
+    totals.filter((t) => t.programmeId === id),
+    nameOf,
+  );
 
   const openPanel = (mode: 'edit' | 'duplicate') => {
     setPanelMode(mode);
     setPanelOpen(true);
   };
 
-  const toggleArchived = () => {
-    updateProgramme(programme.id, { archived: !programme.archived });
-    toast.success(programme.archived ? 'Project restored' : 'Project archived');
-  };
+  const toggleArchived = () =>
+    save(
+      () => updateProgramme(programme.id, { archived: !programme.archived }),
+      programme.archived ? 'Failed to restore the project' : 'Failed to archive the project',
+      programme.archived ? 'Project restored' : 'Project archived',
+    );
+
+  const canEdit = !!programme.access?.edit;
+  const seesMoney = !!programme.access?.finances;
+  // Billing and invoices are all money.
+  const tabs = TABS.filter((t) => seesMoney || t.key === 'overview' || t.key === 'activities');
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -105,19 +117,26 @@ export function ProgrammeDetails({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Button size="xs" variant="outline" onClick={() => openPanel('edit')}>
-              Edit
-            </Button>
-            <Button size="xs" variant="success" onClick={() => openPanel('duplicate')}>
-              Duplicate
-            </Button>
-            <Button
-              size="xs"
-              variant={programme.archived ? 'outline' : 'danger'}
-              onClick={toggleArchived}
-            >
-              {programme.archived ? 'Restore' : 'Archive'}
-            </Button>
+            {canEdit && (
+              <Button size="xs" variant="outline" onClick={() => openPanel('edit')}>
+                Edit
+              </Button>
+            )}
+            {canCreate && (
+              <Button size="xs" variant="success" onClick={() => openPanel('duplicate')}>
+                Duplicate
+              </Button>
+            )}
+            {canEdit && (
+              <Button
+                size="xs"
+                variant={programme.archived ? 'outline' : 'danger'}
+                disabled={saving}
+                onClick={toggleArchived}
+              >
+                {programme.archived ? 'Restore' : 'Archive'}
+              </Button>
+            )}
           </div>
         </div>
 
@@ -131,14 +150,16 @@ export function ProgrammeDetails({
           timeUsed={summary.timeUsed}
         />
 
-        <TabBar tabs={TABS} activeTab={tab} onTabChange={(key) => setTab(key as DetailsTab)} />
+        <TabBar tabs={tabs} activeTab={tab} onTabChange={(key) => setTab(key as DetailsTab)} />
 
         {tab === 'overview' && <ProgrammeOverviewTab programme={programme} summary={summary} />}
-        {tab === 'activities' && (
-          <ProgrammeActivitiesTab programme={programme} entries={logged} nameOf={nameOf} />
+        {tab === 'activities' && <ProgrammeActivitiesTab programme={programme} nameOf={nameOf} />}
+        {tab === 'billing' && seesMoney && (
+          <ProgrammeBillingTab programme={programme} summary={summary} />
         )}
-        {tab === 'billing' && <ProgrammeBillingTab programme={programme} summary={summary} />}
-        {tab === 'invoice' && <ProgrammeInvoiceTab programme={programme} summary={summary} />}
+        {tab === 'invoice' && seesMoney && (
+          <ProgrammeInvoiceTab programme={programme} summary={summary} />
+        )}
       </div>
 
       <ProgrammePanel

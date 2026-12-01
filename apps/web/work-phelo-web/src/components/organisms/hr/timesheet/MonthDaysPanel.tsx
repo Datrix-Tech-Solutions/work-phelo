@@ -1,3 +1,5 @@
+import { Lock } from 'lucide-react';
+import { LockButton } from '@/components/molecules/hr/timesheet/LockButton';
 import { SidePanel } from '@/components/organisms/shared/SidePanel';
 import { formatWorked, totalMinutes } from '@/lib/timesheetTime';
 import { TimeEntry } from '@/types/timesheet';
@@ -11,6 +13,14 @@ interface Props {
   entries: TimeEntry[];
   programmeNames: Map<string, string>;
   onOpenDay: (date: string) => void;
+  isDayLocked: (date: string) => boolean;
+  /** Whether the whole month, up to today, is locked. */
+  locked: boolean;
+  /** Whether the person may lock at all. */
+  showLock: boolean;
+  /** Off for a month still to come. */
+  canLock: boolean;
+  onToggleLock: () => void;
   onClose: () => void;
 }
 
@@ -22,6 +32,11 @@ export function MonthDaysPanel({
   entries,
   programmeNames,
   onOpenDay,
+  isDayLocked,
+  locked,
+  showLock,
+  canLock,
+  onToggleLock,
   onClose,
 }: Props) {
   const days = [...new Set(entries.map((e) => e.date))].sort();
@@ -39,6 +54,13 @@ export function MonthDaysPanel({
       title={title}
       description={employeeName}
       width="sm:w-[480px]"
+      footer={
+        showLock ? (
+          <div className="flex justify-end">
+            <LockButton locked={locked} what="Month" disabled={!canLock} onClick={onToggleLock} />
+          </div>
+        ) : undefined
+      }
     >
       {days.length === 0 ? (
         <p className="text-sm text-gray-400">No time logged this month.</p>
@@ -66,8 +88,14 @@ export function MonthDaysPanel({
                     </span>
                     <span className="h-8 rounded-full bg-blue-500" />
                     <span className="flex min-w-0 flex-col leading-tight">
-                      <span className="truncate text-sm font-medium text-gray-900">
-                        {projects.join(', ')}
+                      <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-gray-900">
+                        {isDayLocked(day) && (
+                          <Lock
+                            className="w-3.5 h-3.5 shrink-0 text-gray-400"
+                            aria-label="Locked"
+                          />
+                        )}
+                        <span className="truncate">{projects.join(', ')}</span>
                       </span>
                       <span className="truncate text-xs text-gray-500">
                         {own.length} {own.length === 1 ? 'entry' : 'entries'}

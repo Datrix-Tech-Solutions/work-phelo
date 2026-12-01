@@ -5,7 +5,8 @@ import { Button } from '@/components/atoms/Button';
 import { NumberField } from '@/components/atoms/NumberField';
 import { OptionRadioGroup } from '@/components/molecules/hr/timesheet/OptionRadioGroup';
 import { Modal } from '@/components/organisms/shared/Modal';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
+import { useSaveAction } from '@/hooks/hr/useSaveAction';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
 import { BILLING_METHODS, billingOf, fixedFeeOf } from '@/lib/programmeBilling';
 import { BillingMethod, Programme } from '@/types/timesheet';
 
@@ -16,16 +17,21 @@ interface Props {
 
 /** How the programme's time is billed. Mounted only while open, so it starts from what is saved. */
 export function BillingSetupModal({ programme, onClose }: Props) {
-  const { setProgrammeSetup } = useTimesheetData();
+  const { setProgrammeSetup } = useTimeSheetRecords();
+  const { save, saving } = useSaveAction();
   const [method, setMethod] = useState<BillingMethod>(billingOf(programme).method);
   // Starts at the budget, which is what a fixed fee is usually agreed as.
   const [fixedFee, setFixedFee] = useState(fixedFeeOf(programme));
 
-  const handleSave = () => {
-    setProgrammeSetup(programme.id, {
-      billing: { method, ...(method === 'FIXED_FEE' ? { fixedFee } : {}) },
-    });
-    onClose();
+  const handleSave = async () => {
+    const saved = await save(
+      () =>
+        setProgrammeSetup(programme.id, {
+          billing: { method, ...(method === 'FIXED_FEE' ? { fixedFee } : {}) },
+        }),
+      'Failed to save the billing method',
+    );
+    if (saved) onClose();
   };
 
   return (
@@ -39,7 +45,9 @@ export function BillingSetupModal({ programme, onClose }: Props) {
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={handleSave}>Save</Button>
+          <Button onClick={handleSave} isLoading={saving} loadingText="Saving…">
+            Save
+          </Button>
         </>
       }
     >

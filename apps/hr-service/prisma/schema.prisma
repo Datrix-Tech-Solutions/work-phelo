@@ -592,6 +592,10 @@ model Employee {
   assignedProjectTasks   ProjectTask[]               @relation("AssignedProjectTasks")
   projectTaskAssignments ProjectTaskAssignee[]
   projectTimeEntries     ProjectTimeEntry[]
+  managedTimeProgrammes  TimeProgramme[]             @relation("ManagedTimeProgrammes")
+  timeProgrammeMembers   TimeProgrammeMember[]
+  timeLogs               TimeLog[]
+  timeDayLocks           TimeDayLock[]
   recruitmentStageMoves  RecruitmentStageHistory[]   @relation("RecruitmentStageChangedBy")
   scheduledInterviews    RecruitmentInterview[]      @relation("RecruitmentInterviewScheduledBy")
   offboarding            OffboardingRecord?
@@ -2632,5 +2636,216 @@ model CompanyAgreementSignature {
   @@index([tenantId, employeeId, status])
   @@index([tenantId, agreementId, status])
   @@index([tenantId, versionId, status])
+  @@schema("hr")
+}
+
+// ── Time Sheet ─────────────────────────────────────────────────────────────
+// Kept apart from project management: a programme may start as a copy of a project, and its time is
+// logged by start and end time against its own activities.
+
+enum TimeBillingMethod {
+  PER_PERSON
+  PROJECT_RATE
+  FIXED_FEE
+
+  @@schema("hr")
+}
+
+enum TimeTrackingMethod {
+  HOURS
+  COST
+
+  @@schema("hr")
+}
+
+model TimeProgramme {
+  id              String               @id @default(uuid())
+  tenantId        String
+  name            String
+  /// The project management project it was filled in from, if any. The two don't stay in step.
+  sourceProjectId String?
+  /// The donor or client, with its name as it was last read.
+  clientId        String?
+  clientName      String?
+  clientSource    ProjectClientSource?
+  managerId       String?
+  startDate       DateTime?            @db.Date
+  endDate         DateTime?            @db.Date
+  budget          Decimal              @default(0) @db.Decimal(15, 2)
+  estimatedHours  Decimal              @default(0) @db.Decimal(9, 2)
+  billingMethod   TimeBillingMethod    @default(PER_PERSON)
+  /// For a fixed fee; the budget stands in while it is null.
+  fixedFee        Decimal?             @db.Decimal(15, 2)
+  /// Budget tracking is for reporting only. Null until it is set up.
+  trackingMethod  TimeTrackingMethod?
+  trackingHours   Decimal?             @db.Decimal(9, 2)
+  trackingCost    Decimal?             @db.Decimal(15, 2)
+  alertPercent    Int                  @default(80)
+  isArchived      Boolean              @default(false)
+  createdByUserId String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  manager    Employee?               @relation("ManagedTimeProgrammes", fields: [managerId], references: [id], onDelete: SetNull)
+  members    TimeProgrammeMember[]
+  activities   TimeProgrammeActivity[]
+  logs         TimeLog[]
+  invoiceLines TimeInvoiceLine[]
+
+  @@index([tenantId, isArchived])
+  @@index([tenantId, clientId])
+  @@index([tenantId, managerId])
+  @@schema("hr")
+}
+
+model TimeProgrammeMember {
+  id          String   @id @default(uuid())
+  tenantId    String
+  programmeId String
+  employeeId  String
+  /// False for a manager who has a rate here without being one of the members.
+  isMember    Boolean  @default(true)
+  /// Their own rate; the programme's rate (budget over estimated hours) applies while null.
+  hourlyRate  Decimal? @db.Decimal(15, 2)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  programme TimeProgramme @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  employee  Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([programmeId, employeeId])
+  @@index([tenantId, employeeId])
+  @@schema("hr")
+}
+
+model TimeProgrammeActivity {
+  id              String    @id @default(uuid())
+  tenantId        String
+  programmeId     String
+  name            String
+  /// The name trimmed and lower-cased, so a programme never lists one twice.
+  nameKey         String
+  /// Set while completed: no new time can be logged against it.
+  completedAt     DateTime?
+  createdByUserId String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  programme TimeProgramme @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  logs      TimeLog[]
+
+  @@unique([programmeId, nameKey])
+  @@unique([id, programmeId])
+  @@index([tenantId, programmeId])
+  @@schema("hr")
+}
+
+/// A stretch of one person's day spent on an activity. Times are minutes from midnight on `date`, so
+/// they mean the same whatever timezone they are read in. An activity with time can't be deleted.
+model TimeLog {
+  id          String   @id @default(uuid())
+  tenantId    String
+  employeeId  String
+  programmeId String
+  activityId  String
+  date        DateTime @db.Date
+  startMinute Int
+  endMinute   Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  employee  Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  programme TimeProgramme         @relation(fields: [programmeId], references: [id])
+  /// Both columns, so the activity is always one of the programme's own.
+  activity  TimeProgrammeActivity @relation(fields: [activityId, programmeId], references: [id, programmeId])
+
+  @@index([tenantId, employeeId, date])
+  @@index([tenantId, programmeId, date])
+  @@index([tenantId, date])
+  @@index([activityId])
+  @@schema("hr")
+}
+
+/// A day of one person's time that can't be changed while this row exists.
+model TimeDayLock {
+  id             String   @id @default(uuid())
+  tenantId       String
+  employeeId     String
+  date           DateTime @db.Date
+  lockedByUserId String
+  createdAt      DateTime @default(now())
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, date])
+  @@index([tenantId, date])
+  @@schema("hr")
+}
+
+/// Time Sheet's own details for a donor or client, whose name is project management's.
+model TimeClientProfile {
+  id            String   @id @default(uuid())
+  tenantId      String
+  clientId      String
+  businessType  String?
+  country       String?
+  address       String?
+  contactPerson String?
+  phone         String?
+  isArchived    Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([tenantId, clientId])
+  @@schema("hr")
+}
+
+/// An invoice raised from Time Sheet. The invoice itself is a transaction in Accounting; this keeps
+/// its number, dates and what each line was for.
+model TimeInvoice {
+  /// The id the form was submitted with, so a repeat never raises a second one.
+  id              String   @id
+  tenantId        String
+  number          String
+  clientId        String
+  clientName      String
+  /// Which module the client belongs to, and so which one sends the invoice to Accounting.
+  clientSource    ProjectClientSource
+  issueDate       DateTime @db.Date
+  dueDate         DateTime @db.Date
+  /// Accounting's base currency at the time.
+  currency        String
+  amount          Decimal  @db.Decimal(15, 2)
+  /// Null only while it is on its way to Accounting.
+  transactionId   String?
+  /// What Accounting last said about it, e.g. DRAFT, POSTED, REVERSED or REJECTED. Null for a
+  /// marketing client's, which Accounting reports to marketing.
+  state           String?
+  createdByUserId String
+  createdAt       DateTime @default(now())
+
+  lines TimeInvoiceLine[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, clientId])
+  @@index([tenantId, transactionId])
+  @@schema("hr")
+}
+
+model TimeInvoiceLine {
+  id          String  @id @default(uuid())
+  tenantId    String
+  invoiceId   String
+  programmeId String
+  /// The programme's name when it was invoiced.
+  name        String
+  amount      Decimal @db.Decimal(15, 2)
+  position    Int
+
+  invoice   TimeInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  programme TimeProgramme @relation(fields: [programmeId], references: [id])
+
+  @@index([invoiceId])
+  @@index([tenantId, programmeId])
   @@schema("hr")
 }

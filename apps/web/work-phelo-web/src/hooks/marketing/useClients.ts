@@ -123,8 +123,9 @@ export function useAddClientInteraction(id: string) {
 }
 
 /** Whether Accounting is set up to bill clients, and what the billing form offers. */
-export function useBillingOptions() {
+export function useBillingOptions(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: [...CLIENTS_KEY, 'billing-options'] as const,
     queryFn: async () => {
       const res = await api.get<BillingOptions>(`${ENDPOINT}/billing/options`);

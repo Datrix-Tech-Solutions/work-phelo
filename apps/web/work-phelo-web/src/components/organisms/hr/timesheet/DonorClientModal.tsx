@@ -7,9 +7,8 @@ import { Input } from '@/components/atoms/Input';
 import { PhoneInput } from '@/components/atoms/PhoneInput';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { useCreateProjectClient } from '@/hooks/hr/useProjectClients';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
-import { useToast } from '@/hooks/useToast';
-import { apiErrorMessage } from '@/lib/apiError';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
+import { useSaveAction } from '@/hooks/hr/useSaveAction';
 
 const BUSINESS_TYPE_OPTIONS = [
   'Individuals',
@@ -37,9 +36,9 @@ interface Props {
 }
 
 export function DonorClientModal({ isOpen, onClose, client: editing }: Props) {
-  const toast = useToast();
   const createClient = useCreateProjectClient();
-  const { donorDetails, saveDonorDetails, updateDonorDetails } = useTimesheetData();
+  const { donorDetails, saveDonorDetails, updateDonorDetails } = useTimeSheetRecords();
+  const { save, saving } = useSaveAction();
   const [form, setForm] = useState(EMPTY_FORM);
   const [nameError, setNameError] = useState('');
 
@@ -73,25 +72,22 @@ export function DonorClientModal({ isOpen, onClose, client: editing }: Props) {
     onClose();
   };
 
-  /** The name goes to project management, which both share; the other details stay in this browser. */
+  /** The name goes to project management, which both share; the other details are Time Sheet's. */
   const handleSave = async () => {
     const { name, ...details } = form;
     if (!name.trim()) return setNameError('Enter the name');
     // A dial code on its own isn't a number.
     const phone = /^\+\d{1,3}$/.test(details.phone) ? '' : details.phone;
-    if (editing) {
-      updateDonorDetails(editing.id, { ...details, phone });
-      toast.success('Donor or client updated');
-      return handleClose();
-    }
-    try {
-      const client = await createClient.mutateAsync(name.trim());
-      saveDonorDetails(client.id, { ...details, phone });
-      toast.success('Donor or client saved');
-      handleClose();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, 'Failed to save the donor or client'));
-    }
+    const saved = await save(
+      async () => {
+        if (editing) return updateDonorDetails(editing.id, { ...details, phone });
+        const client = await createClient.mutateAsync(name.trim());
+        await saveDonorDetails(client.id, { ...details, phone });
+      },
+      'Failed to save the donor or client',
+      editing ? 'Donor or client updated' : 'Donor or client saved',
+    );
+    if (saved) handleClose();
   };
 
   return (
@@ -106,7 +102,7 @@ export function DonorClientModal({ isOpen, onClose, client: editing }: Props) {
           <Button variant="outline" onClick={handleClose}>
             Cancel
           </Button>
-          <Button onClick={handleSave} isLoading={createClient.isPending} loadingText="Saving…">
+          <Button onClick={handleSave} isLoading={saving} loadingText="Saving…">
             Save
           </Button>
         </>

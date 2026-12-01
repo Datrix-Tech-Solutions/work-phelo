@@ -108,6 +108,15 @@ export enum Permission {
   DELETE_PROJECT_TASK = 'delete:project_task',
   ASSIGN_PROJECT_TASK = 'assign:project_task',
 
+  // ── Time Sheet (project time; a person's own time needs no permission) ────
+  READ_TIME_ENTRIES = 'read:time_entries',
+  LOCK_TIME_ENTRIES = 'lock:time_entries',
+  READ_TIME_PROGRAMMES = 'read:time_programmes',
+  CREATE_TIME_PROGRAMME = 'create:time_programme',
+  UPDATE_TIME_PROGRAMME = 'update:time_programme',
+  READ_TIME_FINANCES = 'read:time_finances',
+  CREATE_TIME_INVOICE = 'create:time_invoice',
+
   READ_ANNOUNCEMENTS = 'read:announcements',
   MANAGE_ANNOUNCEMENTS = 'manage:announcements',
 
@@ -229,6 +238,15 @@ export const PERMISSION_MAP: Record<string, string[]> = {
   [Permission.READ_ASSETS]: ['assets:VIEW'],
   [Permission.ASSIGN_ASSET]: ['assets:ASSIGN'],
 
+  // Time Sheet
+  [Permission.READ_TIME_ENTRIES]: ['timesheet.entries:VIEW', 'timesheet.finances:VIEW'],
+  [Permission.LOCK_TIME_ENTRIES]: ['timesheet.locks:EDIT'],
+  [Permission.READ_TIME_PROGRAMMES]: ['timesheet.programmes:VIEW'],
+  [Permission.CREATE_TIME_PROGRAMME]: ['timesheet.programmes:CREATE'],
+  [Permission.UPDATE_TIME_PROGRAMME]: ['timesheet.programmes:EDIT'],
+  [Permission.READ_TIME_FINANCES]: ['timesheet.finances:VIEW'],
+  [Permission.CREATE_TIME_INVOICE]: ['timesheet.finances:CREATE'],
+
   // Projects & Tasks
   [Permission.CREATE_PROJECT]: ['projects:CREATE'],
   [Permission.READ_PROJECTS]: ['projects:VIEW'],
@@ -299,6 +317,10 @@ export const RESOURCE_ACTIONS: Record<string, string[]> = {
   projects: ['VIEW', 'CREATE', 'EDIT', 'DELETE', 'ASSIGN'],
   'project-tasks': ['VIEW', 'CREATE', 'EDIT', 'DELETE', 'ASSIGN'],
   announcements: ['VIEW', 'CREATE', 'EDIT', 'DELETE'],
+  'timesheet.entries': ['VIEW'],
+  'timesheet.locks': ['EDIT'],
+  'timesheet.programmes': ['VIEW', 'CREATE', 'EDIT'],
+  'timesheet.finances': ['VIEW', 'CREATE'],
   documents: ['VIEW', 'CREATE', 'EDIT'],
   allowances: ['VIEW', 'CREATE', 'EDIT'],
   'payroll-reports': ['VIEW', 'EXPORT'],
@@ -368,6 +390,10 @@ export const PERMISSION_UI_VISIBLE_RESOURCES = new Set([
   'appraisal-reviews',
   'projects',
   'project-tasks',
+  'timesheet.entries',
+  'timesheet.locks',
+  'timesheet.programmes',
+  'timesheet.finances',
   'hr-settings',
   'hr.dashboard',
   'hr.reports',

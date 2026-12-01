@@ -16,8 +16,12 @@ import { InvoicePanel } from '@/components/organisms/hr/timesheet/InvoicePanel';
 import { useEmployeeOptions } from '@/hooks/hr/useEmployees';
 import { useInBrowser } from '@/hooks/hr/useInBrowser';
 import { useProjectClients } from '@/hooks/hr/useProjectClients';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
-import { useToast } from '@/hooks/useToast';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
+import { usePermission } from '@/hooks/hr/usePermission';
+import { useSaveAction } from '@/hooks/hr/useSaveAction';
+import { useTimeTotals } from '@/hooks/hr/useTimeEntries';
+import { useTimeInvoices } from '@/hooks/hr/useTimeInvoices';
+import { Permission } from '@/lib/permissionMap';
 import { pageBreadcrumb, pageContent } from '@/lib/layout';
 import { programmeInvoiceLines } from '@/lib/programmeInvoice';
 import { summariseProgramme } from '@/lib/programmeSummary';
@@ -36,14 +40,20 @@ interface Props {
 
 export function DonorClientDetailsView({ id, listHref }: Props) {
   const router = useRouter();
-  // The records are in this browser, so the server has nothing to render them from.
+  // Who is signed in is only known in the browser, which decides what is offered here.
   const inBrowser = useInBrowser();
   const [tab, setTab] = useState<ClientTab>('projects');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(false);
-  const toast = useToast();
+  const { save, saving } = useSaveAction();
+  const canCreate = usePermission(Permission.CREATE_TIME_PROGRAMME);
+  const canUpdate = usePermission(Permission.UPDATE_TIME_PROGRAMME);
+  const canManage = canCreate || canUpdate;
   const { data: clients = [], isLoading } = useProjectClients();
-  const { donorDetails, programmes, entries, invoices, updateDonorDetails } = useTimesheetData();
+  const { donorDetails, programmes, updateDonorDetails } = useTimeSheetRecords();
+  const { totals } = useTimeTotals();
+  const invoices = useTimeInvoices();
+  const canInvoice = usePermission(Permission.CREATE_TIME_INVOICE);
   const { data: employees = [] } = useEmployeeOptions();
 
   if (!inBrowser) return null;
@@ -67,7 +77,7 @@ export function DonorClientDetailsView({ id, listHref }: Props) {
       programme,
       summary: summariseProgramme(
         programme,
-        entries.filter((e) => e.programmeId === programme.id),
+        totals.filter((t) => t.programmeId === programme.id),
         nameOf,
       ),
     }));
@@ -76,10 +86,12 @@ export function DonorClientDetailsView({ id, listHref }: Props) {
     .flatMap((p) => programmeInvoiceLines(p.programme, p.summary))
     .filter((line) => line.amount > 0);
 
-  const toggleArchived = () => {
-    updateDonorDetails(id, { archived: !details?.archived });
-    toast.success(details?.archived ? 'Donor or client restored' : 'Donor or client archived');
-  };
+  const toggleArchived = () =>
+    save(
+      () => updateDonorDetails(id, { archived: !details?.archived }),
+      'Failed to update the donor or client',
+      details?.archived ? 'Donor or client restored' : 'Donor or client archived',
+    );
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -98,18 +110,21 @@ export function DonorClientDetailsView({ id, listHref }: Props) {
               <p className="text-xs text-gray-500 truncate">{details.businessType}</p>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button size="xs" variant="outline" onClick={() => setEditing(true)}>
-              Edit
-            </Button>
-            <Button
-              size="xs"
-              variant={details?.archived ? 'outline' : 'danger'}
-              onClick={toggleArchived}
-            >
-              {details?.archived ? 'Restore' : 'Archive'}
-            </Button>
-          </div>
+          {canManage && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button size="xs" variant="outline" onClick={() => setEditing(true)}>
+                Edit
+              </Button>
+              <Button
+                size="xs"
+                variant={details?.archived ? 'outline' : 'danger'}
+                disabled={saving}
+                onClick={toggleArchived}
+              >
+                {details?.archived ? 'Restore' : 'Archive'}
+              </Button>
+            </div>
+          )}
         </div>
 
         <CollapsibleOverview>
@@ -133,10 +148,12 @@ export function DonorClientDetailsView({ id, listHref }: Props) {
         )}
         {tab === 'invoices' && (
           <>
-            <Button size="sm" className="gap-1.5 self-end" onClick={() => setAdding(true)}>
-              <Plus className="w-4 h-4" />
-              Add Invoice
-            </Button>
+            {canInvoice && (
+              <Button size="sm" className="gap-1.5 self-end" onClick={() => setAdding(true)}>
+                <Plus className="w-4 h-4" />
+                Add Invoice
+              </Button>
+            )}
             <InvoiceList invoices={invoices.filter((i) => i.client.id === id)} />
           </>
         )}

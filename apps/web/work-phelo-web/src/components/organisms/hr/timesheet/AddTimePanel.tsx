@@ -7,9 +7,11 @@ import { Button } from '@/components/atoms/Button';
 import { DatePicker } from '@/components/atoms/DatePicker';
 import { TimeEntryDraft, TimeEntryRow } from '@/components/molecules/hr/timesheet/TimeEntryRow';
 import { isActivityDone, programmeActivities } from '@/lib/programmeActivities';
+import { isDayLocked } from '@/lib/timesheetLock';
 import { useMyProfile } from '@/hooks/hr/useEmployees';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
-import { useToast } from '@/hooks/useToast';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
+import { useSaveAction } from '@/hooks/hr/useSaveAction';
+import { useTimeEntries } from '@/hooks/hr/useTimeEntries';
 import {
   formatWorked,
   isEndBeforeStart,
@@ -40,15 +42,9 @@ interface Props {
 
 /** Your time worked on one day, across as many projects as needed. */
 export function AddTimePanel({ initialDate, initialTimes, source, isOpen, onClose }: Props) {
-  const toast = useToast();
+  const { save, saving } = useSaveAction();
   const { data: me } = useMyProfile();
-  const {
-    programmes,
-    entries: savedEntries,
-    addEntries,
-    replaceEntries,
-    addActivities,
-  } = useTimesheetData();
+  const { programmes, saveEntries, lockedDays } = useTimeSheetRecords();
   // Null until changed, so the panel opens on the day being viewed.
   const [pickedDate, setPickedDate] = useState<string | null>(null);
   const [rows, setRows] = useState(() => [emptyEntry(1)]);
@@ -79,6 +75,14 @@ export function AddTimePanel({ initialDate, initialTimes, source, isOpen, onClos
   const replaced = editing ? source.entries : [];
   // A copy is for another day, so its date is left to be picked.
   const date = pickedDate ?? (source ? (replaced[0]?.date ?? '') : initialDate);
+  // What is already logged that day, to catch an overlap before saving.
+  const { entries: sameDayEntries } = useTimeEntries(
+    { from: date, to: date, employeeId: me?.id },
+    isOpen && !!date && !!me,
+  );
+  /** Neither the day saved to, nor the one an edit takes entries from, can be locked. */
+  const locked =
+    !!me && [date, replaced[0]?.date ?? ''].some((day) => isDayLocked(lockedDays, me.id, day));
   // Time is logged only against projects you manage or are a member of.
   const projectOptions = programmes
     .filter(
@@ -92,8 +96,7 @@ export function AddTimePanel({ initialDate, initialTimes, source, isOpen, onClos
   const activityOptionsFor = (programmeId: string) => {
     const programme = programmes.find((p) => p.id === programmeId);
     if (!programme) return [];
-    const logged = savedEntries.filter((e) => e.programmeId === programmeId);
-    return programmeActivities(programme, logged)
+    return programmeActivities(programme)
       .filter((name) => !isActivityDone(programme, name))
       .map((name) => ({ value: name, label: name }));
   };
@@ -130,7 +133,7 @@ export function AddTimePanel({ initialDate, initialTimes, source, isOpen, onClos
   };
 
   /** What stops the rows being saved, if anything. */
-  const findProblem = (employeeId: string): string => {
+  const findProblem = (): string => {
     if (!date) return 'Pick the date the time was worked';
     if (source?.mode === 'duplicate' && date === source.entries[0]?.date) {
       return 'Pick a different day from the one being copied';
@@ -155,43 +158,35 @@ export function AddTimePanel({ initialDate, initialTimes, source, isOpen, onClos
     if (rows.some((row, i) => rows.slice(i + 1).some((other) => timesOverlap(row, other)))) {
       return 'Two rows cover the same time';
     }
-    const sameDay = savedEntries.filter(
-      (e) => e.employeeId === employeeId && e.date === date && !replaced.some((r) => r.id === e.id),
-    );
+    const sameDay = sameDayEntries.filter((e) => !replaced.some((r) => r.id === e.id));
     if (rows.some((row) => sameDay.some((saved) => timesOverlap(row, saved)))) {
       return 'Some of this time is already logged on this date';
     }
     return '';
   };
 
-  const handleSave = () => {
-    if (!me) return;
-    const problem = findProblem(me.id);
+  const handleSave = async () => {
+    if (!me || locked) return;
+    const problem = findProblem();
     if (problem) return setError(problem);
     const inputs = rows.map((row) => ({
       id: row.entryId,
-      employeeId: me.id,
-      date,
       programmeId: row.programmeId,
       activity: row.activity.trim(),
       startTime: row.startTime,
       endTime: row.endTime,
     }));
-    if (editing) {
-      replaceEntries(
-        replaced.map((e) => e.id),
-        inputs,
-      );
-    } else addEntries(inputs);
-    // An activity made here joins its project's list.
-    for (const programmeId of new Set(rows.map((r) => r.programmeId))) {
-      addActivities(
-        programmeId,
-        rows.filter((r) => r.programmeId === programmeId).map((r) => r.activity),
-      );
-    }
-    toast.success(editing ? 'Time updated' : 'Time saved');
-    handleClose();
+    const saved = await save(
+      () =>
+        saveEntries(
+          date,
+          inputs,
+          replaced.map((e) => e.id),
+        ),
+      'Failed to save the time',
+      editing ? 'Time updated' : 'Time saved',
+    );
+    if (saved) handleClose();
   };
 
   return (
@@ -211,7 +206,12 @@ export function AddTimePanel({ initialDate, initialTimes, source, isOpen, onClos
           <Button variant="secondary" onClick={handleClose}>
             Cancel
           </Button>
-          <Button onClick={handleSave} disabled={!me}>
+          <Button
+            onClick={handleSave}
+            disabled={!me || locked}
+            isLoading={saving}
+            loadingText="Saving…"
+          >
             {editing ? 'Save Changes' : 'Save Time'}
           </Button>
         </div>
@@ -237,6 +237,12 @@ export function AddTimePanel({ initialDate, initialTimes, source, isOpen, onClos
             }}
           />
         </div>
+
+        {locked && (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-700">
+            This day is locked. Pick another day, or unlock it first.
+          </p>
+        )}
 
         <div className="flex flex-col gap-3">
           {rows.map((row) => (

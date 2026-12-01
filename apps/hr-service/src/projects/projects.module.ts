@@ -32,6 +32,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     ProjectAccountingClient,
     ProjectTemplatesService,
   ],
-  exports: [ProjectsService],
+  // Time Sheet raises its invoices through the same connection to Accounting.
+  exports: [ProjectsService, ProjectAccountingClient],
 })
 export class ProjectsModule {}

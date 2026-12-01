@@ -108,6 +108,15 @@ export enum Permission {
   DELETE_PROJECT_TASK = 'delete:project_task',
   ASSIGN_PROJECT_TASK = 'assign:project_task',
 
+  // ── Time Sheet (project time; a person's own time needs no permission) ────
+  READ_TIME_ENTRIES = 'read:time_entries',
+  LOCK_TIME_ENTRIES = 'lock:time_entries',
+  READ_TIME_PROGRAMMES = 'read:time_programmes',
+  CREATE_TIME_PROGRAMME = 'create:time_programme',
+  UPDATE_TIME_PROGRAMME = 'update:time_programme',
+  READ_TIME_FINANCES = 'read:time_finances',
+  CREATE_TIME_INVOICE = 'create:time_invoice',
+
   READ_ANNOUNCEMENTS = 'read:announcements',
   MANAGE_ANNOUNCEMENTS = 'manage:announcements',
 

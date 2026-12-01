@@ -9,7 +9,9 @@ import {
   ActivityList,
   ActivityRow,
 } from '@/components/molecules/hr/timesheet/ActivityList';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
+import { useSaveAction } from '@/hooks/hr/useSaveAction';
+import { useTimeEntries } from '@/hooks/hr/useTimeEntries';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
 import { formatDate } from '@/lib/formatters';
 import { isActivityDone, programmeActivities } from '@/lib/programmeActivities';
 import { formatWorked, totalMinutes, workedMinutes } from '@/lib/timesheetTime';
@@ -54,13 +56,18 @@ function groupByActivity(names: string[], entries: TimeEntry[]): ActivityGroup[]
 
 interface Props {
   programme: Programme;
-  /** Newest first. */
-  entries: TimeEntry[];
   nameOf: (employeeId: string) => string;
 }
 
-export function ProgrammeActivitiesTab({ programme, entries, nameOf }: Props) {
-  const { addActivities, removeActivity, setActivityDone } = useTimesheetData();
+export function ProgrammeActivitiesTab({ programme, nameOf }: Props) {
+  const { entries: logged } = useTimeEntries({ programmeId: programme.id });
+  // Newest first.
+  const entries = [...logged].sort((a, b) =>
+    `${b.date}${b.startTime}`.localeCompare(`${a.date}${a.startTime}`),
+  );
+  const { addActivities, removeActivity, setActivityDone } = useTimeSheetRecords();
+  const { save, saving } = useSaveAction();
+  const canEdit = !!programme.access?.edit;
   const [search, setSearch] = useState('');
   const activityNames = programmeActivities(programme, entries);
 
@@ -90,10 +97,14 @@ export function ProgrammeActivitiesTab({ programme, entries, nameOf }: Props) {
         noun={['activity', 'activities']}
         emptyMessage={query ? 'No activities found.' : 'No activities yet.'}
         footer={
-          <AddActivityRow
-            existing={activityNames}
-            onAdd={(name) => addActivities(programme.id, [name])}
-          />
+          programme.access?.addActivities ? (
+            <AddActivityRow
+              existing={activityNames}
+              onAdd={(name) =>
+                save(() => addActivities(programme.id, [name]), 'Failed to add the activity')
+              }
+            />
+          ) : undefined
         }
       >
         {activities.map((group) => {
@@ -129,11 +140,17 @@ export function ProgrammeActivitiesTab({ programme, entries, nameOf }: Props) {
               <ActivityCell label="Time Spent" value={formatWorked(group.minutes)} />
               {/* Each button keeps its own slot, so they line up down the list. */}
               <div className="grid grid-cols-[6rem_2.5rem] items-center justify-items-center gap-2">
-                {named ? (
+                {named && canEdit ? (
                   <TableButton
                     variant={done ? 'gray' : 'green'}
                     className="w-24"
-                    onClick={() => setActivityDone(programme.id, group.activity, !done)}
+                    disabled={saving}
+                    onClick={() =>
+                      save(
+                        () => setActivityDone(programme.id, group.activity, !done),
+                        'Failed to update the activity',
+                      )
+                    }
                   >
                     {done ? 'Reopen' : 'Complete'}
                   </TableButton>
@@ -141,12 +158,18 @@ export function ProgrammeActivitiesTab({ programme, entries, nameOf }: Props) {
                   <span />
                 )}
                 {/* Only an activity nothing was logged against can go. */}
-                {group.entries.length === 0 ? (
+                {group.entries.length === 0 && canEdit ? (
                   <TableButton
                     variant="red"
                     aria-label={`Delete ${group.activity}`}
                     title="Delete activity"
-                    onClick={() => removeActivity(programme.id, group.activity)}
+                    disabled={saving}
+                    onClick={() =>
+                      save(
+                        () => removeActivity(programme.id, group.activity),
+                        'Failed to delete the activity',
+                      )
+                    }
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </TableButton>

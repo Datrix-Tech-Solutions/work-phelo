@@ -181,6 +181,29 @@ const PERMISSION_TO_RULES: Record<string, PermissionRule[]> = {
     { resource: 'project-tasks', actions: ['ASSIGN'] },
   ],
 
+  // ── Time Sheet ────────────────────────────────────────────────────────────
+  [Permission.READ_TIME_ENTRIES]: [
+    { resource: 'timesheet.entries', actions: ['VIEW'] },
+  ],
+  [Permission.LOCK_TIME_ENTRIES]: [
+    { resource: 'timesheet.locks', actions: ['EDIT'] },
+  ],
+  [Permission.READ_TIME_PROGRAMMES]: [
+    { resource: 'timesheet.programmes', actions: ['VIEW'] },
+  ],
+  [Permission.CREATE_TIME_PROGRAMME]: [
+    { resource: 'timesheet.programmes', actions: ['CREATE'] },
+  ],
+  [Permission.UPDATE_TIME_PROGRAMME]: [
+    { resource: 'timesheet.programmes', actions: ['EDIT'] },
+  ],
+  [Permission.READ_TIME_FINANCES]: [
+    { resource: 'timesheet.finances', actions: ['VIEW'] },
+  ],
+  [Permission.CREATE_TIME_INVOICE]: [
+    { resource: 'timesheet.finances', actions: ['CREATE'] },
+  ],
+
   [Permission.READ_ANNOUNCEMENTS]: [
     { resource: 'announcements', actions: ['VIEW'] },
   ],

@@ -6,9 +6,12 @@ import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { Column, DataTable, RowAction } from '@/components/organisms/shared/DataTable';
 import { ProgrammePanel } from '@/components/organisms/hr/timesheet/ProgrammePanel';
 import { useEmployeeOptions } from '@/hooks/hr/useEmployees';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
-import { useToast } from '@/hooks/useToast';
-import { formatMoney, formatWorked, totalMinutes } from '@/lib/timesheetTime';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
+import { usePermission } from '@/hooks/hr/usePermission';
+import { useSaveAction } from '@/hooks/hr/useSaveAction';
+import { useTimeTotals } from '@/hooks/hr/useTimeEntries';
+import { Permission } from '@/lib/permissionMap';
+import { formatMoney, formatWorked } from '@/lib/timesheetTime';
 import { Programme } from '@/types/timesheet';
 
 const text = (value: string, title?: string) => (
@@ -24,8 +27,10 @@ export function ProgrammesProjectsTable() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [source, setSource] = useState<{ mode: 'edit' | 'duplicate'; programme: Programme }>();
   const [status, setStatus] = useState('active');
-  const toast = useToast();
-  const { programmes, entries, updateProgramme } = useTimesheetData();
+  const { save } = useSaveAction();
+  const { programmes, updateProgramme, isLoading } = useTimeSheetRecords();
+  const { totals } = useTimeTotals();
+  const canCreate = usePermission(Permission.CREATE_TIME_PROGRAMME);
   const { data: employees = [] } = useEmployeeOptions();
 
   const names = new Map(employees.map((e) => [e.id, `${e.firstName} ${e.lastName}`]));
@@ -43,22 +48,35 @@ export function ProgrammesProjectsTable() {
     setPanelOpen(true);
   };
 
-  const setArchived = (programme: Programme, archived: boolean) => {
-    updateProgramme(programme.id, { archived });
-    toast.success(archived ? 'Project archived' : 'Project restored');
-  };
+  const setArchived = (programme: Programme, archived: boolean) =>
+    save(
+      () => updateProgramme(programme.id, { archived }),
+      archived ? 'Failed to archive the project' : 'Failed to restore the project',
+      archived ? 'Project archived' : 'Project restored',
+    );
 
-  const actions = (programme: Programme): RowAction[] => [
-    { label: 'Edit', onClick: () => openPanel({ mode: 'edit', programme }) },
-    {
-      label: 'Duplicate',
-      variant: 'green',
-      onClick: () => openPanel({ mode: 'duplicate', programme }),
-    },
-    programme.archived
-      ? { label: 'Restore', onClick: () => setArchived(programme, false) }
-      : { label: 'Archive', danger: true, onClick: () => setArchived(programme, true) },
-  ];
+  const actions = (programme: Programme): RowAction[] => {
+    const list: RowAction[] = [];
+    const canEdit = !!programme.access?.edit;
+    if (canEdit) {
+      list.push({ label: 'Edit', onClick: () => openPanel({ mode: 'edit', programme }) });
+    }
+    if (canCreate) {
+      list.push({
+        label: 'Duplicate',
+        variant: 'green',
+        onClick: () => openPanel({ mode: 'duplicate', programme }),
+      });
+    }
+    if (canEdit) {
+      list.push(
+        programme.archived
+          ? { label: 'Restore', onClick: () => setArchived(programme, false) }
+          : { label: 'Archive', danger: true, onClick: () => setArchived(programme, true) },
+      );
+    }
+    return list;
+  };
 
   const columns: Column<Programme>[] = [
     {
@@ -94,7 +112,9 @@ export function ProgrammesProjectsTable() {
       width: 'minmax(130px, 1fr)',
       // Logged so far, against the estimate when there is one.
       render: (p) => {
-        const logged = totalMinutes(entries.filter((e) => e.programmeId === p.id));
+        const logged = totals
+          .filter((t) => t.programmeId === p.id)
+          .reduce((sum, t) => sum + t.minutes, 0);
         const worked = logged ? formatWorked(logged) : '0h';
         return text(p.estimatedHours ? `${worked} of ${p.estimatedHours}h` : worked);
       },
@@ -103,7 +123,7 @@ export function ProgrammesProjectsTable() {
       key: 'budget',
       label: 'Budget',
       width: 'minmax(130px, 1fr)',
-      render: (p) => text(p.budget ? formatMoney(p.budget) : ''),
+      render: (p) => text(p.access?.finances && p.budget ? formatMoney(p.budget) : ''),
     },
   ];
 
@@ -112,6 +132,7 @@ export function ProgrammesProjectsTable() {
       <DataTable
         columns={columns}
         data={rows}
+        isLoading={isLoading}
         onRowClick={(p) => router.push(`/${tenantSlug}/hr/timesheet/programmes-projects/${p.id}`)}
         rowActions={actions}
         extraFilters={
@@ -132,7 +153,9 @@ export function ProgrammesProjectsTable() {
         searchPlaceholder="Search projects..."
         searchValue={search}
         onSearch={setSearch}
-        actionButton={{ label: 'Add Programme', onClick: () => openPanel() }}
+        actionButton={
+          canCreate ? { label: 'Add Programme', onClick: () => openPanel() } : undefined
+        }
         currentPage={1}
         totalPages={1}
         noInternalScroll

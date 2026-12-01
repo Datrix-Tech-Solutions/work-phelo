@@ -15,6 +15,10 @@ const formatDate = (key: string) =>
     year: 'numeric',
   });
 
+/** What Accounting last said, e.g. "Draft". It reports a marketing client's invoices to marketing. */
+const status = (state: string | null) =>
+  state ? `${state.charAt(0)}${state.slice(1).toLowerCase()}` : 'Sent';
+
 /** Saved invoices, newest first. */
 export function InvoiceList({ invoices }: { invoices: Invoice[] }) {
   return (
@@ -30,10 +34,11 @@ export function InvoiceList({ invoices }: { invoices: Invoice[] }) {
           icon={<ReceiptText className="w-4 h-4" />}
           name={invoice.number}
           detail={invoice.client.name}
-          gridClassName="grid-cols-[minmax(0,1fr)_120px_120px_160px]"
+          gridClassName="grid-cols-[minmax(0,1fr)_120px_120px_100px_160px]"
         >
           <ActivityCell label="Issue Date" value={formatDate(invoice.issueDate)} />
           <ActivityCell label="Due Date" value={formatDate(invoice.dueDate)} />
+          <ActivityCell label="Status" value={status(invoice.state)} />
           <ActivityCell
             label="Amount"
             value={formatMoney(invoiceTotal(invoice.lines), invoice.currency)}

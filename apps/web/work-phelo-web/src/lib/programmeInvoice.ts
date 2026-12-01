@@ -1,4 +1,3 @@
-import { DEFAULT_CURRENCY } from '@/lib/payroll-engine/constants';
 import { amountToBill } from '@/lib/programmeBilling';
 import type { ProgrammeSummary } from '@/lib/programmeSummary';
 import type { Invoice, InvoiceLine, Programme } from '@/types/timesheet';
@@ -29,11 +28,14 @@ export function nextInvoiceNumber(invoices: Invoice[]): string {
   return `INV-${String(highest + 1).padStart(4, '0')}`;
 }
 
-/** What has been invoiced for a programme. Only GHS invoices, as another currency can't be added to it. */
+/** Accounting turned it down or undid it, so it bills nothing. */
+const VOID_STATES = ['REJECTED', 'REVERSED'];
+
+/** What has been invoiced for a programme. Invoices are in Accounting's base currency. */
 export function invoicedAmount(invoices: Invoice[], programmeId: string): number {
   return invoiceTotal(
     invoices
-      .filter((i) => i.currency === DEFAULT_CURRENCY)
+      .filter((i) => !VOID_STATES.includes(i.state ?? ''))
       .flatMap((i) => i.lines)
       .filter((l) => l.programmeId === programmeId),
   );
