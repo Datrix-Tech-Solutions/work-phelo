@@ -1,57 +1,59 @@
-import { createHash } from 'node:crypto';
 import { PRODUCT_GUIDANCE_CATALOG } from '../inference/demo-guidance';
 
 const purpose = 'in-app-product-guidance';
 const maxAnswerBytes = 1_024;
 const maxPublicationBytes = 8_192;
-const reviewReference =
-  /^https:\/\/github\.com\/Datrix-Tech-Solutions\/work-phelo\/pull\/[1-9]\d{0,19}#pullrequestreview-[1-9]\d{0,19}$/;
+const canonicalIds = new Set(PRODUCT_GUIDANCE_CATALOG.entries.map(({ id }) => id));
 
-type ReviewEvidence = Readonly<{
-  reviewerId: string;
-  reviewUrl: string;
-  decidedAt: string;
-  reviewedContentSha256: string;
+type ReleaseEntry = Readonly<
+  { id: string } & (
+    | { status: 'draft'; answer: string | null }
+    | { status: 'published'; answer: string }
+    | { status: 'withdrawn'; answer: null }
+  )
+>;
+type Release = Readonly<{
+  version: `workphelo-in-app-guidance-v${number}`;
+  sourceCatalogVersion: string;
+  purpose: typeof purpose;
+  entries: readonly ReleaseEntry[];
 }>;
-
-type Decision =
-  | Readonly<{ status: 'pending' }>
-  | (ReviewEvidence & Readonly<{ status: 'approved'; expiresAt: string }>)
-  | (ReviewEvidence & Readonly<{ status: 'rejected' | 'revoked' }>);
-
-type DraftEntry = Readonly<{
-  id: string;
-  answer: string | null;
-  decisions: readonly Decision[];
-}>;
-
 type Entry = Readonly<{ id: string; question: string; answer: string }>;
 type Publication = Readonly<{ version: string | null; entries: readonly Entry[] }>;
 
-export const IN_APP_GUIDANCE_RELEASE = Object.freeze({
+const releaseEntries: readonly ReleaseEntry[] = [
+  {
+    id: 'demo-capabilities',
+    status: 'draft',
+    answer:
+      'Product Guidance lets you choose from a short list of WorkPhelo questions and read a prepared answer. The panel cannot look up or change business records.',
+  },
+  {
+    id: 'getting-started',
+    status: 'draft',
+    answer:
+      'Sign in to your organization’s WorkPhelo workspace and open an available module from the navigation. If you need access to a module, contact your WorkPhelo administrator.',
+  },
+  {
+    id: 'employee-records-and-access',
+    status: 'draft',
+    answer:
+      'An employee record stores HR information. A user account lets someone sign in. Creating an employee record alone does not grant sign-in access. An authorized administrator manages that access separately.',
+  },
+  {
+    id: 'conversation-privacy',
+    status: 'draft',
+    answer:
+      'This Product Guidance panel displays prepared answers and does not create or save a conversation. There is no chat history from this panel.',
+  },
+];
+
+export const IN_APP_GUIDANCE_RELEASE: Release = Object.freeze({
   version: 'workphelo-in-app-guidance-v1',
   sourceCatalogVersion: 'workphelo-product-guidance-v1',
   purpose,
-  entries: Object.freeze(
-    PRODUCT_GUIDANCE_CATALOG.entries.map(
-      ({ id }): DraftEntry =>
-        Object.freeze({
-          id,
-          answer: null,
-          decisions: Object.freeze([Object.freeze({ status: 'pending' as const })]),
-        }),
-    ),
-  ),
+  entries: Object.freeze(releaseEntries.map((entry) => Object.freeze(entry))),
 });
-
-export function guidanceContentDigest(
-  version: string,
-  sourceCatalogVersion: string,
-  { id, question, answer }: Entry,
-): string {
-  const payload = JSON.stringify([purpose, version, sourceCatalogVersion, id, question, answer]);
-  return createHash('sha256').update(payload, 'utf8').digest('hex');
-}
 
 function hasKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return (
@@ -59,49 +61,26 @@ function hasKeys(value: unknown, keys: readonly string[]): value is Record<strin
     typeof value === 'object' &&
     Object.getPrototypeOf(value) === Object.prototype &&
     Reflect.ownKeys(value).length === keys.length &&
-    keys.every((key) => Object.hasOwn(value, key))
+    keys.every((key) => {
+      const field = Object.getOwnPropertyDescriptor(value, key);
+      return field !== undefined && Object.hasOwn(field, 'value');
+    })
   );
 }
 
-function utcTime(value: unknown): number {
-  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value))
-    return NaN;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value ? parsed : NaN;
+function validAnswer(answer: unknown): answer is string {
+  return (
+    typeof answer === 'string' &&
+    answer.length <= maxAnswerBytes &&
+    answer.trim().length > 0 &&
+    Buffer.byteLength(answer, 'utf8') <= maxAnswerBytes &&
+    Buffer.from(answer, 'utf8').toString('utf8') === answer
+  );
 }
 
-function isPublished(decisions: unknown, digest: string, now: number): boolean {
-  // The only publishable history is pending followed by one current approval.
-  // Rejection, revocation and any contradictory history withhold the entry.
-  if (!Array.isArray(decisions) || decisions.length !== 2) return false;
-  const [pending, approval] = decisions as readonly unknown[];
-  if (
-    !hasKeys(pending, ['status']) ||
-    pending.status !== 'pending' ||
-    !hasKeys(approval, [
-      'status',
-      'reviewerId',
-      'reviewUrl',
-      'decidedAt',
-      'reviewedContentSha256',
-      'expiresAt',
-    ]) ||
-    approval.status !== 'approved' ||
-    typeof approval.reviewerId !== 'string' ||
-    !/^[1-9]\d{0,19}$/.test(approval.reviewerId) ||
-    typeof approval.reviewUrl !== 'string' ||
-    !reviewReference.test(approval.reviewUrl) ||
-    approval.reviewedContentSha256 !== digest
-  )
-    return false;
-  return utcTime(approval.decidedAt) <= now && now < utcTime(approval.expiresAt);
-}
-
-export function buildGuidancePublication(release: unknown, now: number): Publication | undefined {
+export function buildGuidancePublication(release: unknown): Publication | undefined {
   const source = PRODUCT_GUIDANCE_CATALOG;
   if (
-    !Number.isSafeInteger(now) ||
-    now < 0 ||
     !hasKeys(release, ['version', 'sourceCatalogVersion', 'purpose', 'entries']) ||
     typeof release.version !== 'string' ||
     !/^workphelo-in-app-guidance-v[1-9]\d{0,8}$/.test(release.version) ||
@@ -112,35 +91,39 @@ export function buildGuidancePublication(release: unknown, now: number): Publica
   )
     return undefined;
 
-  const records = new Map<string, { answer: unknown; decisions: unknown }>();
+  const records = new Map<string, string | null>();
   for (const entry of release.entries as readonly unknown[]) {
     if (
-      !hasKeys(entry, ['id', 'answer', 'decisions']) ||
+      !hasKeys(entry, ['id', 'status', 'answer']) ||
       typeof entry.id !== 'string' ||
+      !canonicalIds.has(entry.id) ||
       records.has(entry.id)
     )
       return undefined;
-    records.set(entry.id, { answer: entry.answer, decisions: entry.decisions });
+
+    switch (entry.status) {
+      case 'draft':
+        if (entry.answer !== null && !validAnswer(entry.answer)) return undefined;
+        records.set(entry.id, null);
+        break;
+      case 'published':
+        if (!validAnswer(entry.answer)) return undefined;
+        records.set(entry.id, entry.answer);
+        break;
+      case 'withdrawn':
+        if (entry.answer !== null) return undefined;
+        records.set(entry.id, null);
+        break;
+      default:
+        return undefined;
+    }
   }
 
   const entries: Entry[] = [];
   for (const { id, question } of source.entries) {
-    const record = records.get(id);
-    if (!record) return undefined;
-    const { answer, decisions } = record;
-    if (
-      typeof answer !== 'string' ||
-      !answer.trim() ||
-      Buffer.byteLength(answer, 'utf8') > maxAnswerBytes ||
-      Buffer.from(answer, 'utf8').toString('utf8') !== answer
-    )
-      continue;
-
-    const entry = Object.freeze({ id, question, answer });
-    const digest = guidanceContentDigest(release.version, source.version, entry);
-    if (isPublished(decisions, digest, now)) entries.push(entry);
+    const answer = records.get(id);
+    if (typeof answer === 'string') entries.push(Object.freeze({ id, question, answer }));
   }
-
   const publication = Object.freeze({
     version: entries.length ? release.version : null,
     entries: Object.freeze(entries),

@@ -14,57 +14,53 @@ persistence, business-record APIs, mock generation, or external inference.
 
 ## Review and publish
 
-1. Start with the four stable IDs and exact questions from
-   `workphelo-product-guidance-v1`. Draft the in-app answers in the release
-   record in `src/guidance/guidance-catalog.ts`. Check each claim against
-   the WorkPhelo functionality available to the intended users. Keep copy
-   generic, plain text, and within 1024 UTF-8 bytes per answer. Keep the scripted
-   demo answers separate. The initial in-app release has four pending entries
-   with no answers or review evidence.
-2. Use the release's `guidanceContentDigest` computation for each draft. The
-   SHA-256 input is the UTF-8 JSON serialization of the array
-   `["in-app-product-guidance", releaseVersion, sourceCatalogVersion, entryId, question, answer]`,
-   in that exact order. Record the supporting WorkPhelo source in the review.
-   An authorized Product reviewer must attest to the exact entry, digest, and
-   expiry in an identifiable GitHub review on the draft.
-3. Independently verify the reviewer has Product authority, the numeric
-   GitHub reviewer ID and UTC decision timestamp belong to that review, and
-   the permanent review link attests to the exact digest and expiry. Add
-   `approved` after `pending` with the real reviewer ID, review URL, UTC
-   decision time and expiry (both with milliseconds), and reviewed digest.
-   Do not publish from a generic pull request link or an unverified review.
-   Runtime checks the record and digest locally. It does not contact GitHub
-   or establish the reviewer's authority.
-4. Publish entries independently. Keep unreviewed entries pending or record
-   their rejection. Approval applies during `decidedAt <= now < expiresAt`.
-   Rejected, expired, revoked, and malformed or contradictory histories
-   withhold the affected entry. Invalid release structure or a response over
-   8192 bytes makes the endpoint unavailable.
-5. Once text has been reviewed, changing it requires a new in-app release
-   version. Review the new release bindings for all entries it will publish.
-   Reviews may be added entry by entry to the same version without modifying
-   already-reviewed text. In-app approval never updates Phase 3's external
-   approval manifest or grants Phase 4/5 execution authorization.
+1. Edit the in-app release in `src/guidance/guidance-catalog.ts` through the
+   ordinary reviewed engineering PR process. Keep one record for each of the
+   four stable IDs. The endpoint takes their exact questions and order from
+   `workphelo-product-guidance-v1`. Keep the scripted demo answers separate.
+2. Keep new wording in `draft` until an engineering reviewer checks the exact
+   copy against current WorkPhelo behavior. Engineering reviewers are temporarily
+   responsible for accuracy and for keeping tenant records and sensitive
+   information out of the answers. The initial four revised answers are drafts.
+3. In the reviewed change that publishes an answer, set its status to
+   `published` and use a nonempty plain-text answer of at most 1024 UTF-8 bytes.
+   Publication is independent for each entry. Draft entries can hold bounded
+   text or a null answer. Withdrawn entries must have a null answer. Invalid
+   records or a serialized response over 8192 bytes make the catalog unavailable.
+4. Increment the in-app release version whenever published wording or visibility
+   changes. Compare the proposed public entries with the previous release
+   during review, including publication and withdrawal. Draft-only edits can
+   keep the current version. Publish only through the normal authorized rollout
+   and verify the deployed version and visible entries. When the last entry is
+   withdrawn, the internal release still advances and the endpoint returns the
+   empty response with a null version.
+
+Formal Product approval is deferred. Engineering review grants in-app publication
+only. It does not modify Phase 3's external approval manifest or grant Phase 4/5
+execution authorization. A future Product policy can check the release version,
+stable entry ID, and exact content digest before the existing response projection.
+The endpoint and panel can keep their current contracts.
 
 ## Withdraw and roll back
 
-Add a `revoked` decision with verifiable evidence after the existing approval
-and roll out the withdrawal through the normal release process. Verify that
-every serving instance omits the withdrawn entry. Normal release withdrawal
-does not provide an instantaneous emergency kill switch. An already open
-browser panel can retain its current plain-text response until it closes.
+Set the affected entry to `withdrawn`, clear its answer, advance the release
+version, and roll out the reviewed change. Verify that each serving instance
+omits the withdrawn entry. Withdrawal takes effect through the normal rollout.
+An open browser panel may still display text it received earlier until it closes.
 
-Before rolling back, check the rollback artifact against all current
-withdrawals. Use an artifact that carries those exclusions or predates
-publication. If neither is available, prepare a new release that withholds the
-withdrawn entries. Do not redeploy an artifact that republishes withdrawn
-content. No database rollback is required.
+Before rolling back, compare the candidate artifact's public entries against
+the current withdrawal exclusions. Use a revision that preserves every
+withdrawal, or one that predates publication of those entries. If an older
+artifact would restore withdrawn text, prepare a forward fix that carries the
+exclusions. Release version and withdrawal history are checked during review
+and rollout. An older artifact cannot discover later withdrawals at runtime.
+There is no database rollback for this catalog.
 
 ## DEV acceptance after rollout approval
 
 - Verify the deployed revision and readiness with `inferenceAvailable:false`.
 - Open the panel through normal tenant sign-in. Verify the empty state before
-  publication or the exact approved questions and answers after publication.
+  publication or the exact reviewed questions and answers after publication.
   Check close/reopen, logout, and tenant and identity changes.
 - Verify that anonymous, revoked, and restricted sessions are denied, and that
   unsupported inputs do not reach the catalog. Check `Cache-Control: no-store`.

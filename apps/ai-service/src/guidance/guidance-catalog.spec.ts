@@ -1,212 +1,158 @@
+import { buildApprovedGuidanceInput } from '../inference/approved-guidance-input';
 import { PRODUCT_GUIDANCE_CATALOG } from '../inference/demo-guidance';
 import {
   EXTERNAL_GUIDANCE_PURPOSE,
   PRODUCT_GUIDANCE_APPROVALS,
 } from '../inference/product-guidance-approvals';
-import { buildApprovedGuidanceInput } from '../inference/approved-guidance-input';
-import {
-  buildGuidancePublication,
-  guidanceContentDigest,
-  IN_APP_GUIDANCE_RELEASE,
-} from './guidance-catalog';
+import { buildGuidancePublication, IN_APP_GUIDANCE_RELEASE } from './guidance-catalog';
 
-const now = Date.parse('2030-06-15T12:00:00.000Z');
-const { version, sourceCatalogVersion } = IN_APP_GUIDANCE_RELEASE;
 const empty = { version: null, entries: [] };
+const release = IN_APP_GUIDANCE_RELEASE;
+const version = 'workphelo-in-app-guidance-v2';
+const [first, second, third, fourth] = release.entries;
 
-function reviewed(index = 0, answer = 'Synthetic review fixture answer.') {
-  const { id, question } = PRODUCT_GUIDANCE_CATALOG.entries[index];
-  const approval = {
-    status: 'approved',
-    reviewerId: '123456',
-    reviewUrl: 'https://github.com/Datrix-Tech-Solutions/work-phelo/pull/123#pullrequestreview-456',
-    decidedAt: '2030-06-14T12:00:00.000Z',
-    expiresAt: '2030-07-01T12:00:00.000Z',
-    reviewedContentSha256: guidanceContentDigest(version, sourceCatalogVersion, {
-      id,
-      question,
-      answer,
-    }),
-  };
-  return { id, question, answer, approval };
-}
-
-function releaseWith(...published: ReturnType<typeof reviewed>[]) {
-  return {
-    ...IN_APP_GUIDANCE_RELEASE,
-    entries: IN_APP_GUIDANCE_RELEASE.entries.map((entry) => {
-      const reviewedEntry = published.find(({ id }) => id === entry.id);
-      return reviewedEntry
-        ? {
-            ...entry,
-            answer: reviewedEntry.answer,
-            decisions: [...entry.decisions, reviewedEntry.approval],
-          }
-        : entry;
-    }),
-  };
+function replaceFirst(record: unknown) {
+  return { ...release, entries: [record, second, third, fourth] };
 }
 
 describe('in-app Product Guidance publication', () => {
-  it('starts empty and preserves all four source questions verbatim', () => {
-    expect(PRODUCT_GUIDANCE_CATALOG.entries.map(({ question }) => question)).toEqual([
-      'What can this demo do?',
-      'How do I get started with WorkPhelo?',
-      'How are employee records different from user access?',
-      'Who can read my demo conversation?',
+  it('keeps all four canonical IDs and questions verbatim and starts with distinct draft copy', () => {
+    expect(PRODUCT_GUIDANCE_CATALOG.entries.map(({ id, question }) => [id, question])).toEqual([
+      ['demo-capabilities', 'What can this demo do?'],
+      ['getting-started', 'How do I get started with WorkPhelo?'],
+      ['employee-records-and-access', 'How are employee records different from user access?'],
+      ['conversation-privacy', 'Who can read my demo conversation?'],
     ]);
-    expect(IN_APP_GUIDANCE_RELEASE.entries).toEqual(
-      PRODUCT_GUIDANCE_CATALOG.entries.map(({ id }) => ({
-        id,
-        answer: null,
-        decisions: [{ status: 'pending' }],
-      })),
+    const demoAnswers = new Set(PRODUCT_GUIDANCE_CATALOG.entries.map(({ answer }) => answer));
+    expect(release.entries.map(({ id }) => id)).toStrictEqual(
+      PRODUCT_GUIDANCE_CATALOG.entries.map(({ id }) => id),
     );
-    expect(buildGuidancePublication(IN_APP_GUIDANCE_RELEASE, now)).toStrictEqual(empty);
+    for (const entry of release.entries) {
+      expect(entry.status).toBe('draft');
+      expect(typeof entry.answer).toBe('string');
+      expect(entry.answer).toBeTruthy();
+      expect(demoAnswers.has(entry.answer ?? '')).toBe(false);
+    }
+    expect(buildGuidancePublication(release)).toStrictEqual(empty);
   });
 
-  it('publishes independently reviewed entries in source order and exposes only public fields', () => {
-    const first = reviewed();
-    const third = reviewed(2);
-    const release = releaseWith(third, first);
-    release.entries.reverse();
-    const publication = buildGuidancePublication(release, now);
+  it('publishes independently in canonical order with only public fields', () => {
+    const entries = [
+      { ...third, status: 'published', answer: 'Reviewed HR guidance.' },
+      fourth,
+      { ...first, status: 'published', answer: 'Reviewed panel guidance.' },
+      { ...second, answer: null },
+    ];
+    const publication = buildGuidancePublication({ ...release, version, entries });
     expect(publication).toStrictEqual({
       version,
-      entries: [first, third].map(({ id, question, answer }) => ({ id, question, answer })),
+      entries: [
+        { id: first.id, question: 'What can this demo do?', answer: 'Reviewed panel guidance.' },
+        {
+          id: third.id,
+          question: 'How are employee records different from user access?',
+          answer: 'Reviewed HR guidance.',
+        },
+      ],
     });
     expect(Object.isFrozen(publication)).toBe(true);
     expect(Object.isFrozen(publication?.entries)).toBe(true);
     expect(Object.isFrozen(publication?.entries[0])).toBe(true);
+  });
+
+  it('honors withdrawals in later releases and returns the empty contract after the last withdrawal', () => {
+    const published = { ...first, status: 'published', answer: 'Reviewed panel guidance.' };
+    const withdrawn = { ...first, status: 'withdrawn', answer: null };
+    const stillPublished = { ...second, status: 'published', answer: 'Reviewed sign-in guidance.' };
+    const publishedRelease = {
+      ...release,
+      version,
+      entries: [published, stillPublished, third, fourth],
+    };
+    const withdrawalRelease = {
+      ...publishedRelease,
+      version: 'workphelo-in-app-guidance-v3',
+      entries: [withdrawn, stillPublished, third, fourth],
+    };
+    expect(buildGuidancePublication(publishedRelease)?.entries.map(({ id }) => id)).toStrictEqual([
+      first.id,
+      second.id,
+    ]);
+    expect(buildGuidancePublication(withdrawalRelease)).toStrictEqual({
+      version: 'workphelo-in-app-guidance-v3',
+      entries: [
+        {
+          id: second.id,
+          question: 'How do I get started with WorkPhelo?',
+          answer: stillPublished.answer,
+        },
+      ],
+    });
+    expect(
+      buildGuidancePublication({
+        ...withdrawalRelease,
+        version: 'workphelo-in-app-guidance-v4',
+        entries: [withdrawn, { ...second, status: 'withdrawn', answer: null }, third, fourth],
+      }),
+    ).toStrictEqual(empty);
+  });
+
+  it('keeps source-controlled in-app publication separate from external approval', () => {
+    expect(
+      buildGuidancePublication({
+        ...replaceFirst({ ...first, status: 'published', answer: 'Reviewed panel guidance.' }),
+        version,
+      })?.entries,
+    ).toHaveLength(1);
+
     for (const entry of PRODUCT_GUIDANCE_CATALOG.entries)
       expect(buildApprovedGuidanceInput(entry.question)).toBeUndefined();
-    expect(
-      PRODUCT_GUIDANCE_APPROVALS.every((entry) => entry.decisions[0].status === 'pending'),
-    ).toBe(true);
+    expect(PRODUCT_GUIDANCE_APPROVALS.map(({ decisions }) => decisions)).toStrictEqual(
+      PRODUCT_GUIDANCE_CATALOG.entries.map(() => [{ status: 'pending' }]),
+    );
   });
 
   it.each([
-    ['no decision history', []],
-    ['pending draft', [{ status: 'pending' }]],
-    ['missing initial pending decision', [reviewed().approval]],
-    ['rejected', [{ status: 'pending' }, { ...reviewed().approval, status: 'rejected' }]],
-    [
-      'revoked',
-      [{ status: 'pending' }, reviewed().approval, { ...reviewed().approval, status: 'revoked' }],
-    ],
-    ['duplicate approval', [{ status: 'pending' }, reviewed().approval, reviewed().approval]],
-    ['missing reviewer', [{ status: 'pending' }, { ...reviewed().approval, reviewerId: '' }]],
-    [
-      'malformed reviewer',
-      [{ status: 'pending' }, { ...reviewed().approval, reviewerId: 'staff' }],
-    ],
-    [
-      'generic review URL',
-      [
-        { status: 'pending' },
-        {
-          ...reviewed().approval,
-          reviewUrl: 'https://github.com/Datrix-Tech-Solutions/work-phelo/pull/123',
-        },
-      ],
-    ],
-    [
-      'expired',
-      [{ status: 'pending' }, { ...reviewed().approval, expiresAt: new Date(now).toISOString() }],
-    ],
-    ['missing expiry', [{ status: 'pending' }, { ...reviewed().approval, expiresAt: undefined }]],
-    [
-      'invalid date',
-      [{ status: 'pending' }, { ...reviewed().approval, expiresAt: '2030-06-31T12:00:00.000Z' }],
-    ],
-    [
-      'future decision',
-      [{ status: 'pending' }, { ...reviewed().approval, decidedAt: '2030-06-16T12:00:00.000Z' }],
-    ],
-    [
-      'contradictory timestamps',
-      [
-        { status: 'pending' },
-        {
-          ...reviewed().approval,
-          decidedAt: '2030-06-16T12:00:00.000Z',
-          expiresAt: '2030-06-15T12:00:00.000Z',
-        },
-      ],
-    ],
-    [
-      'wrong digest',
-      [{ status: 'pending' }, { ...reviewed().approval, reviewedContentSha256: '0'.repeat(64) }],
-    ],
-  ])('withholds %s while keeping independently approved content', (_why, decisions) => {
-    const second = reviewed(1);
-    const release = releaseWith(reviewed(), second);
-    const entries = [{ ...release.entries[0], decisions }, ...release.entries.slice(1)];
-    expect(buildGuidancePublication({ ...release, entries }, now)).toStrictEqual({
-      version,
-      entries: [{ id: second.id, question: second.question, answer: second.answer }],
-    });
-  });
-
-  it('invalidates approval when the answer, question binding, release version, or entry changes', () => {
-    const approved = reviewed();
-    const release = releaseWith(approved);
-    const [first, second, ...others] = release.entries;
-    expect(
-      buildGuidancePublication({ ...release, version: 'workphelo-in-app-guidance-v2' }, now),
-    ).toStrictEqual(empty);
-    expect(
-      buildGuidancePublication(
-        {
-          ...release,
-          entries: [{ ...first, answer: 'Edited answer' }, second, ...others],
-        },
-        now,
-      ),
-    ).toStrictEqual(empty);
-    expect(
-      buildGuidancePublication(
-        {
-          ...release,
-          entries: [
-            first,
-            { ...second, decisions: first.decisions, answer: first.answer },
-            ...others,
-          ],
-        },
-        now,
-      )?.entries.map(({ id }) => id),
-    ).toEqual([first.id]);
-    const alteredQuestionDigest = guidanceContentDigest(version, sourceCatalogVersion, {
-      ...approved,
-      question: 'Another question?',
-    });
-    expect(
-      buildGuidancePublication(
-        releaseWith({
-          ...approved,
-          approval: { ...approved.approval, reviewedContentSha256: alteredQuestionDigest },
-        }),
-        now,
-      ),
-    ).toStrictEqual(empty);
+    ['extra release field', { reviewer: 'unexpected' }],
+    ['invalid version', { version: 'v2' }],
+    ['noncanonical version', { version: 'workphelo-in-app-guidance-v02' }],
+    ['wrong source version', { sourceCatalogVersion: 'workphelo-product-guidance-v2' }],
+    ['wrong purpose', { purpose: EXTERNAL_GUIDANCE_PURPOSE }],
+    ['missing records', { entries: [first, second, third] }],
+    ['extra records', { entries: [...release.entries, first] }],
+    ['duplicate ID', { entries: [second, second, third, fourth] }],
+  ])('rejects a release with %s', (_reason, change) => {
+    expect(buildGuidancePublication({ ...release, ...change })).toBeUndefined();
   });
 
   it.each([
-    { purpose: EXTERNAL_GUIDANCE_PURPOSE },
-    { sourceCatalogVersion: 'workphelo-product-guidance-v2' },
-    { entries: [] },
-    { entries: Array.from({ length: 4 }, () => IN_APP_GUIDANCE_RELEASE.entries[0]) },
-  ])('rejects inconsistent release structure', (changes) => {
-    expect(
-      buildGuidancePublication({ ...IN_APP_GUIDANCE_RELEASE, ...changes }, now),
-    ).toBeUndefined();
+    ['unknown ID', { ...first, id: 'another-question' }],
+    ['unexpected question field', { ...first, question: 'A different question?' }],
+    ['legacy approval metadata', { ...first, decisions: [{ status: 'approved' }] }],
+    ['unsupported status', { ...first, status: 'approved' }],
+    ['missing answer property', { id: first.id, status: 'published' }],
+    ['null published answer', { ...first, status: 'published', answer: null }],
+    ['blank published answer', { ...first, status: 'published', answer: ' \n' }],
+    ['invalid Unicode', { ...first, status: 'published', answer: '\ud800' }],
+    ['withdrawn text', { ...first, status: 'withdrawn', answer: 'Do not serve this.' }],
+    ['invalid draft answer', { ...first, answer: 123 }],
+    ['overlong draft answer', { ...first, answer: '€'.repeat(342) }],
+    ['overlong published answer', { ...first, status: 'published', answer: '€'.repeat(342) }],
+  ])('rejects the entire release with %s', (_reason, entry) => {
+    expect(buildGuidancePublication(replaceFirst(entry))).toBeUndefined();
   });
 
-  it('enforces answer and serialized response byte limits', () => {
-    const oversized = reviewed(0, '€'.repeat(342));
-    expect(buildGuidancePublication(releaseWith(oversized), now)).toStrictEqual(empty);
-    const escaped = Array.from({ length: 4 }, (_, index) => reviewed(index, 'a\u0001'.repeat(512)));
-    expect(buildGuidancePublication(releaseWith(...escaped), now)).toBeUndefined();
+  it('enforces both the UTF-8 answer ceiling and the serialized response ceiling', () => {
+    const answer = '€'.repeat(341) + 'a';
+    expect(
+      buildGuidancePublication(replaceFirst({ ...first, status: 'published', answer }))?.entries[0]
+        .answer,
+    ).toBe(answer);
+    const entries = release.entries.map((entry) => ({
+      ...entry,
+      status: 'published',
+      answer: '\\'.repeat(1_024),
+    }));
+    expect(buildGuidancePublication({ ...release, version, entries })).toBeUndefined();
   });
 });
