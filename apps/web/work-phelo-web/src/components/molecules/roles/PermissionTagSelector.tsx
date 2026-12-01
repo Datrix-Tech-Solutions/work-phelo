@@ -60,6 +60,17 @@ export const PERMISSION_TAG_GROUPS: PermissionTagGroup[] = [
     ],
   },
   {
+    group: 'Time Sheet',
+    tags: [
+      { key: 'view_all_time_entries', label: 'View All Time Entries' },
+      { key: 'lock_time', label: 'Lock Time' },
+      { key: 'view_all_time_programmes', label: 'View All Time Sheet Programmes' },
+      { key: 'manage_time_programmes', label: 'Manage Time Sheet Programmes' },
+      { key: 'view_time_finances', label: 'View Time Sheet Finances' },
+      { key: 'manage_time_invoices', label: 'Manage Time Sheet Invoices' },
+    ],
+  },
+  {
     group: 'HR Settings',
     tags: [
       { key: 'manage_leave_holiday', label: 'Manage Leave & Holiday Settings' },
@@ -171,6 +182,24 @@ export const PERMISSION_TAG_MAPPING: Record<
     { resource: 'project-tasks', action: 'EDIT' },
     { resource: 'project-tasks', action: 'DELETE' },
     { resource: 'project-tasks', action: 'ASSIGN' },
+  ],
+
+  // Time Sheet — logging your own time needs no permission.
+  view_all_time_entries: [{ resource: 'timesheet.entries', action: 'VIEW' }],
+  lock_time: [
+    { resource: 'timesheet.entries', action: 'VIEW' },
+    { resource: 'timesheet.locks', action: 'EDIT' },
+  ],
+  view_all_time_programmes: [{ resource: 'timesheet.programmes', action: 'VIEW' }],
+  manage_time_programmes: [
+    { resource: 'timesheet.programmes', action: 'VIEW' },
+    { resource: 'timesheet.programmes', action: 'CREATE' },
+    { resource: 'timesheet.programmes', action: 'EDIT' },
+  ],
+  view_time_finances: [{ resource: 'timesheet.finances', action: 'VIEW' }],
+  manage_time_invoices: [
+    { resource: 'timesheet.finances', action: 'VIEW' },
+    { resource: 'timesheet.finances', action: 'CREATE' },
   ],
 
   // HR Settings
