@@ -31,21 +31,27 @@ import { InvoicePanel } from '@/components/organisms/hr/timesheet/InvoicePanel';
 import { ProgrammePanel } from '@/components/organisms/hr/timesheet/ProgrammePanel';
 import { useEmployeeOptions } from '@/hooks/hr/useEmployees';
 import { useInBrowser } from '@/hooks/hr/useInBrowser';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
+import { usePermission } from '@/hooks/hr/usePermission';
+import { useTimeEntries, useTimeTotals } from '@/hooks/hr/useTimeEntries';
+import { useTimeInvoices } from '@/hooks/hr/useTimeInvoices';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
+import { Permission } from '@/lib/permissionMap';
 import { pageContent, pageHeader } from '@/lib/layout';
 import {
   billingTotals,
   budgetStandings,
   DashboardView,
   donorTotals,
-  entriesInPeriod,
   periodBuckets,
   projectShares,
   projectTotals,
   recentActivities,
+  toTotals,
 } from '@/lib/timesheetDashboard';
 import {
   formatTimesheetPeriod,
+  getTimesheetColumns,
+  periodRange,
   shiftTimesheetDate,
   TIMESHEET_PERIOD_UNIT,
 } from '@/lib/timesheetPeriod';
@@ -60,6 +66,8 @@ const VIEWS: { value: DashboardView; label: string }[] = [
 
 type Action = 'time' | 'programme' | 'client' | 'invoice';
 
+const RECENT_ENTRIES = 10;
+
 const QUICK_ACTIONS: QuickActionEntry<Action>[] = [
   { key: 'time', label: 'Add Time', icon: Timer, color: '#db2777', allowed: true },
   { key: 'programme', label: 'Add Programme', icon: FolderPlus, color: '#7c3aed', allowed: true },
@@ -70,24 +78,29 @@ const QUICK_ACTIONS: QuickActionEntry<Action>[] = [
 /** The whole company's time, costs and billing. */
 export function TimesheetDashboard() {
   const { tenantSlug } = useParams<{ tenantSlug: string }>();
-  // The records are in this browser, so the server has nothing to render them from.
+  // Who is signed in is only known in the browser, which decides what is offered here.
   const inBrowser = useInBrowser();
+  const canInvoice = usePermission(Permission.CREATE_TIME_INVOICE);
   const [view, setView] = useState<DashboardView>('weekly');
   const [date, setDate] = useState(() => new Date());
   const [open, setOpen] = useState<Action | null>(null);
-  const { programmes, entries, invoices } = useTimesheetData();
+  const { programmes } = useTimeSheetRecords();
+  const invoices = useTimeInvoices();
+  const { totals: allTime } = useTimeTotals();
+  const { entries: logged } = useTimeEntries(periodRange(getTimesheetColumns(view, date)));
+  const { entries: latest } = useTimeEntries({ latest: RECENT_ENTRIES });
   const { data: employees = [] } = useEmployeeOptions();
 
   const names = new Map(employees.map((e) => [e.id, `${e.firstName} ${e.lastName}`]));
   const nameOf = (employeeId: string) => names.get(employeeId) ?? 'Unknown employee';
 
   const period = formatTimesheetPeriod(view, date);
-  const logged = entriesInPeriod(entries, view, date);
   const minutes = totalMinutes(logged);
   const people = new Set(logged.map((e) => e.employeeId)).size;
-  const totals = projectTotals(programmes, logged);
+  const periodTime = toTotals(logged);
+  const totals = projectTotals(programmes, periodTime);
   const periodCost = totals.reduce((sum, t) => sum + t.cost, 0);
-  const billing = billingTotals(programmes, entries, invoices);
+  const billing = billingTotals(programmes, allTime, invoices);
   const budgetUsed = billing.budget ? Math.round((billing.cost / billing.budget) * 100) : 0;
   const buckets = periodBuckets(programmes, logged, view, date);
   const close = () => setOpen(null);
@@ -154,10 +167,15 @@ export function TimesheetDashboard() {
 
           <div className="grid shrink-0 grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-[minmax(0,4fr)_minmax(0,4fr)_minmax(0,3fr)]">
             <HoursChart buckets={buckets} period={period} />
-            <ProjectPieChart shares={projectShares(programmes, entries, logged)} period={period} />
+            <ProjectPieChart
+              shares={projectShares(programmes, allTime, periodTime)}
+              period={period}
+            />
             <QuickActionTiles
               storageKey="timesheet-quick-actions"
-              entries={QUICK_ACTIONS}
+              entries={QUICK_ACTIONS.map((a) =>
+                a.key === 'invoice' ? { ...a, allowed: canInvoice } : a,
+              )}
               onSelect={setOpen}
               columns={3}
               fillCell
@@ -167,12 +185,12 @@ export function TimesheetDashboard() {
 
           <div className="grid shrink-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             <BudgetMonitorCard
-              standings={budgetStandings(programmes, entries)}
+              standings={budgetStandings(programmes, allTime)}
               projectsHref={`/${tenantSlug}/hr/timesheet/programmes-projects`}
             />
             <DonorTotalsCard totals={donorTotals(totals)} period={period} />
             <RecentActivityCard
-              activities={recentActivities(programmes, entries, invoices, nameOf)}
+              activities={recentActivities(programmes, latest, invoices, nameOf)}
             />
             <BillingSummaryCard billing={billing} invoices={invoices} />
           </div>

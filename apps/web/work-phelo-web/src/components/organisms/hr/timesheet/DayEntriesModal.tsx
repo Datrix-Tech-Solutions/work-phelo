@@ -1,4 +1,5 @@
 import { Button } from '@/components/atoms/Button';
+import { LockButton } from '@/components/molecules/hr/timesheet/LockButton';
 import { Modal } from '@/components/organisms/shared/Modal';
 import { formatDate } from '@/lib/formatters';
 import { formatWorked, totalMinutes, workedMinutes } from '@/lib/timesheetTime';
@@ -13,6 +14,10 @@ interface Props {
   programmeNames: Map<string, string>;
   /** Only your own time can be changed or copied. */
   isOwn: boolean;
+  /** A locked day can be copied from, but not changed. */
+  locked: boolean;
+  /** Left out for those who may not lock. */
+  onToggleLock?: () => void;
   onDuplicate: () => void;
   onEdit: () => void;
   onClose: () => void;
@@ -25,6 +30,8 @@ export function DayEntriesModal({
   entries,
   programmeNames,
   isOwn,
+  locked,
+  onToggleLock,
   onDuplicate,
   onEdit,
   onClose,
@@ -34,21 +41,26 @@ export function DayEntriesModal({
       isOpen
       onClose={onClose}
       title={formatDate(`${date}T00:00:00`)}
-      description={employeeName}
+      description={locked ? `${employeeName} · Locked` : employeeName}
       width="max-w-xl"
       footer={
-        isOwn ? (
-          <>
-            <Button variant="outline" onClick={onDuplicate}>
-              Duplicate
+        <>
+          {onToggleLock && (
+            <LockButton locked={locked} className="mr-auto" onClick={onToggleLock} />
+          )}
+          {isOwn ? (
+            <>
+              <Button variant="outline" onClick={onDuplicate}>
+                Duplicate
+              </Button>
+              {!locked && <Button onClick={onEdit}>Edit</Button>}
+            </>
+          ) : (
+            <Button variant="outline" onClick={onClose}>
+              Close
             </Button>
-            <Button onClick={onEdit}>Edit</Button>
-          </>
-        ) : (
-          <Button variant="outline" onClick={onClose}>
-            Close
-          </Button>
-        )
+          )}
+        </>
       }
     >
       {/* One list: the entries down a shared time line, and the day's total closing it. */}

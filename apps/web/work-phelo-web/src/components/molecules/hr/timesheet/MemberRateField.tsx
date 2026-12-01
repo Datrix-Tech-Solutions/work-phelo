@@ -13,26 +13,30 @@ interface Props {
   /** What they are valued at while they have none. */
   defaultRate: number;
   onSave: (rate: number) => void;
+  /** Shown without the pencil. */
+  readOnly?: boolean;
 }
 
 /**
  * A member's hourly rate, as text until the pencil is pressed. Saving puts it back to text; saved empty,
  * the member goes back to the project's rate.
  */
-export function MemberRateField({ name, value, defaultRate, onSave }: Props) {
+export function MemberRateField({ name, value, defaultRate, onSave, readOnly }: Props) {
   const [draft, setDraft] = useState<number | null>(null);
 
   if (draft === null) {
     return (
       <div className="flex items-center gap-3 min-w-0">
-        <TableButton
-          variant="blue"
-          onClick={() => setDraft(value)}
-          aria-label={`Edit rate for ${name}`}
-          title="Edit rate"
-        >
-          <Pencil className="w-3.5 h-3.5" />
-        </TableButton>
+        {!readOnly && (
+          <TableButton
+            variant="blue"
+            onClick={() => setDraft(value)}
+            aria-label={`Edit rate for ${name}`}
+            title="Edit rate"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </TableButton>
+        )}
         <div className="flex flex-col leading-tight min-w-0">
           <span className="text-xs text-gray-700 truncate">
             {formatMoney(value > 0 ? value : defaultRate)}

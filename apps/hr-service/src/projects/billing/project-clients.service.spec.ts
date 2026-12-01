@@ -66,4 +66,16 @@ describe('ProjectClientsService', () => {
       ForbiddenException,
     );
   });
+
+  it('lets someone who raises Time Sheet invoices pick a client, not add one', async () => {
+    const { service } = setup();
+    const invoicer = {
+      ...staff,
+      permissions: ['timesheet.finances:CREATE'],
+    } as unknown as RequestUser;
+    await expect(service.list('t1', invoicer)).resolves.toEqual([]);
+    await expect(service.create('t1', invoicer, 'X')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
 });

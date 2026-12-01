@@ -1,5 +1,4 @@
-import { totalMinutes } from '@/lib/timesheetTime';
-import type { Programme, TimeEntry } from '@/types/timesheet';
+import type { Programme, TimeTotal } from '@/types/timesheet';
 
 export interface ProgrammeMember {
   id: string;
@@ -14,22 +13,26 @@ export interface ProgrammeMember {
   cost: number;
 }
 
-/** The figures a programme's details are made of. `entries` are the programme's own. */
+type Worked = Pick<TimeTotal, 'employeeId' | 'minutes'>;
+
+const sumMinutes = (time: Worked[]) => time.reduce((sum, t) => sum + t.minutes, 0);
+
+/** The figures a programme's details are made of. `time` is the programme's own. */
 export function summariseProgramme(
   programme: Programme,
-  entries: TimeEntry[],
+  time: Worked[],
   nameOf: (employeeId: string) => string,
 ) {
   const { managerId, memberIds, budget, estimatedHours } = programme;
-  const minutes = totalMinutes(entries);
+  const minutes = sumMinutes(time);
   const rate = estimatedHours > 0 ? budget / estimatedHours : 0;
 
   // The manager and members, and anyone else who has time on the project.
   const peopleIds = [
-    ...new Set([managerId, ...memberIds, ...entries.map((e) => e.employeeId)].filter(Boolean)),
+    ...new Set([managerId, ...memberIds, ...time.map((t) => t.employeeId)].filter(Boolean)),
   ];
   const members: ProgrammeMember[] = peopleIds.map((id) => {
-    const worked = totalMinutes(entries.filter((e) => e.employeeId === id));
+    const worked = sumMinutes(time.filter((t) => t.employeeId === id));
     const role =
       id === managerId ? 'Project Manager' : memberIds.includes(id) ? 'Member' : 'Not on the team';
     const ownRate = programme.memberRates?.[id];

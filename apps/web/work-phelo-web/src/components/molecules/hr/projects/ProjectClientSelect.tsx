@@ -31,6 +31,8 @@ interface Props {
   selected?: PickedProjectClient;
   /** Clients not to offer, by id, e.g. archived ones. The picked one still shows. */
   hiddenIds?: string[];
+  /** False to only pick among the clients there are. */
+  allowCreate?: boolean;
 }
 
 /**
@@ -46,6 +48,7 @@ export function ProjectClientSelect({
   error,
   selected,
   hiddenIds,
+  allowCreate = true,
 }: Props) {
   const toast = useToast();
   const marketingEnabled = useAuthStore((s) => !!s.user?.moduleConfig?.marketing);
@@ -136,7 +139,9 @@ export function ProjectClientSelect({
         const name = typed.trim();
         if (!name) {
           return (
-            <p className="px-4 py-3 text-sm text-gray-400">Type a name to find or add a client</p>
+            <p className="px-4 py-3 text-sm text-gray-400">
+              {allowCreate ? 'Type a name to find or add a client' : 'Type a name to find a client'}
+            </p>
           );
         }
         // The lists are still catching up with what was typed; a name must not be offered for
@@ -147,14 +152,16 @@ export function ProjectClientSelect({
         return (
           <div className="flex flex-col gap-2 px-4 py-3">
             <p className="text-sm text-gray-500">No client named &ldquo;{name}&rdquo;</p>
-            <Button
-              variant="outline"
-              isLoading={createClient.isPending}
-              loadingText="Adding…"
-              onClick={() => handleCreate(name, close)}
-            >
-              Add &ldquo;{name}&rdquo;
-            </Button>
+            {allowCreate && (
+              <Button
+                variant="outline"
+                isLoading={createClient.isPending}
+                loadingText="Adding…"
+                onClick={() => handleCreate(name, close)}
+              >
+                Add &ldquo;{name}&rdquo;
+              </Button>
+            )}
           </div>
         );
       }}

@@ -42,6 +42,10 @@ export interface ProgrammeTracking {
 
 export interface Programme extends ProgrammeInput {
   id: string;
+  /** What the signed-in person may do with it, as the server decides. */
+  access?: { edit: boolean; finances: boolean; addActivities: boolean };
+  /** Each activity's id, by its name in lower case. */
+  activityIds?: Record<string, string>;
   /** Put away: no more time is logged against it, but what it has is kept. */
   archived?: boolean;
   /** The activities time can be logged against. Missing on a programme saved before they existed. */
@@ -86,6 +90,16 @@ export interface TimeEntry extends TimeEntryInput {
   createdAt?: string;
 }
 
+/** Time added up: one person's on one activity of a programme. */
+export interface TimeTotal {
+  programmeId: string;
+  employeeId: string;
+  activity: string;
+  minutes: number;
+  /** How many entries it came from. */
+  entries: number;
+}
+
 export interface InvoiceLine {
   name: string;
   amount: number;
@@ -105,6 +119,11 @@ export interface InvoiceInput {
 
 export interface Invoice extends InvoiceInput {
   id: string;
-  /** When it was saved (ISO). Missing on records from before this was kept. */
-  createdAt?: string;
+  /**
+   * What Accounting last reported, e.g. DRAFT, POSTED, REVERSED or REJECTED. Null for a marketing
+   * client's, which Accounting reports to marketing.
+   */
+  state: string | null;
+  /** ISO. */
+  createdAt: string;
 }

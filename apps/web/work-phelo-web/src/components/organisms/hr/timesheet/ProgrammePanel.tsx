@@ -15,8 +15,10 @@ import {
 } from '@/components/molecules/hr/projects/ProjectClientSelect';
 import { useEmployeeOptions } from '@/hooks/hr/useEmployees';
 import { useProjectMembers, useProjects } from '@/hooks/hr/useProjects';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
-import { useToast } from '@/hooks/useToast';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
+import { usePermission } from '@/hooks/hr/usePermission';
+import { useSaveAction } from '@/hooks/hr/useSaveAction';
+import { Permission } from '@/lib/permissionMap';
 import { programmeActivities } from '@/lib/programmeActivities';
 import { toDateOnly } from '@/lib/utils';
 import { Project } from '@/types/hr';
@@ -73,8 +75,9 @@ interface Props {
 export function ProgrammePanel({ isOpen, onClose, source }: Props) {
   const { data: projects = [] } = useProjects();
   const { data: employees = [] } = useEmployeeOptions();
-  const toast = useToast();
-  const { entries, addProgramme, updateProgramme, donorDetails } = useTimesheetData();
+  const { save, saving } = useSaveAction();
+  const { addProgramme, updateProgramme, donorDetails } = useTimeSheetRecords();
+  const seesAllFinances = usePermission(Permission.READ_TIME_FINANCES);
   const archivedClients = Object.keys(donorDetails).filter((id) => donorDetails[id].archived);
   const [projectId, setProjectId] = useState('');
   const [nameError, setNameError] = useState('');
@@ -84,6 +87,8 @@ export function ProgrammePanel({ isOpen, onClose, source }: Props) {
   const { data: projectMembers = [] } = useProjectMembers(projectId);
   const [dateError, setDateError] = useState('');
   const editing = source?.mode === 'edit';
+  // A new programme's money can be set by whoever may see money; a saved one says for itself.
+  const showMoney = editing ? !!source.programme.access?.finances : seesAllFinances;
 
   // The form takes the programme's details each time the panel opens on one.
   const [wasOpen, setWasOpen] = useState(isOpen);
@@ -139,38 +144,50 @@ export function ProgrammePanel({ isOpen, onClose, source }: Props) {
     onClose();
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!form.name.trim()) return setNameError('Enter the project name');
     if (endsBeforeStart) return;
     if (source?.mode === 'duplicate' && (!form.startDate || !form.endDate)) {
       return setDateError('Pick the new dates');
     }
-    const details = { ...form, name: form.name.trim(), memberIds };
+    const { budget, ...rest } = form;
+    const details = {
+      ...rest,
+      name: form.name.trim(),
+      memberIds,
+      budget: showMoney ? budget : 0,
+    };
 
-    if (source?.mode === 'edit') {
-      updateProgramme(source.programme.id, details);
-    } else if (source) {
-      const from = source.programme;
-      const team = new Set([details.managerId, ...memberIds]);
-      addProgramme({
-        ...details,
-        sourceProjectId: from.sourceProjectId,
-        // All open again, including those only ever named on a time entry.
-        activities: programmeActivities(
-          from,
-          entries.filter((e) => e.programmeId === from.id),
-        ),
-        memberRates: Object.fromEntries(
-          Object.entries(from.memberRates ?? {}).filter(([id]) => team.has(id)),
-        ),
-        billing: from.billing,
-        tracking: from.tracking,
-      });
-    } else {
-      addProgramme({ ...details, sourceProjectId: projectId || undefined });
-    }
-    toast.success(editing ? 'Programme updated' : 'Programme saved');
-    handleClose();
+    const saved = await save(
+      () => {
+        if (source?.mode === 'edit') {
+          // Money you can't see is left as it is.
+          return updateProgramme(source.programme.id, {
+            ...details,
+            budget: showMoney ? budget : undefined,
+          });
+        }
+        if (!source) return addProgramme({ ...details, sourceProjectId: projectId || undefined });
+        const from = source.programme;
+        const team = new Set([details.managerId, ...memberIds]);
+        return addProgramme({
+          ...details,
+          sourceProjectId: from.sourceProjectId,
+          // All open again.
+          activities: programmeActivities(from),
+          memberRates: showMoney
+            ? Object.fromEntries(
+                Object.entries(from.memberRates ?? {}).filter(([id]) => team.has(id)),
+              )
+            : undefined,
+          billing: showMoney ? from.billing : undefined,
+          tracking: showMoney ? from.tracking : undefined,
+        });
+      },
+      'Failed to save the programme',
+      editing ? 'Programme updated' : 'Programme saved',
+    );
+    if (saved) handleClose();
   };
 
   return (
@@ -190,7 +207,9 @@ export function ProgrammePanel({ isOpen, onClose, source }: Props) {
           <Button variant="secondary" onClick={handleClose}>
             Cancel
           </Button>
-          <Button onClick={handleSave}>{editing ? 'Save Changes' : 'Save Programme'}</Button>
+          <Button onClick={handleSave} isLoading={saving} loadingText="Saving…">
+            {editing ? 'Save Changes' : 'Save Programme'}
+          </Button>
         </div>
       }
     >
@@ -277,18 +296,22 @@ export function ProgrammePanel({ isOpen, onClose, source }: Props) {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <NumberField
-            label="Budget (GHS)"
-            value={form.budget}
-            onChange={(budget) => set('budget', budget)}
-          />
+          {showMoney && (
+            <NumberField
+              label="Budget (GHS)"
+              value={form.budget}
+              onChange={(budget) => set('budget', budget)}
+            />
+          )}
           <NumberField
             label="Estimated Time (hours)"
             value={form.estimatedHours}
             onChange={(estimatedHours) => set('estimatedHours', estimatedHours)}
           />
-          {/* Worked out from the two before it, so it can't be typed. */}
-          <NumberField label="Rate (GHS per hour)" value={rate} onChange={() => {}} disabled />
+          {showMoney && (
+            // Worked out from the two before it, so it can't be typed.
+            <NumberField label="Rate (GHS per hour)" value={rate} onChange={() => {}} disabled />
+          )}
         </div>
       </div>
     </SidePanel>

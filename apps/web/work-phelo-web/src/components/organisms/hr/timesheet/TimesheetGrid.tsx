@@ -1,3 +1,4 @@
+import { Lock } from 'lucide-react';
 import { cardClass, cn } from '@/lib/utils';
 import { Employee } from '@/types/hr';
 import { getSchedulingGridLayout } from '@/components/molecules/hr/scheduling/schedulingGridLayout';
@@ -15,11 +16,19 @@ interface Props {
   entries: TimeEntry[];
   /** Off when only your own time is shown. */
   showName: boolean;
+  isCellLocked: (employeeId: string, key: string) => boolean;
   /** Opens a cell with time on it; the key is its column's: a day, or a month in the yearly view. */
   onOpenCell: (employeeId: string, key: string) => void;
 }
 
-export function TimesheetGrid({ employees, columns, entries, showName, onOpenCell }: Props) {
+export function TimesheetGrid({
+  employees,
+  columns,
+  entries,
+  showName,
+  isCellLocked,
+  onOpenCell,
+}: Props) {
   const layout = getSchedulingGridLayout(columns.length);
   // With names shown, each total sits under its name; your own view has a column for it instead.
   const gridTemplateColumns = showName
@@ -91,24 +100,31 @@ export function TimesheetGrid({ employees, columns, entries, showName, onOpenCel
               )}
               {columns.map((column, index) => {
                 const className = cn(
-                  'border-l border-gray-100 min-h-16 flex items-center justify-center text-center',
+                  'border-l border-gray-100 min-h-16 flex flex-col items-center justify-center gap-0.5 text-center',
                   compact ? 'text-xs' : 'text-sm',
                   minutes[index] ? 'font-medium text-gray-800' : 'text-gray-300',
                   column.isCurrent && 'bg-blue-100',
+                );
+                const locked = isCellLocked(emp.id, column.key);
+                const content = (
+                  <>
+                    {formatWorked(minutes[index])}
+                    {locked && <Lock className="w-3 h-3 text-gray-400" aria-hidden />}
+                  </>
                 );
                 return minutes[index] ? (
                   <button
                     key={column.key}
                     type="button"
                     onClick={() => onOpenCell(emp.id, column.key)}
-                    aria-label={`${emp.firstName} ${emp.lastName}, ${column.label}: ${formatWorked(minutes[index])}`}
+                    aria-label={`${emp.firstName} ${emp.lastName}, ${column.label}: ${formatWorked(minutes[index])}${locked ? ', locked' : ''}`}
                     className={cn(className, 'cursor-pointer hover:bg-blue-50')}
                   >
-                    {formatWorked(minutes[index])}
+                    {content}
                   </button>
                 ) : (
-                  <div key={column.key} className={className}>
-                    {formatWorked(minutes[index])}
+                  <div key={column.key} className={className} title={locked ? 'Locked' : undefined}>
+                    {content}
                   </div>
                 );
               })}

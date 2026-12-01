@@ -118,6 +118,26 @@ export const RESOURCES = [
     module: 'HR',
     description: 'Project task assignment and task execution',
   },
+  {
+    name: 'timesheet.entries',
+    module: 'HR',
+    description: "Time Sheet: other people's logged time",
+  },
+  {
+    name: 'timesheet.locks',
+    module: 'HR',
+    description: 'Time Sheet: locking and unlocking days',
+  },
+  {
+    name: 'timesheet.programmes',
+    module: 'HR',
+    description: 'Time Sheet: programmes, donors and clients',
+  },
+  {
+    name: 'timesheet.finances',
+    module: 'HR',
+    description: 'Time Sheet: rates, costs, budgets and invoices',
+  },
   { name: 'announcements', module: 'HR', description: 'Company announcements' },
   { name: 'documents', module: 'HR', description: 'Employee documents' },
   { name: 'allowances', module: 'HR', description: 'Employee allowances' },

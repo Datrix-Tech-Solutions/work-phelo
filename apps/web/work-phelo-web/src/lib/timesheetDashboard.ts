@@ -9,16 +9,21 @@ import {
   toMinutes,
   workedMinutes,
 } from '@/lib/timesheetTime';
-import type { Invoice, Programme, TimeEntry } from '@/types/timesheet';
+import type { Invoice, Programme, TimeEntry, TimeTotal } from '@/types/timesheet';
 
 export type DashboardView = Exclude<TimesheetView, 'yearly'>;
 
 const ENDING_SOON_DAYS = 14;
 
-/** The entries worked within the day, week or month shown. */
-export function entriesInPeriod(entries: TimeEntry[], view: DashboardView, date: Date) {
-  const days = new Set(getTimesheetColumns(view, date).map((c) => c.key));
-  return entries.filter((e) => days.has(e.date));
+/** Entries added up as the server adds up time. */
+export function toTotals(entries: TimeEntry[]): TimeTotal[] {
+  return entries.map((e) => ({
+    programmeId: e.programmeId,
+    employeeId: e.employeeId,
+    activity: e.activity,
+    minutes: workedMinutes(e),
+    entries: 1,
+  }));
 }
 
 /** Minutes on each project among shares of time, most first. */
@@ -90,11 +95,11 @@ export function periodBuckets(
   );
 }
 
-/** Time and its cost on each project that has any among `entries`, most time first. */
-export function projectTotals(programmes: Programme[], entries: TimeEntry[]) {
+/** Time and its cost on each project that has any in `time`, most time first. */
+export function projectTotals(programmes: Programme[], time: TimeTotal[]) {
   return programmes
     .map((programme) => {
-      const own = entries.filter((e) => e.programmeId === programme.id);
+      const own = time.filter((t) => t.programmeId === programme.id);
       // Names aren't needed for the totals.
       const { minutes, cost } = summariseProgramme(programme, own, () => '');
       return { programme, minutes, cost };
@@ -120,41 +125,37 @@ export function donorTotals(rows: ReturnType<typeof projectTotals>) {
 
 const NAMED_PROJECTS = 5;
 
-/** Time and labour cost by activity among entries. Names differing only in case are one. */
-function activityShares(programmes: Programme[], entries: TimeEntry[]) {
+/** Time and labour cost by activity. Names differing only in case are one. */
+function activityShares(programmes: Programme[], time: TimeTotal[]) {
   const activities = new Map<string, { name: string; minutes: number; cost: number }>();
-  for (const entry of entries) {
-    const name = entry.activity.trim() || 'No activity given';
+  for (const total of time) {
+    const name = total.activity.trim() || 'No activity given';
     const key = name.toLowerCase();
     const row = activities.get(key) ?? { name, minutes: 0, cost: 0 };
     activities.set(key, {
       ...row,
-      minutes: row.minutes + workedMinutes(entry),
-      cost: row.cost + entryCost(programmes, entry),
+      minutes: row.minutes + total.minutes,
+      cost: row.cost + costOf(programmes, total),
     });
   }
   return [...activities.values()];
 }
 
-/** What an entry's time costs at its member's rate on that project. */
-function entryCost(programmes: Programme[], entry: TimeEntry): number {
-  const programme = programmes.find((p) => p.id === entry.programmeId);
+/** What the time costs at its member's rate on that project. */
+function costOf(programmes: Programme[], time: TimeTotal): number {
+  const programme = programmes.find((p) => p.id === time.programmeId);
   // Names aren't needed for the cost.
-  return programme ? summariseProgramme(programme, [entry], () => '').cost : 0;
+  return programme ? summariseProgramme(programme, [time], () => '').cost : 0;
 }
 
 /**
  * Each project's time and cost for the pie, with its activities. The projects named are the ones with
  * the most time overall, each keeping its place (and so its colour) whatever period or measure is
- * shown; the rest are "Other". `entries` are the period's.
+ * shown; the rest are "Other". `time` is the period's.
  */
-export function projectShares(
-  programmes: Programme[],
-  allEntries: TimeEntry[],
-  entries: TimeEntry[],
-) {
-  const totals = projectTotals(programmes, entries);
-  const named = projectTotals(programmes, allEntries).slice(0, NAMED_PROJECTS);
+export function projectShares(programmes: Programme[], allTime: TimeTotal[], time: TimeTotal[]) {
+  const totals = projectTotals(programmes, time);
+  const named = projectTotals(programmes, allTime).slice(0, NAMED_PROJECTS);
   const namedIds = new Set(named.map((n) => n.programme.id));
   const rows = named.map(({ programme }, slot) => {
     const shown = totals.find((t) => t.programme.id === programme.id);
@@ -165,7 +166,7 @@ export function projectShares(
       cost: shown?.cost ?? 0,
       activities: activityShares(
         programmes,
-        entries.filter((e) => e.programmeId === programme.id),
+        time.filter((t) => t.programmeId === programme.id),
       ),
     };
   });
@@ -178,7 +179,7 @@ export function projectShares(
     cost: rest.reduce((sum, t) => sum + t.cost, 0),
     activities: activityShares(
       programmes,
-      entries.filter((e) => restIds.has(e.programmeId)),
+      time.filter((t) => restIds.has(t.programmeId)),
     ),
   };
   return [...rows, other];
@@ -200,13 +201,13 @@ function endDateFlag(endDate: string): string | undefined {
  * Every project's standing against its tracking set-up, or its cost against the budget when it has
  * none, the nearest to its limit first. Counts all time, whatever period is shown.
  */
-export function budgetStandings(programmes: Programme[], entries: TimeEntry[]) {
+export function budgetStandings(programmes: Programme[], time: TimeTotal[]) {
   return programmes
     .filter((p) => !p.archived)
     .map((programme) => {
       const summary = summariseProgramme(
         programme,
-        entries.filter((e) => e.programmeId === programme.id),
+        time.filter((t) => t.programmeId === programme.id),
         () => '',
       );
       const status = trackingStatus(
@@ -224,11 +225,11 @@ export function budgetStandings(programmes: Programme[], entries: TimeEntry[]) {
 }
 
 /** All-time cost and billing across the projects. */
-export function billingTotals(programmes: Programme[], entries: TimeEntry[], invoices: Invoice[]) {
+export function billingTotals(programmes: Programme[], time: TimeTotal[], invoices: Invoice[]) {
   const projects = programmes.map((programme) => {
     const summary = summariseProgramme(
       programme,
-      entries.filter((e) => e.programmeId === programme.id),
+      time.filter((t) => t.programmeId === programme.id),
       () => '',
     );
     const billable = amountToBill(programme, summary);
@@ -266,7 +267,7 @@ export interface RecentActivity {
   at: string;
 }
 
-/** What was done most recently. Records saved before their time was kept are left out. */
+/** What was done most recently. Entries without the time they were saved are left out. */
 export function recentActivities(
   programmes: Programme[],
   entries: TimeEntry[],
@@ -289,18 +290,14 @@ export function recentActivities(
         ]
       : [],
   );
-  const invoiced = invoices.flatMap((i): RecentActivity[] =>
-    i.createdAt
-      ? [
-          {
-            id: i.id,
-            kind: 'invoice',
-            title: `Invoice ${i.number} created`,
-            detail: `${i.client.name} · ${formatMoney(invoiceTotal(i.lines), i.currency)}`,
-            at: i.createdAt,
-          },
-        ]
-      : [],
+  const invoiced = invoices.map(
+    (i): RecentActivity => ({
+      id: i.id,
+      kind: 'invoice',
+      title: `Invoice ${i.number} created`,
+      detail: `${i.client.name} · ${formatMoney(invoiceTotal(i.lines), i.currency)}`,
+      at: i.createdAt,
+    }),
   );
   const completed = programmes.flatMap((p) =>
     (p.completedActivities ?? []).flatMap((name): RecentActivity[] => {

@@ -23,19 +23,30 @@ const serialize = (c: ProjectClient) => ({
 export class ProjectClientsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Anyone who can start a project can pick a client for it. */
-  private assertCanUse(user: RequestUser) {
+  /**
+   * Anyone who can start a project, or works on Time Sheet's programmes, can pick a client. `also`
+   * names further permissions that are enough for what is being done.
+   */
+  private assertCanUse(user: RequestUser, ...also: string[]) {
+    const enough = [
+      'projects:CREATE',
+      'projects:EDIT',
+      'timesheet.programmes:VIEW',
+      'timesheet.programmes:CREATE',
+      'timesheet.programmes:EDIT',
+      ...also,
+    ];
     if (
       !isCompanyAdminUser(user) &&
-      !hasPermissionRule(user, 'projects:CREATE') &&
-      !hasPermissionRule(user, 'projects:EDIT')
+      !enough.some((rule) => hasPermissionRule(user, rule))
     ) {
       throw new ForbiddenException(HR_PERMISSION_DENY_MESSAGE);
     }
   }
 
   async list(tenantId: string, user: RequestUser, search?: string) {
-    this.assertCanUse(user);
+    // Raising an invoice needs picking its client, not adding one.
+    this.assertCanUse(user, 'timesheet.finances:CREATE');
     const term = search?.trim();
     const clients = await this.prisma.projectClient.findMany({
       where: {

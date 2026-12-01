@@ -1,3 +1,4 @@
+import { Lock } from 'lucide-react';
 import { cardClass, cn } from '@/lib/utils';
 import { addDays, getSundayOf, WEEKDAYS } from '@/components/molecules/hr/scheduling/WeekSelector';
 import { formatWorked, toDateKey, totalMinutes } from '@/lib/timesheetTime';
@@ -13,6 +14,7 @@ interface Props {
   /** Your own entries. */
   entries: TimeEntry[];
   programmeNames: Map<string, string>;
+  isDayLocked: (date: string) => boolean;
   /** Opens a day that has time on it. */
   onOpenDay: (date: string) => void;
 }
@@ -27,7 +29,13 @@ function getCalendarDays(date: Date): Date[] {
 }
 
 /** Your own month, laid out as a calendar. */
-export function TimesheetMonthCalendar({ date, entries, programmeNames, onOpenDay }: Props) {
+export function TimesheetMonthCalendar({
+  date,
+  entries,
+  programmeNames,
+  isDayLocked,
+  onOpenDay,
+}: Props) {
   const today = new Date().toDateString();
   const days = getCalendarDays(date);
   const monthKey = toDateKey(date).slice(0, 7);
@@ -76,14 +84,19 @@ export function TimesheetMonthCalendar({ date, entries, programmeNames, onOpenDa
                   opens && 'cursor-pointer hover:bg-blue-50',
                 )}
               >
-                <span
-                  className={cn(
-                    'text-xs font-semibold',
-                    !inMonth ? 'text-gray-300' : isToday ? 'text-brand' : 'text-gray-600',
+                <div className="flex items-center justify-between gap-1">
+                  <span
+                    className={cn(
+                      'text-xs font-semibold',
+                      !inMonth ? 'text-gray-300' : isToday ? 'text-brand' : 'text-gray-600',
+                    )}
+                  >
+                    {day.getDate()}
+                  </span>
+                  {inMonth && isDayLocked(toDateKey(day)) && (
+                    <Lock className="w-3 h-3 text-gray-400" aria-label="Locked" />
                   )}
-                >
-                  {day.getDate()}
-                </span>
+                </div>
                 {inMonth && (
                   <div className="flex flex-1 flex-col items-center justify-center gap-0.5 min-w-0">
                     <span

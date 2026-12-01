@@ -1,9 +1,12 @@
-import type { Programme, TimeEntry } from '@/types/timesheet';
+import type { Programme, TimeTotal } from '@/types/timesheet';
 
-/** The activities of a programme: those added to it, and any an entry was logged against. */
-export function programmeActivities(programme: Programme, entries: TimeEntry[]): string[] {
+/** The activities of a programme: those added to it, and any time was logged against. */
+export function programmeActivities(
+  programme: Programme,
+  time: Pick<TimeTotal, 'activity'>[] = [],
+): string[] {
   const seen = new Set<string>();
-  return [...(programme.activities ?? []), ...entries.map((e) => e.activity)].filter((name) => {
+  return [...(programme.activities ?? []), ...time.map((t) => t.activity)].filter((name) => {
     const key = name.toLowerCase();
     if (!name || seen.has(key)) return false;
     seen.add(key);

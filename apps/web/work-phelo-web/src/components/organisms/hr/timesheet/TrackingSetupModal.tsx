@@ -5,7 +5,8 @@ import { Button } from '@/components/atoms/Button';
 import { NumberField } from '@/components/atoms/NumberField';
 import { OptionRadioGroup } from '@/components/molecules/hr/timesheet/OptionRadioGroup';
 import { Modal } from '@/components/organisms/shared/Modal';
-import { useTimesheetData } from '@/hooks/hr/useTimesheetData';
+import { useSaveAction } from '@/hooks/hr/useSaveAction';
+import { useTimeSheetRecords } from '@/hooks/hr/useTimeSheetRecords';
 import { DEFAULT_ALERT_PERCENT, TRACKING_METHODS } from '@/lib/programmeBilling';
 import { Programme, TrackingMethod } from '@/types/timesheet';
 
@@ -16,7 +17,8 @@ interface Props {
 
 /** What to follow the project against, for reporting. Mounted only while open. */
 export function TrackingSetupModal({ programme, onClose }: Props) {
-  const { setProgrammeSetup } = useTimesheetData();
+  const { setProgrammeSetup } = useTimeSheetRecords();
+  const { save, saving } = useSaveAction();
   const saved = programme.tracking;
   const [method, setMethod] = useState<TrackingMethod>(saved?.method ?? 'HOURS');
   // Start from the project's estimated hours and its budget.
@@ -25,7 +27,7 @@ export function TrackingSetupModal({ programme, onClose }: Props) {
   const [alertPercent, setAlertPercent] = useState(saved?.alertPercent ?? DEFAULT_ALERT_PERCENT);
   const [error, setError] = useState('');
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if ((method === 'HOURS' ? hours : cost) <= 0) {
       return setError(
         method === 'HOURS' ? 'Enter the hours to track' : 'Enter the amount to track',
@@ -34,8 +36,11 @@ export function TrackingSetupModal({ programme, onClose }: Props) {
     if (alertPercent < 1 || alertPercent > 100) {
       return setError('The warning level must be between 1 and 100');
     }
-    setProgrammeSetup(programme.id, { tracking: { method, hours, cost, alertPercent } });
-    onClose();
+    const done = await save(
+      () => setProgrammeSetup(programme.id, { tracking: { method, hours, cost, alertPercent } }),
+      'Failed to save the budget tracking',
+    );
+    if (done) onClose();
   };
 
   return (
@@ -49,7 +54,9 @@ export function TrackingSetupModal({ programme, onClose }: Props) {
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={handleSave}>Save</Button>
+          <Button onClick={handleSave} isLoading={saving} loadingText="Saving…">
+            Save
+          </Button>
         </>
       }
     >

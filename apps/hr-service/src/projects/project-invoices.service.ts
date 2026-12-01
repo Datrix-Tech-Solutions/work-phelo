@@ -239,10 +239,15 @@ export class ProjectInvoicesService {
   /** Accounting says what happened to an invoice. Safe to hear twice; answers handled: false for one we did not raise. */
   async handleAccountingEvent(dto: ProjectAccountingEventDto) {
     if (dto.sourceModule !== 'PROJECTS') return { handled: false };
-    const result = await this.prisma.projectInvoice.updateMany({
+    const change = {
       where: { tenantId: dto.tenantId, transactionId: dto.transactionId },
       data: { state: dto.event },
-    });
-    return { handled: result.count > 0 };
+    };
+    // Project management and Time Sheet raise under the same source, so it can be either's.
+    const [projects, timeSheet] = await Promise.all([
+      this.prisma.projectInvoice.updateMany(change),
+      this.prisma.timeInvoice.updateMany(change),
+    ]);
+    return { handled: projects.count + timeSheet.count > 0 };
   }
 }

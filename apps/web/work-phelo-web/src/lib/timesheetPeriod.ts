@@ -30,6 +30,13 @@ export const TIMESHEET_PERIOD_UNIT = {
   yearly: 'year',
 } as const;
 
+export const TIMESHEET_PERIOD_LABEL = {
+  daily: 'Day',
+  weekly: 'Week',
+  monthly: 'Month',
+  yearly: 'Year',
+} as const;
+
 export interface TimesheetColumn {
   /** YYYY-MM-DD for a day, YYYY-MM for a month: what the dates it covers start with. */
   key: string;
@@ -55,6 +62,18 @@ export function formatTimesheetPeriod(view: TimesheetView, date: Date): string {
       ? { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }
       : { month: 'long', year: 'numeric' },
   );
+}
+
+/** The first and last day the columns cover. */
+export function periodRange(columns: TimesheetColumn[]): { from: string; to: string } {
+  const first = columns[0].key;
+  const last = columns[columns.length - 1].key;
+  // A month's column covers it from its first day to its last.
+  const [year, month] = last.split('-').map(Number);
+  return {
+    from: first.length === 7 ? `${first}-01` : first,
+    to: last.length === 7 ? toDateKey(new Date(year, month, 0)) : last,
+  };
 }
 
 /** One column per day of the period, or per month for the yearly view. */

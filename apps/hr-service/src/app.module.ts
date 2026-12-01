@@ -30,6 +30,7 @@ import { RabbitMQSetupService } from './messaging/rabbitmq-setup.service';
 import { HealthModule } from './health/health.module';
 import { SettingsModule } from './settings/settings.module';
 import { ProjectsModule } from './projects/projects.module';
+import { TimesheetModule } from './timesheet/timesheet.module';
 import { HrImportsModule } from './imports/hr-imports.module';
 import { BulkImportModule } from './bulk-import/bulk-import.module';
 import { RecruitmentModule } from './recruitment/recruitment.module';
@@ -70,6 +71,7 @@ import { RecruitmentModule } from './recruitment/recruitment.module';
     HealthModule,
     SettingsModule,
     ProjectsModule,
+    TimesheetModule,
     HrImportsModule,
     BulkImportModule,
     RecruitmentModule,

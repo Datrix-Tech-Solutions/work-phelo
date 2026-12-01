@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { Lock } from 'lucide-react';
 import { DayEntryBlock, MIN_ENTRY_SPACE } from '@/components/molecules/hr/timesheet/DayEntryBlock';
 import { DayColumn } from '@/components/molecules/hr/timesheet/DayColumn';
 import { cardClass } from '@/lib/utils';
@@ -31,6 +32,7 @@ interface Props {
   showName: boolean;
   /** Whose column time can be dragged over: yourself, as only your own time is logged. */
   selectableId?: string;
+  isEmployeeLocked: (employeeId: string) => boolean;
   onSelectTime: (startTime: string, endTime: string) => void;
   onOpenEntry: (entry: TimeEntry) => void;
 }
@@ -42,6 +44,7 @@ export function TimesheetDayGrid({
   programmeNames,
   showName,
   selectableId,
+  isEmployeeLocked,
   onSelectTime,
   onOpenEntry,
 }: Props) {
@@ -86,7 +89,8 @@ export function TimesheetDayGrid({
                   {emp.firstName} {emp.lastName}
                 </p>
               )}
-              <p className="text-xs text-gray-400">
+              <p className="flex items-center justify-center gap-1 text-xs text-gray-400">
+                {isEmployeeLocked(emp.id) && <Lock className="w-3 h-3" aria-label="Locked" />}
                 Total {formatWorked(totalMinutes(entries.filter((e) => e.employeeId === emp.id)))}
               </p>
             </div>
