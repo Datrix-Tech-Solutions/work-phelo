@@ -1,9 +1,9 @@
 # Provider governance and outbound execution
 
-Phase 4 supplies an unwired coordinator for tests with a recording transport and
-simulated authority, ledger, and clock. It adds no provider, service registration,
-route, runtime flag, credential, or network egress. DEV remains eligibility-only.
-The mock and public HTTP contracts are preserved.
+Phase 4 supplies the unwired outbound coordinator. Phase 5 replaces its untyped
+transport seam with a provider-independent adapter contract exercised by two
+synthetic adapters and a simulated authority, ledger, and clock. DEV remains
+eligibility-only and the existing local mock keeps its own interface.
 
 ## Authorization and submission
 
@@ -23,7 +23,7 @@ execution decision for the exact catalog version, entry ID, purpose, and content
 digest. It validates the policy's effective window, revision, provider, model,
 pricing revision, and request limits. The authority supplies the externally held
 current revision fence. Missing authorization, old revisions, policy outage, and
-mismatched approval or transport identity deny admission. Independently verify the
+mismatched approval or adapter identity deny admission. Independently verify the
 Product review author and exact attestation before publishing any outbound policy,
 as described in [the demo handoff](INTERNAL_DEMO_HANDOFF.md).
 
@@ -37,18 +37,44 @@ and order transport initiation with authoritative policy changes. It must also
 signal revocation to in-flight calls. The tests model these signals and do not
 establish atomic revocation across instances.
 
-The transport receives only the frozen catalog question and answer as content
-and a server-selected output token limit. Caller text selects a catalog entry but
-is never copied into the payload. The transport has no access to transcripts,
-tenant records, browser metadata, approval records, or credential inputs from the
-caller. Keep the generic mock interface local.
+## Adapter selection and results
+
+The server supplies the available adapters and the execution authority names one
+provider and model in the execution policy using WorkPhelo-controlled IDs. A
+future adapter maps those IDs to its approved upstream target. Resolve exactly
+one matching adapter before reserving. A missing or duplicate match denies admission. Recheck the
+matching adapter and its submit function at the submission fence along with the
+policy revision, pricing revision, currency, limits, and Product binding. A
+policy or adapter change denies that attempt. A newly approved selection applies
+to new logical operations and leaves existing operation claims in force.
+
+The immutable request gives the adapter the frozen catalog question and answer,
+the selected model ID, output token limit, absolute deadline, and cancellation
+signal. The question submitted by the caller only selects a catalog entry.
+Transcripts, tenant records, browser metadata, and approval and ledger records
+stay within WorkPhelo.
+
+A successful adapter result carries candidate text and separate token usage and
+cost fields. Each accounting field distinguishes reported data from unknown
+data. An adapter must represent unavailable accounting explicitly. The
+coordinator rejects malformed or missing fields, token counts outside the
+reserved ceilings, and costs outside the reserved amount or declared policy
+currency. Reported token counts and costs in currency millionths must be
+nonnegative safe integers. An adapter that cannot make an exact conversion must
+report the field as unknown. A reported zero requires actual reporting.
+
+The coordinator copies validated accounting into an immutable internal result.
+Even validated reported data is unverified. Reservation figures come from the
+approved policy and ledger. Reconciliation requires independent evidence. The
+coordinator leaves the claim and hold in place for every outcome. Failures
+expose fixed codes, and the coordinator determines submission state.
 
 ## Reservations and deadlines
 
 The ledger contract requires one durable, atomic claim before submission. In a
 future implementation, the claim must record the logical operation, policy
 revision, catalog binding, provider, model, pricing revision, request count,
-input and output token maxima, and worst-case cost in integer currency
+input and output token maxima, currency, and worst-case cost in integer currency
 millionths. Enforce global, tenant, and user request, token, and monetary
 budgets and concurrency across replicas in that same decision. Use a verified
 pricing schedule and tokenizer or a conservative proven input bound, including
@@ -61,10 +87,10 @@ In production, the ledger must admit at most one attempt per claimed operation
 across crashes and lost responses. Record the claim outside the conversation
 transaction before any provider side effect.
 
-`NOT_SUBMITTED` means the coordinator did not invoke transport for this call.
+`NOT_SUBMITTED` means the coordinator did not invoke an adapter for this call.
 It says nothing about an earlier attempt for the same operation or whether a
 ledger write with a lost acknowledgement committed. `UNKNOWN` means the
-coordinator invoked transport and cannot rule out a charge. Keep the full
+coordinator invoked an adapter and cannot rule out a charge. Keep the full
 worst-case hold and the logical operation claim through reconciliation. Neither
 outcome triggers automatic resubmission. The coordinator never releases or
 settles a reservation. Future reconciliation may release resources for a proven
@@ -81,9 +107,10 @@ The coordinator clips work to the verified request deadline, Product expiry,
 execution expiry, and configured timeout. It propagates caller cancellation and
 revocation. A future adapter must also bound connection, response headers,
 and response body bytes before buffering. Disable redirects, automatic retries,
-streaming, and fallback models. The initial pilot allows a single attempted
-submission per logical operation. Reconcile an ambiguous attempt before taking
-any follow-up action. Committed retries continue returning their stored result.
+streaming, provider fallback, and model substitution. The initial pilot allows
+a single attempted submission per logical operation. Reconcile an ambiguous
+attempt before taking any follow-up action. Committed retries continue returning
+their stored result.
 
 The initial pilot accepts only the canonical, single-field JSON response
 generated by serializing an object with an `answer` property equal to the exact

@@ -1,6 +1,10 @@
 import type { ConversationGrant } from '../security/conversation-authorization.service';
 import { buildApprovedGuidanceInput, authorizeGuidance } from './approved-guidance-input';
 import { PRODUCT_GUIDANCE_CATALOG } from './demo-guidance';
+import type {
+  ExternalInferenceAdapter,
+  ExternalInferenceResponse,
+} from './external-inference-contract';
 import { createOutboundCoordinator } from './outbound-execution';
 import * as approvals from './product-guidance-approvals';
 
@@ -11,7 +15,7 @@ type Append = NonNullable<ReturnType<Verify>>;
 type Snapshot = NonNullable<Awaited<ReturnType<Authority['read']>>>;
 type Policy = NonNullable<Snapshot['policy']>;
 type Reserve = Dependencies['ledger']['reserve'];
-type Submit = Dependencies['transport']['submit'];
+type Submit = ExternalInferenceAdapter['submit'];
 
 const [entry] = PRODUCT_GUIDANCE_CATALOG.entries;
 const [pending, ...others] = approvals.PRODUCT_GUIDANCE_APPROVALS;
@@ -42,6 +46,21 @@ function approve(status: 'approved' | 'revoked' = 'approved', expiresAt = expiry
 const notSubmitted = { status: 'denied', code: 'UNAVAILABLE', submissionState: 'NOT_SUBMITTED' };
 const unknown = { status: 'denied', code: 'UNAVAILABLE', submissionState: 'UNKNOWN' };
 
+const unknownAccounting = { status: 'unknown' } as const;
+const completed = {
+  status: 'completed',
+  answer: entry.answer,
+  usage: unknownAccounting,
+  cost: unknownAccounting,
+};
+const adapterResult: ExternalInferenceResponse = {
+  status: 'completed',
+  text: JSON.stringify({ answer: entry.answer }),
+  usage: unknownAccounting,
+  cost: unknownAccounting,
+};
+const invalidResponse = { ...unknown, code: 'INVALID_RESPONSE' };
+
 function setup() {
   const verified = new Map<ConversationGrant<'append'>, Append>();
   function grant(overrides: Partial<Append> = {}) {
@@ -69,6 +88,7 @@ function setup() {
     provider: 'isolated-fake',
     model: 'fixed-model',
     pricingRevision: 'price-1',
+    currency: 'USD',
     timeoutMs: 2_000,
     maxInputBytes: 2_000,
     maxResponseBytes: 2_000,
@@ -118,12 +138,23 @@ function setup() {
     return Promise.resolve(true);
   });
   const submit = jest.fn<ReturnType<Submit>, Parameters<Submit>>(() =>
-    Promise.resolve(JSON.stringify({ answer: entry.answer })),
+    Promise.resolve(adapterResult),
   );
+  const secondSubmit = jest.fn<ReturnType<Submit>, Parameters<Submit>>(() =>
+    Promise.resolve({
+      ...adapterResult,
+      usage: { status: 'reported', inputTokens: 19, outputTokens: 0 },
+      cost: { status: 'reported', currency: 'USD', amountMicros: 7 },
+    }),
+  );
+  const adapters = [
+    { provider: policy.provider, model: policy.model, submit },
+    { provider: 'other-fake', model: 'second-model', submit: secondSubmit },
+  ];
   const deps: Dependencies = {
     authority: { verifyAppend: (capability) => verified.get(capability), read, atSubmission },
     ledger: { reserve },
-    transport: { provider: policy.provider, model: policy.model, submit },
+    adapters,
     now: () => state.now,
   };
   const coordinator = createOutboundCoordinator(deps);
@@ -137,6 +168,8 @@ function setup() {
     atSubmission,
     reserve,
     submit,
+    secondSubmit,
+    adapters,
     grant,
     deps,
     run: (capability = grant()) => coordinator.execute(capability, client.signal),
@@ -186,10 +219,12 @@ describe('unwired outbound execution boundary', () => {
     ['expired policy', { expiresAtMs: start }],
     ['future policy', { validFromMs: start + 1 }],
     ['retired catalog', { catalogVersion: 'workphelo-product-guidance-v2' }],
+    ['wrong entry', { entryId: 'other-entry' }],
     ['wrong purpose', { purpose: 'other' }],
     ['different digest', { contentSha256: 'a'.repeat(64) }],
     ['wrong provider', { provider: 'other-provider' }],
     ['wrong model', { model: 'other-model' }],
+    ['unsupported currency code', { currency: 'ZZZ' }],
     ['unrecognized pricing revision format', { pricingRevision: '' }],
     ['missing token ceiling', { maxOutputTokens: undefined }],
     ['invalid unit cost', { outputCostMicrosPerToken: NaN }],
@@ -198,7 +233,7 @@ describe('unwired outbound execution boundary', () => {
     ['oversize input', { maxInputBytes: 1 }],
     ['oversize expected response', { maxResponseBytes: 1 }],
     ['unbounded timeout', { timeoutMs: 30_000 }],
-  ])('denies %s before reserving or calling transport', async (_why, changes) => {
+  ])('denies %s before reserving or invoking an adapter', async (_why, changes) => {
     approve();
     const f = setup();
     f.state.snapshot = { minimumRevision: 2, policy: { ...f.policy, ...changes } as Policy };
@@ -223,12 +258,20 @@ describe('unwired outbound execution boundary', () => {
       expiresAtMs: Date.parse(expiry),
       input: content,
     });
-    await expect(f.run()).resolves.toEqual({ status: 'completed', answer: entry.answer });
+    await expect(f.run()).resolves.toEqual(completed);
     expect(f.submit).toHaveBeenCalledTimes(1);
-    const [payload, maxTokens] = f.submit.mock.calls[0];
-    expect(payload).toStrictEqual(content);
-    expect(Object.isFrozen(payload)).toBe(true);
-    expect(maxTokens).toBe(100);
+    const [request] = f.submit.mock.calls[0];
+    expect(request).toStrictEqual({
+      input: content,
+      model: 'fixed-model',
+      maxOutputTokens: 100,
+      deadlineAtMs: start + 2_000,
+      signal: request.signal,
+    });
+    expect(request.signal).toBeInstanceOf(AbortSignal);
+    expect(Object.isFrozen(request)).toBe(true);
+    expect(Object.isFrozen(request.input)).toBe(true);
+    expect(f.secondSubmit).not.toHaveBeenCalled();
     expect(f.reserve).toHaveBeenCalledWith(
       expect.objectContaining({
         tenantId: 'tenant-canary',
@@ -240,6 +283,7 @@ describe('unwired outbound execution boundary', () => {
         costMicros: 400,
         policyRevision: 2,
         pricingRevision: 'price-1',
+        currency: 'USD',
       }),
       expect.anything(),
     );
@@ -280,6 +324,13 @@ describe('unwired outbound execution boundary', () => {
       },
     ],
     [
+      'unversioned model change to another registered adapter',
+      (f: ReturnType<typeof setup>) => {
+        const { provider, model } = f.adapters[1];
+        f.state.snapshot = { minimumRevision: 2, policy: { ...f.policy, provider, model } };
+      },
+    ],
+    [
       'unversioned pricing change',
       (f: ReturnType<typeof setup>) => {
         f.state.snapshot = {
@@ -299,6 +350,7 @@ describe('unwired outbound execution boundary', () => {
     await expect(f.run()).resolves.toEqual(notSubmitted);
     expect(f.reserve).toHaveBeenCalledTimes(1);
     expect(f.submit).not.toHaveBeenCalled();
+    expect(f.secondSubmit).not.toHaveBeenCalled();
   });
 
   it('clips dispatch to Product expiry and the verified request or policy deadline', async () => {
@@ -351,7 +403,7 @@ describe('unwired outbound execution boundary', () => {
     const second = createOutboundCoordinator(f.deps);
     const results = await Promise.all([f.run(), second.execute(f.grant(), f.client.signal)]);
     expect(results).toContainEqual(notSubmitted);
-    expect(results).toContainEqual({ status: 'completed', answer: entry.answer });
+    expect(results).toContainEqual(completed);
     expect(f.submit).toHaveBeenCalledTimes(1);
   });
 
@@ -391,7 +443,7 @@ describe('unwired outbound execution boundary', () => {
     expect(f.submit).not.toHaveBeenCalled();
   });
 
-  it('cancels before transport without releasing a claimed attempt', async () => {
+  it('cancels before adapter invocation without releasing a claimed attempt', async () => {
     approve();
     const f = setup();
     f.atSubmission.mockImplementation((_signal, dispatch) => {
@@ -407,11 +459,11 @@ describe('unwired outbound execution boundary', () => {
   it('propagates revocation after dispatch and retains the attempt and budget hold', async () => {
     approve();
     const f = setup();
-    f.submit.mockImplementationOnce((_input, _limit, signal) => {
+    f.submit.mockImplementationOnce(({ signal }) => {
       f.revocation.abort('private revocation canary');
       expect(signal.aborted).toBe(true);
       expect(signal.reason).toMatchObject({ name: 'AbortError' });
-      return Promise.resolve(JSON.stringify({ answer: entry.answer }));
+      return Promise.resolve(adapterResult);
     });
     await expect(f.run()).resolves.toEqual({ ...unknown, code: 'CANCELLED' });
     await expect(f.run()).resolves.toEqual(notSubmitted);
@@ -420,14 +472,14 @@ describe('unwired outbound execution boundary', () => {
     expect(f.state.remainingMicros).toBe(0);
   });
 
-  it('times out a transport that ignores cancellation and keeps its claim', async () => {
+  it('times out an adapter that ignores cancellation and keeps its claim', async () => {
     approve();
     const f = setup();
     f.state.snapshot = { minimumRevision: 2, policy: { ...f.policy, timeoutMs: 50 } };
     f.submit.mockImplementationOnce(() => new Promise(() => undefined));
     await expect(f.run()).resolves.toEqual({ ...unknown, code: 'DEADLINE_EXCEEDED' });
     expect(f.submit).toHaveBeenCalledTimes(1);
-    expect(f.submit.mock.calls[0][2].aborted).toBe(true);
+    expect(f.submit.mock.calls[0][0].signal.aborted).toBe(true);
     expect(f.state.remainingMicros).toBe(0);
   });
 
@@ -436,12 +488,12 @@ describe('unwired outbound execution boundary', () => {
     const f = setup();
     f.submit.mockImplementationOnce(() => {
       f.state.now = NaN;
-      return Promise.resolve(JSON.stringify({ answer: entry.answer }));
+      return Promise.resolve(adapterResult);
     });
     await expect(f.run()).resolves.toEqual(unknown);
   });
 
-  it('retains the worst-case hold after a transport failure and never retries it', async () => {
+  it('retains the worst-case hold after a adapter failure and never retries it', async () => {
     approve();
     const f = setup();
     f.submit.mockRejectedValueOnce(new Error('raw response, secret and tenant canaries'));
@@ -461,8 +513,184 @@ describe('unwired outbound execution boundary', () => {
   ])('rejects invalid output and never returns its content', async (output) => {
     approve();
     const f = setup();
-    f.submit.mockResolvedValueOnce(output);
-    await expect(f.run()).resolves.toEqual({ ...unknown, code: 'INVALID_RESPONSE' });
+    f.submit.mockResolvedValueOnce({ ...adapterResult, text: output } as ExternalInferenceResponse);
+    await expect(f.run()).resolves.toEqual(invalidResponse);
     expect(f.holds.size).toBe(1);
+  });
+});
+
+describe('provider-neutral adapter selection and accounting', () => {
+  it('selects the second adapter only when the current policy names its exact pair', async () => {
+    approve();
+    const f = setup();
+    const { provider, model } = f.adapters[1];
+    f.state.snapshot = { minimumRevision: 2, policy: { ...f.policy, provider, model } };
+
+    const result = await f.run();
+    expect(result).toStrictEqual({
+      ...completed,
+      usage: { status: 'reported', inputTokens: 19, outputTokens: 0 },
+      cost: { status: 'reported', currency: 'USD', amountMicros: 7 },
+    });
+    if (result.status !== 'completed') throw new Error('Expected a completed execution');
+    expect(Object.isFrozen(result)).toBe(true);
+    expect(Object.isFrozen(result.usage)).toBe(true);
+    expect(Object.isFrozen(result.cost)).toBe(true);
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.secondSubmit).toHaveBeenCalledTimes(1);
+    expect(f.secondSubmit).toHaveBeenCalledWith(expect.objectContaining({ model }));
+    expect(f.reserve).toHaveBeenCalledWith(
+      expect.objectContaining({ provider, model, costMicros: 400, currency: 'USD' }),
+      expect.any(AbortSignal),
+    );
+    expect(f.state.remainingMicros).toBe(0);
+    expect(f.holds.size).toBe(1);
+  });
+
+  it.each([
+    ['empty registry', (f: ReturnType<typeof setup>) => f.adapters.splice(0)],
+    ['duplicate registration', (f: ReturnType<typeof setup>) => f.adapters.push(f.adapters[0])],
+    [
+      'two implementations for the same pair',
+      (f: ReturnType<typeof setup>) =>
+        f.adapters.push({ ...f.adapters[0], submit: f.secondSubmit }),
+    ],
+  ] as const)('rejects %s before reserving or calling either adapter', async (_why, change) => {
+    approve();
+    const f = setup();
+    change(f);
+    await expect(f.run()).resolves.toEqual(notSubmitted);
+    expect(f.reserve).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.secondSubmit).not.toHaveBeenCalled();
+  });
+
+  it('rejects adapter replacement at the submission fence and keeps the claim', async () => {
+    approve();
+    const f = setup();
+    f.atSubmission.mockImplementation((_signal, dispatch) => {
+      f.adapters[0] = { ...f.adapters[0], submit: f.secondSubmit };
+      dispatch(f.state.snapshot, f.revocation.signal);
+      return Promise.resolve();
+    });
+    await expect(f.run()).resolves.toEqual(notSubmitted);
+    expect(f.holds.size).toBe(1);
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.secondSubmit).not.toHaveBeenCalled();
+  });
+
+  it('never substitutes an adapter or resubmits an operation under a new policy', async () => {
+    approve();
+    const f = setup();
+    f.state.remainingMicros = 800;
+    f.state.remainingSlots = 2;
+    f.submit.mockResolvedValueOnce({ status: 'failed', code: 'RATE_LIMITED' });
+    await expect(f.run()).resolves.toEqual({ ...unknown, code: 'RATE_LIMITED' });
+    expect(f.secondSubmit).not.toHaveBeenCalled();
+
+    const { provider, model } = f.adapters[1];
+    f.state.snapshot = {
+      minimumRevision: 3,
+      policy: { ...f.policy, revision: 3, provider, model },
+    };
+    await expect(f.run()).resolves.toEqual(notSubmitted);
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    expect(f.secondSubmit).not.toHaveBeenCalled();
+    expect(f.state.remainingMicros).toBe(400);
+    expect(f.holds.size).toBe(1);
+  });
+
+  it('keeps a synchronous exception behind the unknown-submission boundary', async () => {
+    approve();
+    const f = setup();
+    f.submit.mockImplementationOnce(() => {
+      throw new Error('raw adapter diagnostics');
+    });
+    await expect(f.run()).resolves.toEqual(unknown);
+    expect(f.holds.size).toBe(1);
+    expect(f.state.remainingMicros).toBe(0);
+    expect(f.secondSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['missing usage', { usage: undefined }],
+    ['missing cost', { cost: undefined }],
+    ['negative tokens', { usage: { status: 'reported', inputTokens: -1, outputTokens: 0 } }],
+    ['fractional tokens', { usage: { status: 'reported', inputTokens: 1.5, outputTokens: 0 } }],
+    [
+      'unsafe token count',
+      { usage: { status: 'reported', inputTokens: Number.MAX_SAFE_INTEGER + 1, outputTokens: 0 } },
+    ],
+    [
+      'tokens outside the reservation',
+      { usage: { status: 'reported', inputTokens: 0, outputTokens: 101 } },
+    ],
+    ['negative cost', { cost: { status: 'reported', currency: 'USD', amountMicros: -1 } }],
+    ['fractional micros', { cost: { status: 'reported', currency: 'USD', amountMicros: 0.1 } }],
+    [
+      'unsafe cost',
+      { cost: { status: 'reported', currency: 'USD', amountMicros: Number.MAX_SAFE_INTEGER + 1 } },
+    ],
+    ['non-finite cost', { cost: { status: 'reported', currency: 'USD', amountMicros: Infinity } }],
+    [
+      'cost outside the reservation',
+      { cost: { status: 'reported', currency: 'USD', amountMicros: 401 } },
+    ],
+    ['unapproved currency', { cost: { status: 'reported', currency: 'EUR', amountMicros: 0 } }],
+    ['malformed currency', { cost: { status: 'reported', currency: 'usd', amountMicros: 0 } }],
+    ['extra data', { diagnostics: 'secret canary' }],
+  ])('rejects %s in the adapter result and retains the entire hold', async (_why, adjustment) => {
+    approve();
+    const f = setup();
+    f.submit.mockResolvedValueOnce({
+      ...adapterResult,
+      ...adjustment,
+    } as ExternalInferenceResponse);
+    await expect(f.run()).resolves.toEqual(invalidResponse);
+    expect(f.state.remainingMicros).toBe(0);
+    expect(f.holds.size).toBe(1);
+  });
+
+  it('preserves an explicit reported zero while retaining the full reservation', async () => {
+    approve();
+    const f = setup();
+    const cost = { status: 'reported', currency: 'USD', amountMicros: 0 } as const;
+    f.submit.mockResolvedValueOnce({ ...adapterResult, cost });
+    await expect(f.run()).resolves.toStrictEqual({ ...completed, cost });
+    expect(f.state.remainingMicros).toBe(0);
+    expect(f.holds.size).toBe(1);
+  });
+
+  it.each([
+    { status: 'failed', code: 'raw vendor diagnostics' },
+    { status: 'failed', code: 'UNAVAILABLE', submissionState: 'NOT_SUBMITTED' },
+  ])('rejects arbitrary failure codes and adapter-supplied submission state', async (failure) => {
+    approve();
+    const f = setup();
+    f.submit.mockResolvedValueOnce(failure as ExternalInferenceResponse);
+    await expect(f.run()).resolves.toEqual(invalidResponse);
+    expect(f.holds.size).toBe(1);
+  });
+
+  it('treats accessors and proxies as invalid without invoking their code', async () => {
+    approve();
+    const f = setup();
+    const get = jest.fn(() => {
+      throw new Error('unexpected access');
+    });
+    const outputs = [
+      Object.defineProperty({ ...adapterResult }, 'usage', { get }),
+      new Proxy(adapterResult, { ownKeys: get }),
+    ];
+    f.state.remainingMicros = 800;
+    f.state.remainingSlots = 2;
+    for (const [index, output] of outputs.entries()) {
+      f.submit.mockResolvedValueOnce(output);
+      await expect(f.run(f.grant({ operationId: `operation-${index}` }))).resolves.toEqual(
+        invalidResponse,
+      );
+    }
+    expect(get).not.toHaveBeenCalled();
+    expect(f.holds.size).toBe(2);
   });
 });

@@ -1,9 +1,16 @@
+import { isProxy } from 'node:util/types';
 import type { ConversationGrant } from '../security/conversation-authorization.service';
 import { authorizeGuidance, type AuthorizedGuidance } from './approved-guidance-input';
-import type { ProviderErrorCode, SubmissionState } from './provider-error';
+import type {
+  ExternalInferenceAdapter,
+  ExternalInferenceErrorCode,
+  ExternalInferenceFailure,
+  ExternalInferenceResponse,
+  InferenceReportedCost,
+  InferenceTokenUsage,
+} from './external-inference-contract';
 
 type Binding = AuthorizedGuidance['binding'];
-type GuidanceInput = AuthorizedGuidance['input'];
 
 interface VerifiedAppend {
   readonly tenantId: string;
@@ -21,6 +28,7 @@ interface ExecutionPolicy extends Binding {
   readonly provider: string;
   readonly model: string;
   readonly pricingRevision: string;
+  readonly currency: string;
   readonly timeoutMs: number;
   readonly maxInputBytes: number;
   readonly maxResponseBytes: number;
@@ -56,6 +64,7 @@ interface Reservation {
   readonly provider: string;
   readonly model: string;
   readonly pricingRevision: string;
+  readonly currency: string;
   readonly binding: Binding;
   readonly requests: 1;
   readonly inputTokens: number;
@@ -69,20 +78,23 @@ interface OutboundDependencies {
     // True means an atomic, durably acknowledged operation claim, budget and concurrency hold.
     reserve(reservation: Readonly<Reservation>, signal: AbortSignal): Promise<boolean>;
   };
-  readonly transport: {
-    readonly provider: string;
-    readonly model: string;
-    // Only the coordinator invokes this seam. The guidance input is the entire content payload.
-    submit(input: GuidanceInput, maxOutputTokens: number, signal: AbortSignal): Promise<unknown>;
-  };
+  readonly adapters: readonly ExternalInferenceAdapter[];
   readonly now: () => number;
 }
 
 type Result =
-  | Readonly<{ status: 'completed'; answer: string }>
-  | Readonly<{ status: 'denied'; code: ProviderErrorCode; submissionState: SubmissionState }>;
+  | Readonly<{
+      status: 'completed';
+      answer: string;
+      usage: InferenceTokenUsage;
+      cost: InferenceReportedCost;
+    }>
+  | ExternalInferenceFailure;
 
 const maxDurationMs = 10_000;
+const currencies = new Set(Intl.supportedValuesOf('currency'));
+const nonnegativeInt = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const positiveInt = (value: number): boolean => Number.isSafeInteger(value) && value > 0;
 const identifier = (value: string): boolean =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
@@ -104,6 +116,7 @@ function policyFor(snapshot: PolicySnapshot | undefined, binding: Binding, now: 
     policy.purpose !== binding.purpose ||
     policy.contentSha256 !== binding.contentSha256 ||
     ![policy.provider, policy.model, policy.pricingRevision].every(identifier) ||
+    !currencies.has(policy.currency) ||
     ![
       policy.timeoutMs,
       policy.maxInputBytes,
@@ -129,6 +142,7 @@ function policyFor(snapshot: PolicySnapshot | undefined, binding: Binding, now: 
     provider: policy.provider,
     model: policy.model,
     pricingRevision: policy.pricingRevision,
+    currency: policy.currency,
     validFromMs: policy.validFromMs,
     expiresAtMs: policy.expiresAtMs,
     timeoutMs: policy.timeoutMs,
@@ -159,34 +173,125 @@ async function bounded<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T
   }
 }
 
-const denied = (code: ProviderErrorCode, started = false): Result => ({
-  status: 'denied',
-  code,
-  submissionState: started ? 'UNKNOWN' : 'NOT_SUBMITTED',
-});
+type ValidatedPolicy = NonNullable<ReturnType<typeof policyFor>>;
 
-type TransportResult = { ok: true; body: unknown } | { ok: false };
+function selectAdapter(adapters: OutboundDependencies['adapters'], policy: ValidatedPolicy) {
+  const matches = adapters.filter(
+    (adapter) => adapter.provider === policy.provider && adapter.model === policy.model,
+  );
+  if (matches.length === 1) return matches[0];
+}
+
+// Copy only data properties from plain records. Never forward adapter-owned objects.
+function readRecord(value: unknown, keys: readonly string[]): Record<string, unknown> | undefined {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    isProxy(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  )
+    return undefined;
+  if (Reflect.ownKeys(value).length !== keys.length) return undefined;
+  const record: Record<string, unknown> = {};
+  for (const key of keys) {
+    const property = Object.getOwnPropertyDescriptor(value, key);
+    if (!property || !Object.hasOwn(property, 'value')) return undefined;
+    record[key] = property.value;
+  }
+  return record;
+}
+
+const unknownAccounting = Object.freeze({ status: 'unknown' as const });
+
+function readUsage(value: unknown, policy: ValidatedPolicy): InferenceTokenUsage | undefined {
+  if (readRecord(value, ['status'])?.status === 'unknown') return unknownAccounting;
+  const usage = readRecord(value, ['status', 'inputTokens', 'outputTokens']);
+  if (
+    usage?.status !== 'reported' ||
+    !nonnegativeInt(usage.inputTokens) ||
+    !nonnegativeInt(usage.outputTokens) ||
+    usage.inputTokens > policy.maxInputTokens ||
+    usage.outputTokens > policy.maxOutputTokens
+  )
+    return undefined;
+  return Object.freeze({
+    status: 'reported',
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+  });
+}
+
+function readCost(value: unknown, policy: ValidatedPolicy): InferenceReportedCost | undefined {
+  if (readRecord(value, ['status'])?.status === 'unknown') return unknownAccounting;
+  const cost = readRecord(value, ['status', 'currency', 'amountMicros']);
+  if (
+    cost?.status !== 'reported' ||
+    cost.currency !== policy.currency ||
+    !nonnegativeInt(cost.amountMicros) ||
+    cost.amountMicros > policy.costMicros
+  )
+    return undefined;
+  return Object.freeze({
+    status: 'reported',
+    currency: policy.currency,
+    amountMicros: cost.amountMicros,
+  });
+}
+
+function readResponse(
+  value: unknown,
+  expected: string,
+  policy: ValidatedPolicy,
+): ExternalInferenceResponse | undefined {
+  const failure = readRecord(value, ['status', 'code']);
+  if (failure?.status === 'failed') {
+    const { code } = failure;
+    switch (code) {
+      case 'CANCELLED':
+      case 'DEADLINE_EXCEEDED':
+      case 'UNAVAILABLE':
+      case 'INVALID_RESPONSE':
+      case 'RATE_LIMITED':
+        return { status: 'failed', code };
+    }
+  }
+  const response = readRecord(value, ['status', 'text', 'usage', 'cost']);
+  // The expected canonical string has already passed the response byte ceiling.
+  if (response?.status !== 'completed' || response.text !== expected) return undefined;
+  const usage = readUsage(response.usage, policy);
+  const cost = readCost(response.cost, policy);
+  if (usage && cost) return { status: 'completed', text: expected, usage, cost };
+}
+
+const denied = (code: ExternalInferenceErrorCode, started = false): ExternalInferenceFailure =>
+  Object.freeze({
+    status: 'denied',
+    code,
+    submissionState: started ? 'UNKNOWN' : 'NOT_SUBMITTED',
+  });
+
+type AdapterOutcome = { ok: true; value: unknown } | { ok: false };
 type Submission = {
   dispatchedAt: number;
   signal: AbortSignal;
-  response: Promise<TransportResult>;
+  response: Promise<AdapterOutcome>;
 };
 
-/** Unwired. There is no production authority, ledger, or transport implementation. */
+/** Unwired. There is no production authority, ledger, or external adapter. */
 export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
   return {
     async execute(grant: ConversationGrant<'append'>, callerSignal: AbortSignal): Promise<Result> {
       if (callerSignal.aborted) return denied('CANCELLED');
       if (!dependencies) return denied('UNAVAILABLE');
 
-      const { authority, ledger, transport, now } = dependencies;
+      const { authority, ledger, now } = dependencies;
       let started = false;
       let deadline = 0;
       let revoked: AbortSignal | undefined;
       let initialTimeout: AbortSignal | undefined;
       let executionTimeout: AbortSignal | undefined;
-      let stopTransport: (() => void) | undefined;
-      const interruption = (): ProviderErrorCode => {
+      let stopAdapter: (() => void) | undefined;
+      const interruption = (): ExternalInferenceErrorCode => {
         if (callerSignal.aborted || revoked?.aborted) return 'CANCELLED';
         if (initialTimeout?.aborted || executionTimeout?.aborted) return 'DEADLINE_EXCEEDED';
         try {
@@ -217,9 +322,11 @@ export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
         const snapshot = await bounded(initial, () => authority.read(initial));
         const checkedAt = now();
         const policy = policyFor(snapshot, guidance.binding, checkedAt);
-        if (!policy || policy.provider !== transport.provider || policy.model !== transport.model) {
-          return denied(interruption());
-        }
+        if (!policy) return denied(interruption());
+        const adapter = selectAdapter(dependencies.adapters, policy);
+        if (!adapter) return denied(interruption());
+        const submit = adapter.submit;
+        if (typeof submit !== 'function') return denied(interruption());
         deadline = Math.min(deadline, start + policy.timeoutMs, policy.expiresAtMs);
         const expected = JSON.stringify({ answer: guidance.input.answer });
         if (
@@ -242,6 +349,7 @@ export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
               provider: policy.provider,
               model: policy.model,
               pricingRevision: policy.pricingRevision,
+              currency: policy.currency,
               binding: guidance.binding,
               requests: 1 as const,
               inputTokens: policy.maxInputTokens,
@@ -270,7 +378,9 @@ export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
                 !livePolicy ||
                 fresh.expiresAtMs !== guidance.expiresAtMs ||
                 fresh.binding.contentSha256 !== guidance.binding.contentSha256 ||
-                JSON.stringify(livePolicy) !== JSON.stringify(policy)
+                JSON.stringify(livePolicy) !== JSON.stringify(policy) ||
+                selectAdapter(dependencies.adapters, livePolicy) !== adapter ||
+                adapter.submit !== submit
               )
                 return;
 
@@ -287,20 +397,29 @@ export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
               revoked = revocation;
               const outbound = AbortSignal.any([signal, revocation]);
               const controller = new AbortController();
-              const abortTransport = () => controller.abort();
-              outbound.addEventListener('abort', abortTransport, { once: true });
-              stopTransport = () => {
-                outbound.removeEventListener('abort', abortTransport);
+              const abortAdapter = () => controller.abort();
+              outbound.addEventListener('abort', abortAdapter, { once: true });
+              stopAdapter = () => {
+                outbound.removeEventListener('abort', abortAdapter);
                 controller.abort();
               };
 
               started = true;
-              const response = transport
-                .submit(fresh.input, policy.maxOutputTokens, controller.signal)
-                .then(
-                  (body): TransportResult => ({ ok: true, body }),
-                  (): TransportResult => ({ ok: false }),
-                );
+              const response = Promise.resolve(
+                submit.call(
+                  adapter,
+                  Object.freeze({
+                    input: fresh.input,
+                    model: policy.model,
+                    maxOutputTokens: policy.maxOutputTokens,
+                    deadlineAtMs: deadline,
+                    signal: controller.signal,
+                  }),
+                ),
+              ).then(
+                (value): AdapterOutcome => ({ ok: true, value }),
+                (): AdapterOutcome => ({ ok: false }),
+              );
               submission.current = { dispatchedAt: dispatchAt, signal: outbound, response };
             }),
           );
@@ -320,19 +439,19 @@ export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
         )
           return denied(interruption(), started);
         if (!result.ok) return denied('UNAVAILABLE', started);
-        // Canonical, single-field JSON only. Equality rejects duplicate keys, extra output and
-        // every answer other than the approved plain text. Return the catalog value.
-        if (
-          typeof result.body !== 'string' ||
-          Buffer.byteLength(result.body, 'utf8') > policy.maxResponseBytes ||
-          result.body !== expected
-        )
-          return denied('INVALID_RESPONSE', started);
-        return { status: 'completed', answer: guidance.input.answer };
+        const response = readResponse(result.value, expected, policy);
+        if (!response) return denied('INVALID_RESPONSE', started);
+        if (response.status === 'failed') return denied(response.code, started);
+        return Object.freeze({
+          status: 'completed',
+          answer: guidance.input.answer,
+          usage: response.usage,
+          cost: response.cost,
+        });
       } catch {
         return denied(interruption(), started);
       } finally {
-        stopTransport?.();
+        stopAdapter?.();
       }
     },
   };
