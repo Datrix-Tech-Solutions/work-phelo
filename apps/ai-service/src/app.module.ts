@@ -7,6 +7,7 @@ import { HealthModule } from './health/health.module';
 import { FoundationOnlyGuard } from './security/foundation-only.guard';
 import { TrustedAuthModule } from './auth/trusted-auth.module';
 import { EligibilityController } from './eligibility/eligibility.controller';
+import { GuidanceController } from './guidance/guidance.controller';
 import { PersistenceModule } from './persistence/persistence.module';
 import { MessageEncryptionModule } from './encryption/encryption.module';
 import { RequestIntegrityModule } from './request-integrity/request-integrity.module';
@@ -22,7 +23,7 @@ export class AppModule {
   static register(options: ConfigurationOptions = {}): DynamicModule {
     return {
       module: AppModule,
-      controllers: [EligibilityController],
+      controllers: [EligibilityController, GuidanceController],
       imports: [
         ConfigModule.forRoot({
           isGlobal: true,

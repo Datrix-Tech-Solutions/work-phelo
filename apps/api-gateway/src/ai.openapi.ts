@@ -107,6 +107,29 @@ const schemas: Record<string, SchemaObject> = {
     },
     ['eligible', 'inferenceAvailable'],
   ),
+  AiProductGuidance: object({
+    version: {
+      type: 'string',
+      nullable: true,
+      pattern: '^workphelo-in-app-guidance-v[1-9][0-9]{0,8}$',
+      description: 'Null when no entries are published.',
+    },
+    entries: {
+      type: 'array',
+      maxItems: 4,
+      items: ref('AiProductGuidanceEntry'),
+    },
+  }),
+  AiProductGuidanceEntry: object({
+    id: { type: 'string', minLength: 1, maxLength: 64 },
+    question: { type: 'string', enum: [...AI_DEMO_QUESTIONS] },
+    answer: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 1024,
+      description: 'Product-approved plain text, at most 1024 UTF-8 bytes.',
+    },
+  }),
   AiCreateConversationRequest: {
     type: 'object',
     additionalProperties: false,
@@ -324,10 +347,14 @@ function operation(
   parameters: ParameterObject[],
   responses: Record<string, ResponseObject>,
 ): OperationObject {
+  const details = [description, auth];
+  if (operationId !== 'aiGuidance') details.push(demo);
+  if (operationId !== 'aiEligibility' && operationId !== 'aiGuidance')
+    details.push(rates);
   return {
     operationId,
     summary,
-    description: `${description}\n\n${auth}\n\n${demo}${operationId === 'aiEligibility' ? '' : '\n\n' + rates}`,
+    description: details.join('\n\n'),
     tags: ['AI Assistant'],
     security: [{ 'access-token': [] }, { cookie: [] }],
     parameters,
@@ -335,7 +362,7 @@ function operation(
   };
 }
 
-// Gateway has a wildcard proxy, so Nest cannot discover the six concrete paths.
+// Gateway has a wildcard proxy, so Nest cannot discover the concrete paths.
 // Augment only its existing Swagger document; register no controllers or routes.
 export function addAiOpenApi(document: OpenAPIObject): void {
   document.components ??= {};
@@ -361,6 +388,35 @@ export function addAiOpenApi(document: OpenAPIObject): void {
           'AiEligibility',
         ),
         ...errors([400, 401, 403, 429, 503, 504]),
+      },
+    ),
+  };
+  document.paths[`${base}/guidance`] = {
+    get: operation(
+      'aiGuidance',
+      'Get Product Guidance',
+      'Returns the current published in-app guidance in catalog order. With no published entries, version is null and entries is empty. Accepts no query, body, or Idempotency-Key. Guidance uses no conversation or inference and is served with Cache-Control: no-store.',
+      [],
+      {
+        '200': {
+          ...success(
+            'Current in-app guidance publication.',
+            'AiProductGuidance',
+          ),
+          headers: {
+            'Cache-Control': { schema: { type: 'string', enum: ['no-store'] } },
+          },
+        },
+        ...errors([401, 403, 413, 415, 429, 504]),
+        '400': {
+          description:
+            'Unexpected request input or invalid authentication representation.',
+        },
+        '404': { description: 'No matching guidance route or method.' },
+        '503': {
+          description:
+            'Guidance service or current authorization state is unavailable.',
+        },
       },
     ),
   };

@@ -5,6 +5,7 @@ import { HealthController } from '../health/health.controller';
 import { FoundationOnlyGuard } from './foundation-only.guard';
 import { TrustedAuthGuard } from '../auth/trusted-auth.guard';
 import { EligibilityController } from '../eligibility/eligibility.controller';
+import { GuidanceController } from '../guidance/guidance.controller';
 
 class OtherController {
   health() {
@@ -69,6 +70,23 @@ describe('Foundation-only route registry', () => {
     expect(() =>
       guard.canActivate(context(EligibilityController, handler, '/api/eligibility', 'HEAD')),
     ).toThrow('Forbidden');
+    expect(authenticate).toHaveBeenCalledTimes(1);
+  });
+  it('authenticates only the exact guidance controller, handler, method and path', () => {
+    const handler = Object.getOwnPropertyDescriptor(GuidanceController.prototype, 'guidance')
+      ?.value as unknown;
+    expect(guard.canActivate(context(GuidanceController, handler, '/api/guidance'))).toBe(true);
+    expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    for (const rejected of [
+      context(OtherController, handler, '/api/guidance'),
+      context(GuidanceController, healthHandler, '/api/guidance'),
+      context(GuidanceController, handler, '/api/guidance/'),
+      context(GuidanceController, handler, '/api/Guidance'),
+      context(GuidanceController, handler, '/api/guidance', 'HEAD'),
+      context(GuidanceController, handler, '/api/guidance', 'POST'),
+    ]) {
+      expect(() => guard.canActivate(rejected)).toThrow('Forbidden');
+    }
     expect(authenticate).toHaveBeenCalledTimes(1);
   });
   it('denies matching paths on another controller, even when borrowing a probe handler', () => {
