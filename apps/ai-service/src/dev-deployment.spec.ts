@@ -309,35 +309,43 @@ describe('Actual Gateway -> AI with DEV eligibility-only configuration', () => {
     },
   );
 
-  it('returns only the reviewed static entry when one synthetic fixture is approved', async () => {
+  it('serves exactly the published fixture and withholds withdrawn and draft entries', async () => {
     const release = guidance.IN_APP_GUIDANCE_RELEASE;
-    const { id, question } = PRODUCT_GUIDANCE_CATALOG.entries[0];
-    const answer = 'Synthetic reviewed guidance; no tenant record was used.';
-    const approval = {
-      status: 'approved' as const,
-      reviewerId: '120',
-      reviewUrl:
-        'https://github.com/Datrix-Tech-Solutions/work-phelo/pull/123#pullrequestreview-456',
-      decidedAt: new Date(Date.now() - 60_000).toISOString(),
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      reviewedContentSha256: guidance.guidanceContentDigest(
-        release.version,
-        release.sourceCatalogVersion,
-        { id, question, answer },
-      ),
-    };
+    const version = 'workphelo-in-app-guidance-v3';
+    const [{ id, question }] = PRODUCT_GUIDANCE_CATALOG.entries;
+    const answer = 'Reviewed guidance fixture.';
     const override = jest.replaceProperty(guidance, 'IN_APP_GUIDANCE_RELEASE', {
       ...release,
-      entries: release.entries.map((entry) =>
-        entry.id === id ? { ...entry, answer, decisions: [...entry.decisions, approval] } : entry,
-      ),
+      version,
+      entries: release.entries.map((entry, index) => {
+        if (index === 0) return { id: entry.id, status: 'published' as const, answer };
+        if (index === 1) return { id: entry.id, status: 'withdrawn' as const, answer: null };
+        return entry;
+      }),
     });
     try {
       await request(gateway.getHttpServer())
         .get('/api/v1/ai/guidance')
         .set('Authorization', `Bearer ${token()}`)
         .expect('Cache-Control', 'no-store')
-        .expect(200, { version: release.version, entries: [{ id, question, answer }] });
+        .expect(200, { version, entries: [{ id, question, answer }] });
+    } finally {
+      override.restore();
+    }
+  });
+
+  it('returns the sanitized unavailable response for an invalid release', async () => {
+    const release = guidance.IN_APP_GUIDANCE_RELEASE;
+    const override = jest.replaceProperty(guidance, 'IN_APP_GUIDANCE_RELEASE', {
+      ...release,
+      entries: release.entries.slice(1),
+    });
+    try {
+      await request(gateway.getHttpServer())
+        .get('/api/v1/ai/guidance')
+        .set('Authorization', `Bearer ${token()}`)
+        .expect('Cache-Control', 'no-store')
+        .expect(503, { message: 'Product guidance is unavailable', statusCode: 503 });
     } finally {
       override.restore();
     }

@@ -20,7 +20,7 @@ export class GuidanceController {
     )
       throw new BadRequestException('Invalid guidance request');
 
-    const publication = buildGuidancePublication(IN_APP_GUIDANCE_RELEASE, Date.now());
+    const publication = buildGuidancePublication(IN_APP_GUIDANCE_RELEASE);
     if (!publication) throw new ServiceUnavailableException('Product guidance is unavailable');
     return publication;
   }
