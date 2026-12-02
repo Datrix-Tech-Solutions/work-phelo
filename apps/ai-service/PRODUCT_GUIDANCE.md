@@ -12,6 +12,37 @@ order. When nothing is published the response is `{ version: null, entries: [] }
 Responses use `Cache-Control: no-store`. The endpoint does not use conversation
 persistence, business-record APIs, mock generation, or external inference.
 
+## Internal knowledge lookup
+
+`lookupPublishedGuidance` in `src/guidance/guidance-lookup.ts` reads the current
+validated in-app publication. It is an internal building block. Any future
+request-facing caller must enforce trusted eligibility and authorization before
+using it. The existing endpoint and panel continue to read the publication
+directly.
+
+The function accepts `{ by: 'id', value }` or `{ by: 'question', value }`.
+IDs use the canonical ASCII syntax and are limited to 64 bytes. Questions are
+limited to 256 UTF-8 bytes. Matching uses exact, case-sensitive equality.
+Paraphrases, aliases, and changes in case or whitespace do not match.
+
+- `matched` contains the verbatim answer and `source` with the stable entry
+  `id`, canonical `question`, and `releaseVersion` from the same publication.
+- `invalid_input` means the selector was malformed or exceeded its bounds.
+- `no_match` means there was no exact published match, including an empty
+  publication and selectors for draft or withdrawn entries.
+- `ambiguous` means more than one published entry matched the selected field.
+- `unavailable` means the validated publication could not be used or the
+  serialized result exceeded 8,192 bytes.
+
+Each match contains at most one answer, capped at 1,024 UTF-8 bytes by the
+publication validator. Failure results contain only a status. An unavailable
+source must never be interpreted as evidence that WorkPhelo lacks a capability.
+A miss only describes what this publication can answer by exact lookup.
+
+Lookup performs no conversation, tenant data, or inference operations. In-app
+publication and retrieval grant no external disclosure rights. Phase 3 external
+approval and Phase 4/5 execution controls still apply independently.
+
 ## Review and publish
 
 1. Edit the in-app release in `src/guidance/guidance-catalog.ts` through the
