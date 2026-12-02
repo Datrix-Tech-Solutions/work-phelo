@@ -21,8 +21,8 @@ import { useAuthStore } from '@/store/auth.store';
 import { useDashboardFilters } from '@/hooks/useDashboardFilters';
 
 const VIEWS: DashboardViewOption[] = [
-  { label: 'General Dashboard', value: 'general' },
-  { label: 'Personal Dashboard', value: 'personal' },
+  { label: 'Me', value: 'personal' },
+  { label: 'Organization', value: 'general' },
 ];
 
 export default function CrmDashboardPage() {

@@ -11,8 +11,8 @@ export interface DashboardViewOption {
 
 /** General and Detailed, unless a module passes its own views. */
 export const DEFAULT_DASHBOARD_VIEWS: DashboardViewOption[] = [
-  { label: 'General Dashboard', value: 'general' },
-  { label: 'Detailed Dashboard', value: 'detailed' },
+  { label: 'Me', value: 'detailed' },
+  { label: 'Organization', value: 'general' },
 ];
 
 interface DashboardViewToggleProps {

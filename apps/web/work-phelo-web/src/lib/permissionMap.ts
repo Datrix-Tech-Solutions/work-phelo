@@ -116,6 +116,8 @@ export enum Permission {
   UPDATE_TIME_PROGRAMME = 'update:time_programme',
   READ_TIME_FINANCES = 'read:time_finances',
   CREATE_TIME_INVOICE = 'create:time_invoice',
+  READ_TIME_APPROVALS = 'read:time_approvals',
+  DECIDE_TIME_APPROVALS = 'decide:time_approvals',
 
   READ_ANNOUNCEMENTS = 'read:announcements',
   MANAGE_ANNOUNCEMENTS = 'manage:announcements',
@@ -246,6 +248,8 @@ export const PERMISSION_MAP: Record<string, string[]> = {
   [Permission.UPDATE_TIME_PROGRAMME]: ['timesheet.programmes:EDIT'],
   [Permission.READ_TIME_FINANCES]: ['timesheet.finances:VIEW'],
   [Permission.CREATE_TIME_INVOICE]: ['timesheet.finances:CREATE'],
+  [Permission.READ_TIME_APPROVALS]: ['timesheet.approvals:VIEW', 'timesheet.approvals:EDIT'],
+  [Permission.DECIDE_TIME_APPROVALS]: ['timesheet.approvals:EDIT'],
 
   // Projects & Tasks
   [Permission.CREATE_PROJECT]: ['projects:CREATE'],
@@ -321,6 +325,7 @@ export const RESOURCE_ACTIONS: Record<string, string[]> = {
   'timesheet.locks': ['EDIT'],
   'timesheet.programmes': ['VIEW', 'CREATE', 'EDIT'],
   'timesheet.finances': ['VIEW', 'CREATE'],
+  'timesheet.approvals': ['VIEW', 'EDIT'],
   documents: ['VIEW', 'CREATE', 'EDIT'],
   allowances: ['VIEW', 'CREATE', 'EDIT'],
   'payroll-reports': ['VIEW', 'EXPORT'],
@@ -394,6 +399,7 @@ export const PERMISSION_UI_VISIBLE_RESOURCES = new Set([
   'timesheet.locks',
   'timesheet.programmes',
   'timesheet.finances',
+  'timesheet.approvals',
   'hr-settings',
   'hr.dashboard',
   'hr.reports',

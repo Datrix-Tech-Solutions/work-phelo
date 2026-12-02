@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { CryptoModule } from '../crypto/crypto.module';
 import { ProjectsModule } from '../projects/projects.module';
+import { TimeApprovalsController } from './time-approvals.controller';
+import { TimeApprovalsService } from './time-approvals.service';
 import { TimeInvoicesController } from './time-invoices.controller';
 import { TimeInvoicesService } from './time-invoices.service';
 import { TimeClientsController } from './time-clients.controller';
@@ -21,6 +23,7 @@ import { TimeProgrammesService } from './time-programmes.service';
     TimeEntriesController,
     TimeLocksController,
     TimeInvoicesController,
+    TimeApprovalsController,
   ],
   providers: [
     TimeProgrammesService,
@@ -28,6 +31,7 @@ import { TimeProgrammesService } from './time-programmes.service';
     TimeEntriesService,
     TimeLocksService,
     TimeInvoicesService,
+    TimeApprovalsService,
   ],
 })
 export class TimesheetModule {}

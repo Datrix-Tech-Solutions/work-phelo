@@ -102,9 +102,12 @@ type Measure = (typeof MEASURES)[number]['value'];
 export function ProjectPieChart({
   shares,
   period,
+  timeOnly = false,
 }: {
   shares: ReturnType<typeof projectShares>;
   period: string;
+  /** Leaves costs out, e.g. on your own dashboard. */
+  timeOnly?: boolean;
 }) {
   const [measure, setMeasure] = useState<Measure>('time');
   const isTime = measure === 'time';
@@ -137,9 +140,13 @@ export function ProjectPieChart({
 
   return (
     <PieCard
-      title="Time and Labour Cost per Project"
+      title={timeOnly ? 'My Time per Project' : 'Time and Labour Cost per Project'}
       subtitle={period}
-      action={<SegmentedToggle value={measure} onChange={setMeasure} options={[...MEASURES]} />}
+      action={
+        timeOnly ? undefined : (
+          <SegmentedToggle value={measure} onChange={setMeasure} options={[...MEASURES]} />
+        )
+      }
       slices={slices}
       valueLabel={isTime ? 'Total time' : 'Total labour cost'}
       formatValue={format}

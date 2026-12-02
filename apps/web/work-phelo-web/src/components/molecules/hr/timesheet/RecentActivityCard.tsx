@@ -9,6 +9,32 @@ const ICONS: Record<RecentActivity['kind'], { icon: LucideIcon; className: strin
   completed: { icon: CircleCheck, className: 'bg-green-100 text-green-600' },
 };
 
+function ActivityList({ activities }: { activities: RecentActivity[] }) {
+  return (
+    <ul className="flex flex-col divide-y divide-gray-100">
+      {activities.map((activity) => {
+        const { icon: Icon, className } = ICONS[activity.kind];
+        return (
+          <li key={`${activity.kind}-${activity.id}`} className="flex items-start gap-3 py-2">
+            <span
+              className={`flex w-8 h-8 shrink-0 items-center justify-center rounded-lg ${className}`}
+            >
+              <Icon className="w-4 h-4" />
+            </span>
+            <div className="flex flex-col min-w-0">
+              <span className="truncate text-sm font-medium text-gray-900">{activity.title}</span>
+              <span className="truncate text-xs text-gray-500">{activity.detail}</span>
+              <span className="text-[10px] text-gray-400">
+                {formatDate(activity.at)}, {formatTime(activity.at)}
+              </span>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function RecentActivityCard({ activities }: { activities: RecentActivity[] }) {
   return (
     <DashboardCard
@@ -17,27 +43,7 @@ export function RecentActivityCard({ activities }: { activities: RecentActivity[
       isEmpty={activities.length === 0}
       emptyText="Nothing yet."
     >
-      <ul className="flex flex-col divide-y divide-gray-100">
-        {activities.map((activity) => {
-          const { icon: Icon, className } = ICONS[activity.kind];
-          return (
-            <li key={`${activity.kind}-${activity.id}`} className="flex items-start gap-3 py-2">
-              <span
-                className={`flex w-8 h-8 shrink-0 items-center justify-center rounded-lg ${className}`}
-              >
-                <Icon className="w-4 h-4" />
-              </span>
-              <div className="flex flex-col min-w-0">
-                <span className="truncate text-sm font-medium text-gray-900">{activity.title}</span>
-                <span className="truncate text-xs text-gray-500">{activity.detail}</span>
-                <span className="text-[10px] text-gray-400">
-                  {formatDate(activity.at)}, {formatTime(activity.at)}
-                </span>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      <ActivityList activities={activities} />
     </DashboardCard>
   );
 }

@@ -596,6 +596,7 @@ model Employee {
   timeProgrammeMembers   TimeProgrammeMember[]
   timeLogs               TimeLog[]
   timeDayLocks           TimeDayLock[]
+  timeSubmissions        TimeSubmission[]
   recruitmentStageMoves  RecruitmentStageHistory[]   @relation("RecruitmentStageChangedBy")
   scheduledInterviews    RecruitmentInterview[]      @relation("RecruitmentInterviewScheduledBy")
   offboarding            OffboardingRecord?
@@ -613,35 +614,35 @@ model Employee {
 // ── Projects & Tasks ─────────────────────────────────────────────────────
 
 model Project {
-  id              String              @id @default(uuid())
+  id              String               @id @default(uuid())
   tenantId        String
   name            String
   description     String?
-  status          ProjectStatus       @default(PLANNING)
+  status          ProjectStatus        @default(PLANNING)
   startDate       DateTime
   endDate         DateTime?
-  budget          Decimal?            @db.Decimal(15, 2)
+  budget          Decimal?             @db.Decimal(15, 2)
   managerId       String?
   createdByUserId String?
-  isArchived      Boolean             @default(false)
+  isArchived      Boolean              @default(false)
   kind            ProjectKind?
   /// Name of the template it started from; null for a blank slate.
   templateName    String?
   /// The project's own workflow, work types, features and priority levels (a copy of the template).
-  config          Json                @default("{}")
+  config          Json                 @default("{}")
   /// The client a client project is for, with its name as it was last read.
   clientId        String?
   clientName      String?
   /// Where `clientId` points. Null is a marketing client (every project made before project clients existed).
   clientSource    ProjectClientSource?
-  billable        Boolean             @default(false)
+  billable        Boolean              @default(false)
   billingType     ProjectBillingType?
-  flatPrice       Decimal?            @db.Decimal(15, 2)
-  hourlyRate      Decimal?            @db.Decimal(15, 2)
+  flatPrice       Decimal?             @db.Decimal(15, 2)
+  hourlyRate      Decimal?             @db.Decimal(15, 2)
   estimatedHours  Int?
-  retainerAmount  Decimal?            @db.Decimal(15, 2)
-  createdAt       DateTime            @default(now())
-  updatedAt       DateTime            @updatedAt
+  retainerAmount  Decimal?             @db.Decimal(15, 2)
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
 
   manager    Employee?          @relation("ManagedProjects", fields: [managerId], references: [id])
   members    ProjectMember[]
@@ -2686,8 +2687,8 @@ model TimeProgramme {
   createdAt       DateTime             @default(now())
   updatedAt       DateTime             @updatedAt
 
-  manager    Employee?               @relation("ManagedTimeProgrammes", fields: [managerId], references: [id], onDelete: SetNull)
-  members    TimeProgrammeMember[]
+  manager      Employee?               @relation("ManagedTimeProgrammes", fields: [managerId], references: [id], onDelete: SetNull)
+  members      TimeProgrammeMember[]
   activities   TimeProgrammeActivity[]
   logs         TimeLog[]
   invoiceLines TimeInvoiceLine[]
@@ -2754,10 +2755,12 @@ model TimeLog {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  employee  Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  programme TimeProgramme         @relation(fields: [programmeId], references: [id])
+  employee   Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  programme  TimeProgramme         @relation(fields: [programmeId], references: [id])
   /// Both columns, so the activity is always one of the programme's own.
-  activity  TimeProgrammeActivity @relation(fields: [activityId, programmeId], references: [id, programmeId])
+  activity   TimeProgrammeActivity @relation(fields: [activityId, programmeId], references: [id, programmeId])
+  /// Set while the time is waiting for approval or approved, which is when it can't be changed.
+  submission TimeSubmissionEntry?
 
   @@index([tenantId, employeeId, date])
   @@index([tenantId, programmeId, date])
@@ -2804,25 +2807,25 @@ model TimeClientProfile {
 /// its number, dates and what each line was for.
 model TimeInvoice {
   /// The id the form was submitted with, so a repeat never raises a second one.
-  id              String   @id
+  id              String              @id
   tenantId        String
   number          String
   clientId        String
   clientName      String
   /// Which module the client belongs to, and so which one sends the invoice to Accounting.
   clientSource    ProjectClientSource
-  issueDate       DateTime @db.Date
-  dueDate         DateTime @db.Date
+  issueDate       DateTime            @db.Date
+  dueDate         DateTime            @db.Date
   /// Accounting's base currency at the time.
   currency        String
-  amount          Decimal  @db.Decimal(15, 2)
+  amount          Decimal             @db.Decimal(15, 2)
   /// Null only while it is on its way to Accounting.
   transactionId   String?
   /// What Accounting last said about it, e.g. DRAFT, POSTED, REVERSED or REJECTED. Null for a
   /// marketing client's, which Accounting reports to marketing.
   state           String?
   createdByUserId String
-  createdAt       DateTime @default(now())
+  createdAt       DateTime            @default(now())
 
   lines TimeInvoiceLine[]
 
@@ -2847,5 +2850,69 @@ model TimeInvoiceLine {
 
   @@index([invoiceId])
   @@index([tenantId, programmeId])
+  @@schema("hr")
+}
+
+enum TimeApprovalFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+
+  @@schema("hr")
+}
+
+enum TimeSubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@schema("hr")
+}
+
+/// How often a company's time is submitted for approval. A company without a row submits weekly.
+model TimeApprovalSetting {
+  tenantId        String                @id
+  frequency       TimeApprovalFrequency @default(WEEKLY)
+  updatedByUserId String
+  updatedAt       DateTime              @updatedAt
+
+  @@schema("hr")
+}
+
+/// One person's time for a day, week or month, sent for approval together.
+model TimeSubmission {
+  id                String                @id @default(uuid())
+  tenantId          String
+  employeeId        String
+  /// What the frequency was when it was submitted.
+  frequency         TimeApprovalFrequency
+  periodFrom        DateTime              @db.Date
+  periodTo          DateTime              @db.Date
+  /// The time it covered when submitted.
+  minutes           Int
+  status            TimeSubmissionStatus  @default(PENDING)
+  submittedByUserId String
+  submittedAt       DateTime              @default(now())
+  decidedByUserId   String?
+  decidedAt         DateTime?
+
+  employee Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  /// Dropped on rejection, which gives the time back to its owner.
+  entries  TimeSubmissionEntry[]
+
+  @@index([tenantId, status, submittedAt])
+  @@index([tenantId, employeeId, submittedAt])
+  @@schema("hr")
+}
+
+/// A piece of time held by a submission. A piece is in at most one.
+model TimeSubmissionEntry {
+  submissionId String
+  logId        String @unique
+
+  submission TimeSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  log        TimeLog        @relation(fields: [logId], references: [id], onDelete: Cascade)
+
+  @@id([submissionId, logId])
   @@schema("hr")
 }

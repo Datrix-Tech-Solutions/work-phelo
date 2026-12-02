@@ -28,6 +28,7 @@ import { KpiCard } from '@/components/molecules/reinsurance/stats/KpiCard';
 import { AddTimePanel } from '@/components/organisms/hr/timesheet/AddTimePanel';
 import { DonorClientModal } from '@/components/organisms/hr/timesheet/DonorClientModal';
 import { InvoicePanel } from '@/components/organisms/hr/timesheet/InvoicePanel';
+import { MyTimeDashboard } from '@/components/organisms/hr/timesheet/MyTimeDashboard';
 import { ProgrammePanel } from '@/components/organisms/hr/timesheet/ProgrammePanel';
 import { useEmployeeOptions } from '@/hooks/hr/useEmployees';
 import { useInBrowser } from '@/hooks/hr/useInBrowser';
@@ -54,6 +55,8 @@ import {
   periodRange,
   shiftTimesheetDate,
   TIMESHEET_PERIOD_UNIT,
+  TIMESHEET_SCOPES,
+  TimesheetScope,
 } from '@/lib/timesheetPeriod';
 import { formatMoney, formatWorked, toDateKey, totalMinutes } from '@/lib/timesheetTime';
 import { cardClass } from '@/lib/utils';
@@ -75,12 +78,13 @@ const QUICK_ACTIONS: QuickActionEntry<Action>[] = [
   { key: 'invoice', label: 'Add Invoice', icon: ReceiptText, color: '#d97706', allowed: true },
 ];
 
-/** The whole company's time, costs and billing. */
+/** The whole company's time, costs and billing under Organization, and your own under Me. */
 export function TimesheetDashboard() {
   const { tenantSlug } = useParams<{ tenantSlug: string }>();
   // Who is signed in is only known in the browser, which decides what is offered here.
   const inBrowser = useInBrowser();
   const canInvoice = usePermission(Permission.CREATE_TIME_INVOICE);
+  const [scope, setScope] = useState<TimesheetScope>('organization');
   const [view, setView] = useState<DashboardView>('weekly');
   const [date, setDate] = useState(() => new Date());
   const [open, setOpen] = useState<Action | null>(null);
@@ -123,77 +127,86 @@ export function TimesheetDashboard() {
               label={period}
             />
             <TodayButton view={view} date={date} onToday={setDate} />
+            <div className="ml-auto">
+              <SegmentedToggle value={scope} onChange={setScope} options={TIMESHEET_SCOPES} />
+            </div>
           </div>
 
-          <div className="grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <KpiCard
-              label="Total Hours"
-              value={minutes ? formatWorked(minutes) : '0h'}
-              icon={Clock}
-              sub={[
-                { label: 'Entries', value: logged.length },
-                { label: 'People', value: people },
-              ]}
-              subPlacement="below"
-            />
-            <KpiCard
-              label="Labour Cost"
-              value={formatMoney(periodCost)}
-              icon={Wallet}
-              sub={[{ label: 'All time', value: formatMoney(billing.cost) }]}
-              subPlacement="below"
-            />
-            <KpiCard
-              label="Budget Used"
-              value={`${budgetUsed}%`}
-              icon={Gauge}
-              sub={[
-                { label: 'Spent', value: formatMoney(billing.cost) },
-                { label: 'Budget', value: formatMoney(billing.budget) },
-              ]}
-              subPlacement="below"
-            />
-            <KpiCard
-              label="Uninvoiced"
-              value={formatMoney(billing.uninvoiced)}
-              icon={Receipt}
-              sub={[
-                { label: 'Billable', value: formatMoney(billing.billable) },
-                { label: 'Invoiced', value: formatMoney(billing.invoiced) },
-              ]}
-              subPlacement="below"
-            />
-          </div>
+          {scope === 'me' && <MyTimeDashboard view={view} date={date} />}
 
-          <div className="grid shrink-0 grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-[minmax(0,4fr)_minmax(0,4fr)_minmax(0,3fr)]">
-            <HoursChart buckets={buckets} period={period} />
-            <ProjectPieChart
-              shares={projectShares(programmes, allTime, periodTime)}
-              period={period}
-            />
-            <QuickActionTiles
-              storageKey="timesheet-quick-actions"
-              entries={QUICK_ACTIONS.map((a) =>
-                a.key === 'invoice' ? { ...a, allowed: canInvoice } : a,
-              )}
-              onSelect={setOpen}
-              columns={3}
-              fillCell
-              className="min-h-40"
-            />
-          </div>
+          {scope === 'organization' && (
+            <>
+              <div className="grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <KpiCard
+                  label="Total Hours"
+                  value={minutes ? formatWorked(minutes) : '0h'}
+                  icon={Clock}
+                  sub={[
+                    { label: 'Entries', value: logged.length },
+                    { label: 'People', value: people },
+                  ]}
+                  subPlacement="below"
+                />
+                <KpiCard
+                  label="Labour Cost"
+                  value={formatMoney(periodCost)}
+                  icon={Wallet}
+                  sub={[{ label: 'All time', value: formatMoney(billing.cost) }]}
+                  subPlacement="below"
+                />
+                <KpiCard
+                  label="Budget Used"
+                  value={`${budgetUsed}%`}
+                  icon={Gauge}
+                  sub={[
+                    { label: 'Spent', value: formatMoney(billing.cost) },
+                    { label: 'Budget', value: formatMoney(billing.budget) },
+                  ]}
+                  subPlacement="below"
+                />
+                <KpiCard
+                  label="Uninvoiced"
+                  value={formatMoney(billing.uninvoiced)}
+                  icon={Receipt}
+                  sub={[
+                    { label: 'Billable', value: formatMoney(billing.billable) },
+                    { label: 'Invoiced', value: formatMoney(billing.invoiced) },
+                  ]}
+                  subPlacement="below"
+                />
+              </div>
 
-          <div className="grid shrink-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-            <BudgetMonitorCard
-              standings={budgetStandings(programmes, allTime)}
-              projectsHref={`/${tenantSlug}/hr/timesheet/programmes-projects`}
-            />
-            <DonorTotalsCard totals={donorTotals(totals)} period={period} />
-            <RecentActivityCard
-              activities={recentActivities(programmes, latest, invoices, nameOf)}
-            />
-            <BillingSummaryCard billing={billing} invoices={invoices} />
-          </div>
+              <div className="grid shrink-0 grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-[minmax(0,4fr)_minmax(0,4fr)_minmax(0,3fr)]">
+                <HoursChart buckets={buckets} period={period} />
+                <ProjectPieChart
+                  shares={projectShares(programmes, allTime, periodTime)}
+                  period={period}
+                />
+                <QuickActionTiles
+                  storageKey="timesheet-quick-actions"
+                  entries={QUICK_ACTIONS.map((a) =>
+                    a.key === 'invoice' ? { ...a, allowed: canInvoice } : a,
+                  )}
+                  onSelect={setOpen}
+                  columns={3}
+                  fillCell
+                  className="min-h-40"
+                />
+              </div>
+
+              <div className="grid shrink-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+                <BudgetMonitorCard
+                  standings={budgetStandings(programmes, allTime)}
+                  projectsHref={`/${tenantSlug}/hr/timesheet/programmes-projects`}
+                />
+                <DonorTotalsCard totals={donorTotals(totals)} period={period} />
+                <RecentActivityCard
+                  activities={recentActivities(programmes, latest, invoices, nameOf)}
+                />
+                <BillingSummaryCard billing={billing} invoices={invoices} />
+              </div>
+            </>
+          )}
         </div>
       )}
 

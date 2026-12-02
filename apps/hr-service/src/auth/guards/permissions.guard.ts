@@ -203,6 +203,12 @@ const PERMISSION_TO_RULES: Record<string, PermissionRule[]> = {
   [Permission.CREATE_TIME_INVOICE]: [
     { resource: 'timesheet.finances', actions: ['CREATE'] },
   ],
+  [Permission.READ_TIME_APPROVALS]: [
+    { resource: 'timesheet.approvals', actions: ['VIEW'] },
+  ],
+  [Permission.DECIDE_TIME_APPROVALS]: [
+    { resource: 'timesheet.approvals', actions: ['EDIT'] },
+  ],
 
   [Permission.READ_ANNOUNCEMENTS]: [
     { resource: 'announcements', actions: ['VIEW'] },
