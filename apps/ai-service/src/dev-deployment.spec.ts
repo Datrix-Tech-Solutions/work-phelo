@@ -169,6 +169,24 @@ describe('DEV eligibility-only deployment contract', () => {
   });
 });
 
+const expectedGuidanceV2 = {
+  version: 'workphelo-in-app-guidance-v2',
+  entries: [
+    {
+      id: 'getting-started',
+      question: 'How do I get started with WorkPhelo?',
+      answer:
+        'Open your organization’s WorkPhelo sign-in page and sign in with your WorkPhelo email and password. Use the workspace navigation to open the modules available to you. If you’re missing a module you need, ask your WorkPhelo administrator to check your access.',
+    },
+    {
+      id: 'employee-records-and-access',
+      question: 'How are employee records different from user access?',
+      answer:
+        'An employee record holds HR information. A WorkPhelo user account provides sign-in access. Adding an employee record, even with a work email, does not grant that access. If you have permission to invite users, you can select “Give this employee system access” when adding the employee to request system access and a setup invitation. For changes to existing access, contact your WorkPhelo administrator.',
+    },
+  ],
+};
+
 describe('Actual Gateway -> AI with DEV eligibility-only configuration', () => {
   const original = process.env;
   let ai: INestApplication<Server>, gateway: INestApplication<Server>, auth: Server;
@@ -300,39 +318,47 @@ describe('Actual Gateway -> AI with DEV eligibility-only configuration', () => {
       .expect(403);
   });
   it.each(['Bearer', 'cookie'])(
-    'serves an empty in-app catalog via %s while execution is disabled',
+    'serves exactly the v2 in-app publication via %s while execution is disabled',
     async (mode) => {
       const call = request(gateway.getHttpServer()).get('/api/v1/ai/guidance');
       if (mode === 'cookie') call.set('Cookie', `access_token=${token()}`);
       else call.set('Authorization', `Bearer ${token()}`);
-      await call.expect('Cache-Control', 'no-store').expect(200, { version: null, entries: [] });
+      await call.expect('Cache-Control', 'no-store').expect(200, expectedGuidanceV2);
     },
   );
 
-  it('serves exactly the published fixture and withholds withdrawn and draft entries', async () => {
-    const release = guidance.IN_APP_GUIDANCE_RELEASE;
-    const version = 'workphelo-in-app-guidance-v3';
-    const [{ id, question }] = PRODUCT_GUIDANCE_CATALOG.entries;
-    const answer = 'Reviewed guidance fixture.';
-    const override = jest.replaceProperty(guidance, 'IN_APP_GUIDANCE_RELEASE', {
-      ...release,
-      version,
-      entries: release.entries.map((entry, index) => {
-        if (index === 0) return { id: entry.id, status: 'published' as const, answer };
-        if (index === 1) return { id: entry.id, status: 'withdrawn' as const, answer: null };
-        return entry;
-      }),
-    });
-    try {
-      await request(gateway.getHttpServer())
-        .get('/api/v1/ai/guidance')
-        .set('Authorization', `Bearer ${token()}`)
-        .expect('Cache-Control', 'no-store')
-        .expect(200, { version, entries: [{ id, question, answer }] });
-    } finally {
-      override.restore();
-    }
-  });
+  it.each([false, true])(
+    'keeps drafts and withdrawals private (publish fixture: %s)',
+    async (publish) => {
+      const release = guidance.IN_APP_GUIDANCE_RELEASE;
+      const version = 'workphelo-in-app-guidance-v3';
+      const [{ id, question }] = PRODUCT_GUIDANCE_CATALOG.entries;
+      const answer = 'Reviewed guidance fixture.';
+      const override = jest.replaceProperty(guidance, 'IN_APP_GUIDANCE_RELEASE', {
+        ...release,
+        version,
+        entries: release.entries.map((entry, index) => {
+          if (publish && index === 0) return { id: entry.id, status: 'published' as const, answer };
+          if (index === 1) return { id: entry.id, status: 'withdrawn' as const, answer: null };
+          return { id: entry.id, status: 'draft' as const, answer: null };
+        }),
+      });
+      try {
+        await request(gateway.getHttpServer())
+          .get('/api/v1/ai/guidance')
+          .set('Authorization', `Bearer ${token()}`)
+          .expect('Cache-Control', 'no-store')
+          .expect(
+            200,
+            publish
+              ? { version, entries: [{ id, question, answer }] }
+              : { version: null, entries: [] },
+          );
+      } finally {
+        override.restore();
+      }
+    },
+  );
 
   it('returns the sanitized unavailable response for an invalid release', async () => {
     const release = guidance.IN_APP_GUIDANCE_RELEASE;
@@ -384,7 +410,8 @@ describe('Actual Gateway -> AI with DEV eligibility-only configuration', () => {
     await request(gateway.getHttpServer())
       .get('/api/v1/ai/guidance')
       .set(qualified)
-      .expect(200, { version: null, entries: [] });
+      .expect('Cache-Control', 'no-store')
+      .expect(200, expectedGuidanceV2);
     await request(ai.getHttpServer())
       .get('/api/guidance')
       .set(qualified)
@@ -456,6 +483,11 @@ describe('Actual Gateway -> AI with DEV eligibility-only configuration', () => {
 
   it('keeps conversations, inference and internal public probes unavailable', async () => {
     await request(gateway.getHttpServer()).post('/api/v1/ai/conversations').send({}).expect(503);
+    await request(gateway.getHttpServer())
+      .post('/api/v1/ai/conversations')
+      .set('Authorization', `Bearer ${token()}`)
+      .send({})
+      .expect(503);
     await request(ai.getHttpServer()).get('/api/conversations').expect(503);
     await request(ai.getHttpServer()).post('/api/inference').send({}).expect(404);
     await request(gateway.getHttpServer())

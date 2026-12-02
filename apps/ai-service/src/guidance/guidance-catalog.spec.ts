@@ -7,7 +7,32 @@ import {
 import { buildGuidancePublication, IN_APP_GUIDANCE_RELEASE } from './guidance-catalog';
 
 const empty = { version: null, entries: [] };
-const release = IN_APP_GUIDANCE_RELEASE;
+const expectedV2 = {
+  version: 'workphelo-in-app-guidance-v2',
+  entries: [
+    {
+      id: 'getting-started',
+      question: 'How do I get started with WorkPhelo?',
+      answer:
+        'Open your organization’s WorkPhelo sign-in page and sign in with your WorkPhelo email and password. Use the workspace navigation to open the modules available to you. If you’re missing a module you need, ask your WorkPhelo administrator to check your access.',
+    },
+    {
+      id: 'employee-records-and-access',
+      question: 'How are employee records different from user access?',
+      answer:
+        'An employee record holds HR information. A WorkPhelo user account provides sign-in access. Adding an employee record, even with a work email, does not grant that access. If you have permission to invite users, you can select “Give this employee system access” when adding the employee to request system access and a setup invitation. For changes to existing access, contact your WorkPhelo administrator.',
+    },
+  ],
+};
+const release = {
+  ...IN_APP_GUIDANCE_RELEASE,
+  version: 'workphelo-in-app-guidance-v1',
+  entries: IN_APP_GUIDANCE_RELEASE.entries.map(({ id }) => ({
+    id,
+    status: 'draft' as const,
+    answer: null,
+  })),
+};
 const version = 'workphelo-in-app-guidance-v2';
 const [first, second, third, fourth] = release.entries;
 
@@ -16,7 +41,7 @@ function replaceFirst(record: unknown) {
 }
 
 describe('in-app Product Guidance publication', () => {
-  it('keeps all four canonical IDs and questions verbatim and starts with distinct draft copy', () => {
+  it('publishes exactly the reviewed v2 copy and keeps the other two entries in draft', () => {
     expect(PRODUCT_GUIDANCE_CATALOG.entries.map(({ id, question }) => [id, question])).toEqual([
       ['demo-capabilities', 'What can this demo do?'],
       ['getting-started', 'How do I get started with WorkPhelo?'],
@@ -24,15 +49,21 @@ describe('in-app Product Guidance publication', () => {
       ['conversation-privacy', 'Who can read my demo conversation?'],
     ]);
     const demoAnswers = new Set(PRODUCT_GUIDANCE_CATALOG.entries.map(({ answer }) => answer));
-    expect(release.entries.map(({ id }) => id)).toStrictEqual(
-      PRODUCT_GUIDANCE_CATALOG.entries.map(({ id }) => id),
-    );
-    for (const entry of release.entries) {
-      expect(entry.status).toBe('draft');
+    expect(IN_APP_GUIDANCE_RELEASE.entries.map(({ id, status }) => [id, status])).toStrictEqual([
+      ['demo-capabilities', 'draft'],
+      ['getting-started', 'published'],
+      ['employee-records-and-access', 'published'],
+      ['conversation-privacy', 'draft'],
+    ]);
+    for (const entry of IN_APP_GUIDANCE_RELEASE.entries) {
       expect(typeof entry.answer).toBe('string');
       expect(entry.answer).toBeTruthy();
       expect(demoAnswers.has(entry.answer ?? '')).toBe(false);
     }
+    expect(buildGuidancePublication(IN_APP_GUIDANCE_RELEASE)).toStrictEqual(expectedV2);
+  });
+
+  it('returns an empty publication when every entry is a draft', () => {
     expect(buildGuidancePublication(release)).toStrictEqual(empty);
   });
 
@@ -98,13 +129,6 @@ describe('in-app Product Guidance publication', () => {
   });
 
   it('keeps source-controlled in-app publication separate from external approval', () => {
-    expect(
-      buildGuidancePublication({
-        ...replaceFirst({ ...first, status: 'published', answer: 'Reviewed panel guidance.' }),
-        version,
-      })?.entries,
-    ).toHaveLength(1);
-
     for (const entry of PRODUCT_GUIDANCE_CATALOG.entries)
       expect(buildApprovedGuidanceInput(entry.question)).toBeUndefined();
     expect(PRODUCT_GUIDANCE_APPROVALS.map(({ decisions }) => decisions)).toStrictEqual(

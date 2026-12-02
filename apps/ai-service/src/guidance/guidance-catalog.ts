@@ -30,15 +30,15 @@ const releaseEntries: readonly ReleaseEntry[] = [
   },
   {
     id: 'getting-started',
-    status: 'draft',
+    status: 'published',
     answer:
-      'Sign in to your organization’s WorkPhelo workspace and open an available module from the navigation. If you need access to a module, contact your WorkPhelo administrator.',
+      'Open your organization’s WorkPhelo sign-in page and sign in with your WorkPhelo email and password. Use the workspace navigation to open the modules available to you. If you’re missing a module you need, ask your WorkPhelo administrator to check your access.',
   },
   {
     id: 'employee-records-and-access',
-    status: 'draft',
+    status: 'published',
     answer:
-      'An employee record stores HR information. A user account lets someone sign in. Creating an employee record alone does not grant sign-in access. An authorized administrator manages that access separately.',
+      'An employee record holds HR information. A WorkPhelo user account provides sign-in access. Adding an employee record, even with a work email, does not grant that access. If you have permission to invite users, you can select “Give this employee system access” when adding the employee to request system access and a setup invitation. For changes to existing access, contact your WorkPhelo administrator.',
   },
   {
     id: 'conversation-privacy',
@@ -49,7 +49,7 @@ const releaseEntries: readonly ReleaseEntry[] = [
 ];
 
 export const IN_APP_GUIDANCE_RELEASE: Release = Object.freeze({
-  version: 'workphelo-in-app-guidance-v1',
+  version: 'workphelo-in-app-guidance-v2',
   sourceCatalogVersion: 'workphelo-product-guidance-v1',
   purpose,
   entries: Object.freeze(releaseEntries.map((entry) => Object.freeze(entry))),
