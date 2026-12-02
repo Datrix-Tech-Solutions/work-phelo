@@ -3,6 +3,8 @@ import { CryptoModule } from '../crypto/crypto.module';
 import { ProjectsModule } from '../projects/projects.module';
 import { TimeApprovalsController } from './time-approvals.controller';
 import { TimeApprovalsService } from './time-approvals.service';
+import { TimeReportsController } from './time-reports.controller';
+import { TimeReportsService } from './time-reports.service';
 import { TimeInvoicesController } from './time-invoices.controller';
 import { TimeInvoicesService } from './time-invoices.service';
 import { TimeClientsController } from './time-clients.controller';
@@ -24,6 +26,7 @@ import { TimeProgrammesService } from './time-programmes.service';
     TimeLocksController,
     TimeInvoicesController,
     TimeApprovalsController,
+    TimeReportsController,
   ],
   providers: [
     TimeProgrammesService,
@@ -32,6 +35,7 @@ import { TimeProgrammesService } from './time-programmes.service';
     TimeLocksService,
     TimeInvoicesService,
     TimeApprovalsService,
+    TimeReportsService,
   ],
 })
 export class TimesheetModule {}

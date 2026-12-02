@@ -160,4 +160,38 @@ export interface TimeApproval {
   decision?: ApprovalDecision;
   /** ISO. */
   decidedAt?: string;
+  /** Why it was rejected. */
+  reason?: string;
+}
+
+/** An amount in one currency. Amounts in different currencies are never added together. */
+export interface CostLine {
+  currency: string;
+  amount: number;
+}
+
+/** One person's approved time in a report. `cost` is only there for someone allowed to see it. */
+export interface UserReportRow {
+  employeeId: string;
+  name: string;
+  minutes: number;
+  /** Minutes by programme id. */
+  byProject: Record<string, number>;
+  cost?: CostLine[];
+  /** Some of the time had no currency, as the person has no payroll group, so isn't in `cost`. */
+  costIncomplete?: boolean;
+}
+
+export interface UserReport {
+  projects: { id: string; name: string }[];
+  people: UserReportRow[];
+}
+
+/** One project's approved time in a report. `cost` is only there for someone allowed to see it. */
+export interface ProjectReportRow {
+  programmeId: string;
+  name: string;
+  minutes: number;
+  cost?: CostLine[];
+  costIncomplete?: boolean;
 }

@@ -52,6 +52,12 @@ const serialize = (log: LogWithActivity) => ({
   approval: log.submission?.submission.status ?? null,
 });
 
+/**
+ * Saving a day takes a few round trips for each entry, so a day of many entries on a distant database
+ * can outlast Prisma's 5 seconds, which fails it as a plain database error.
+ */
+const SAVE_TRANSACTION = { maxWait: 10_000, timeout: 30_000 };
+
 type Span = { startMinute: number; endMinute: number };
 const overlap = (a: Span, b: Span) =>
   a.startMinute < b.endMinute && b.startMinute < a.endMinute;
@@ -251,7 +257,7 @@ export class TimeEntriesService {
         );
       }
       return saved.map(serialize);
-    });
+    }, SAVE_TRANSACTION);
   }
 
   /**

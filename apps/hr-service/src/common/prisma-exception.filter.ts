@@ -28,6 +28,13 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       const status = this.prismaStatus(exception.code);
+      if (Number(status) === 500) {
+        // Without this the cause of a plain "Database error" is lost.
+        this.logger.error(
+          `Prisma ${exception.code} on ${request.method} ${request.url}`,
+          exception.message,
+        );
+      }
       return response.status(status).json({
         statusCode: status,
         message: this.prismaMessage(exception),

@@ -205,16 +205,30 @@ describe('TimeApprovalsService', () => {
     });
 
     it('gives the time back when rejecting', async () => {
-      await service.decide('t1', approver, 's1', 'REJECTED');
+      await service.decide('t1', approver, 's1', 'REJECTED', ' Wrong project ');
+      expect(tx.timeSubmission.updateMany.mock.calls[0][0].data).toMatchObject({
+        decisionReason: 'Wrong project',
+      });
       expect(tx.timeSubmissionEntry.deleteMany).toHaveBeenCalledWith({
         where: { submissionId: 's1' },
+      });
+    });
+
+    it('needs a reason to reject, and keeps none for an approval', async () => {
+      await expect(
+        service.decide('t1', approver, 's1', 'REJECTED', '  '),
+      ).rejects.toThrow('why');
+      expect(tx.timeSubmission.updateMany).not.toHaveBeenCalled();
+      await service.decide('t1', approver, 's1', 'APPROVED', 'ignored');
+      expect(tx.timeSubmission.updateMany.mock.calls[0][0].data).toMatchObject({
+        decisionReason: null,
       });
     });
 
     it('decides a submission only once', async () => {
       tx.timeSubmission.updateMany.mockResolvedValue({ count: 0 });
       await expect(
-        service.decide('t1', approver, 's1', 'REJECTED'),
+        service.decide('t1', approver, 's1', 'REJECTED', 'Wrong project'),
       ).rejects.toThrow(ConflictException);
       expect(tx.timeSubmissionEntry.deleteMany).not.toHaveBeenCalled();
     });
