@@ -25,7 +25,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     ref,
   ) => {
     const base =
-      'inline-flex items-center justify-center font-medium rounded-input transition focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-70 disabled:cursor-not-allowed hover:scale-[1.1] active:scale-[0.97] disabled:hover:scale-100 shadow-sm hover:shadow-md disabled:shadow-none';
+      'inline-flex items-center justify-center font-medium rounded-input transition focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-70 disabled:cursor-not-allowed active:scale-[0.97] shadow-sm hover:shadow-md disabled:shadow-none';
 
     const variants = {
       primary:
