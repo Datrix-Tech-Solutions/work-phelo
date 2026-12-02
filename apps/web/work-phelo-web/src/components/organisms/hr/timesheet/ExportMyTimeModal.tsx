@@ -113,9 +113,7 @@ export function ExportMyTimeModal({ onClose }: Props) {
           value={selected}
           onChange={setPicked}
         />
-        <div className="flex flex-wrap items-end gap-4">
-          <TimePeriodFields period={period} />
-        </div>
+        <TimePeriodFields period={period} stacked />
       </div>
     </Modal>
   );
