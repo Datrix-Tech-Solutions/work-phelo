@@ -64,13 +64,63 @@ export function useTimePeriod(initial: TimePeriodKind = 'monthly') {
 }
 
 /** The period dropdown, and beside it the week or month selector, or the custom dates. */
-export function TimePeriodFields({ period }: { period: ReturnType<typeof useTimePeriod> }) {
+export function TimePeriodFields({
+  period,
+  stacked = false,
+}: {
+  period: ReturnType<typeof useTimePeriod>;
+  /** For a form: the week or month selector stays in the dropdown's row, the custom dates go below it. */
+  stacked?: boolean;
+}) {
   const { kind } = period;
   const date = kind === 'weekly' ? period.weekDate : period.monthDate;
   const step = (by: 1 | -1) =>
     kind === 'weekly'
       ? period.setWeekDate((d) => shiftTimesheetDate('weekly', d, by))
       : period.setMonthDate((d) => shiftTimesheetDate('monthly', d, by));
+
+  if (stacked) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="flex items-end gap-4">
+          <div className="w-40 shrink-0">
+            <SearchSelect
+              label="Period"
+              size="sm"
+              options={TIME_PERIODS}
+              value={kind}
+              onChange={(value) => value && period.setKind(value as TimePeriodKind)}
+            />
+          </div>
+          {kind !== 'custom' && (
+            <WeekSelector
+              weekStart={date}
+              onPrev={() => step(-1)}
+              onNext={() => step(1)}
+              unit={TIMESHEET_PERIOD_UNIT[kind]}
+              label={formatTimesheetPeriod(kind, date)}
+            />
+          )}
+        </div>
+        {kind === 'custom' && (
+          <div className="grid grid-cols-2 gap-4">
+            <DatePicker
+              label="From"
+              size="sm"
+              value={period.customFrom}
+              onChange={period.setCustomFrom}
+            />
+            <DatePicker
+              label="To"
+              size="sm"
+              value={period.customTo}
+              onChange={period.setCustomTo}
+            />
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <>
