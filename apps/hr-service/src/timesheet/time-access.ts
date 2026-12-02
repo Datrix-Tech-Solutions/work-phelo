@@ -26,6 +26,9 @@ export const timeAccess = {
     has(user, 'timesheet.entries:VIEW', 'timesheet.finances:VIEW'),
   createInvoices: (user: RequestUser) => has(user, 'timesheet.finances:CREATE'),
   lockTime: (user: RequestUser) => has(user, 'timesheet.locks:EDIT'),
+  /** What each person costs, which comes from their salary: Manage Payroll, so RUN and EDIT. */
+  seePayrollCost: (user: RequestUser) =>
+    has(user, 'payroll:RUN') && has(user, 'payroll:EDIT'),
   /** Everyone's submitted time, not only your own. */
   seeAllApprovals: (user: RequestUser) =>
     has(user, 'timesheet.approvals:VIEW', 'timesheet.approvals:EDIT'),

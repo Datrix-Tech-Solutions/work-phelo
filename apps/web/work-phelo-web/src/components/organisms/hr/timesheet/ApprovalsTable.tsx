@@ -6,14 +6,17 @@ import { Avatar } from '@/components/atoms/Avatar';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { SegmentedToggle } from '@/components/atoms/SegmentedToggle';
 import { TableButton } from '@/components/atoms/TableButton';
+import { DecideApprovalModal } from '@/components/organisms/hr/timesheet/DecideApprovalModal';
 import { ApprovalFrequencyModal } from '@/components/organisms/hr/timesheet/ApprovalFrequencyModal';
 import { Column, DataTable } from '@/components/organisms/shared/DataTable';
-import { useToast } from '@/hooks/useToast';
+import { useInBrowser } from '@/hooks/hr/useInBrowser';
+import { usePermission } from '@/hooks/hr/usePermission';
+import { Permission } from '@/lib/permissionMap';
 import { formatDate } from '@/lib/formatters';
 import { formatTimePeriod } from '@/lib/timesheetSubmission';
 import { formatWorked } from '@/lib/timesheetTime';
 import { cn } from '@/lib/utils';
-import { useDecideApproval, useTimeApprovals } from '@/hooks/hr/useTimeApprovals';
+import { useTimeApprovals } from '@/hooks/hr/useTimeApprovals';
 import type { ApprovalDecision, TimeApproval } from '@/types/timesheet';
 
 type ApprovalTab = 'pending' | 'history';
@@ -77,6 +80,11 @@ const STATUS_COLUMN: Column<TimeApproval> = {
       )}
     >
       {r.decision}
+      {r.reason && (
+        <span className="block truncate text-xs font-normal text-gray-500" title={r.reason}>
+          {r.reason}
+        </span>
+      )}
     </span>
   ),
 };
@@ -95,37 +103,43 @@ export function ApprovalsTable() {
   const [decisionFilter, setDecisionFilter] = useState('');
   const [settingFrequency, setSettingFrequency] = useState(false);
 
-  const { approvals: submitted } = useTimeApprovals();
-  const decide = useDecideApproval();
-  const toast = useToast();
+  // Who is signed in is only known in the browser, which decides what is offered here.
+  const inBrowser = useInBrowser();
+  // Seeing everyone's submitted time, and deciding on it, are separate permissions.
+  const canSee = usePermission(Permission.READ_TIME_APPROVALS);
+  const canDecide = usePermission(Permission.DECIDE_TIME_APPROVALS);
+  const { approvals: submitted } = useTimeApprovals({ enabled: canSee });
   const approvals = submitted.filter((a) => !a.decision === (tab === 'pending'));
 
-  const handleDecision = async (approval: TimeApproval, decision: ApprovalDecision) => {
-    try {
-      await decide.mutateAsync({ id: approval.id, decision });
-      toast.success(decision === 'Approved' ? 'Time approved' : 'Time rejected');
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not save the decision');
-    }
-  };
+  // Approving and rejecting are each confirmed first, a rejection with its reason.
+  const [deciding, setDeciding] = useState<{
+    approval: TimeApproval;
+    decision: ApprovalDecision;
+  } | null>(null);
+  const handleDecision = (approval: TimeApproval, decision: ApprovalDecision) =>
+    setDeciding({ approval, decision });
 
   const pendingColumns: Column<TimeApproval>[] = [
     ...COLUMNS,
-    {
-      key: 'actions',
-      label: 'Actions',
-      width: '180px',
-      render: (r) => (
-        <div className="flex items-center gap-2">
-          <TableButton variant="green" onClick={() => handleDecision(r, 'Approved')}>
-            Approve
-          </TableButton>
-          <TableButton variant="red" onClick={() => handleDecision(r, 'Rejected')}>
-            Reject
-          </TableButton>
-        </div>
-      ),
-    },
+    ...(canDecide
+      ? [
+          {
+            key: 'actions',
+            label: 'Actions',
+            width: '180px',
+            render: (r: TimeApproval) => (
+              <div className="flex items-center gap-2">
+                <TableButton variant="green" onClick={() => handleDecision(r, 'Approved')}>
+                  Approve
+                </TableButton>
+                <TableButton variant="red" onClick={() => handleDecision(r, 'Rejected')}>
+                  Reject
+                </TableButton>
+              </div>
+            ),
+          },
+        ]
+      : []),
   ];
   const query = search.trim().toLowerCase();
   const rows = approvals.filter(
@@ -133,6 +147,15 @@ export function ApprovalsTable() {
       a.name.toLowerCase().includes(query) &&
       (tab === 'pending' || !decisionFilter || a.decision === decisionFilter),
   );
+
+  if (!inBrowser) return null;
+  if (!canSee) {
+    return (
+      <p className="py-16 text-center text-sm text-gray-400">
+        You don’t have access to time sheet approvals.
+      </p>
+    );
+  }
 
   return (
     <>
@@ -160,13 +183,17 @@ export function ApprovalsTable() {
             )}
           </>
         }
-        actionButton={{
-          label: 'Set Frequency',
-          onClick: () => setSettingFrequency(true),
-          icon: (
-            <Settings className="w-4 h-4 shrink-0 -translate-x-4 group-hover:translate-x-0 transition-transform duration-300 ease-out" />
-          ),
-        }}
+        actionButton={
+          canDecide
+            ? {
+                label: 'Set Frequency',
+                onClick: () => setSettingFrequency(true),
+                icon: (
+                  <Settings className="w-4 h-4 shrink-0 -translate-x-4 group-hover:translate-x-0 transition-transform duration-300 ease-out" />
+                ),
+              }
+            : undefined
+        }
         emptyMessage={
           tab === 'pending'
             ? 'No time waiting for approval'
@@ -179,6 +206,7 @@ export function ApprovalsTable() {
         onPageChange={() => {}}
         noInternalScroll
       />
+      {deciding && <DecideApprovalModal {...deciding} onClose={() => setDeciding(null)} />}
       {settingFrequency && <ApprovalFrequencyModal onClose={() => setSettingFrequency(false)} />}
     </>
   );

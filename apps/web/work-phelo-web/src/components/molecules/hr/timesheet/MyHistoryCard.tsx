@@ -102,7 +102,9 @@ export function MyHistoryCard({ activities, submissions }: Props) {
           <span className="font-semibold text-gray-900">{formatTimePeriod(s)}</span> {title}
         </>
       ),
-      detail: `${formatWorked(s.pendingMinutes)} · ${s.frequency}`,
+      detail: s.reason
+        ? `${formatWorked(s.pendingMinutes)} · ${s.reason}`
+        : `${formatWorked(s.pendingMinutes)} · ${s.frequency}`,
       at: s.decidedAt ?? s.submittedAt,
     };
   });

@@ -12,6 +12,8 @@ import {
   Timer,
   Wallet,
 } from 'lucide-react';
+import { Button } from '@/components/atoms/Button';
+import { Icons } from '@/components/atoms/icons';
 import { SegmentedToggle } from '@/components/atoms/SegmentedToggle';
 import { WeekSelector } from '@/components/molecules/hr/scheduling/WeekSelector';
 import { HoursChart, ProjectPieChart } from '@/components/molecules/hr/timesheet/DashboardCharts';
@@ -28,6 +30,7 @@ import { KpiCard } from '@/components/molecules/reinsurance/stats/KpiCard';
 import { AddTimePanel } from '@/components/organisms/hr/timesheet/AddTimePanel';
 import { DonorClientModal } from '@/components/organisms/hr/timesheet/DonorClientModal';
 import { InvoicePanel } from '@/components/organisms/hr/timesheet/InvoicePanel';
+import { ExportMyTimeModal } from '@/components/organisms/hr/timesheet/ExportMyTimeModal';
 import { MyTimeDashboard } from '@/components/organisms/hr/timesheet/MyTimeDashboard';
 import { ProgrammePanel } from '@/components/organisms/hr/timesheet/ProgrammePanel';
 import { useEmployeeOptions } from '@/hooks/hr/useEmployees';
@@ -84,10 +87,14 @@ export function TimesheetDashboard() {
   // Who is signed in is only known in the browser, which decides what is offered here.
   const inBrowser = useInBrowser();
   const canInvoice = usePermission(Permission.CREATE_TIME_INVOICE);
-  const [scope, setScope] = useState<TimesheetScope>('organization');
+  // The organization's dashboard shows everyone's time, so it takes the permission to see it.
+  const canSeeOrganization = usePermission(Permission.READ_TIME_ENTRIES);
+  const [pickedScope, setScope] = useState<TimesheetScope>('organization');
+  const scope: TimesheetScope = canSeeOrganization ? pickedScope : 'me';
   const [view, setView] = useState<DashboardView>('weekly');
   const [date, setDate] = useState(() => new Date());
   const [open, setOpen] = useState<Action | null>(null);
+  const [exporting, setExporting] = useState(false);
   const { programmes } = useTimeSheetRecords();
   const invoices = useTimeInvoices();
   const { totals: allTime } = useTimeTotals();
@@ -127,8 +134,20 @@ export function TimesheetDashboard() {
               label={period}
             />
             <TodayButton view={view} date={date} onToday={setDate} />
-            <div className="ml-auto">
-              <SegmentedToggle value={scope} onChange={setScope} options={TIMESHEET_SCOPES} />
+            <div className="ml-auto flex items-center gap-3">
+              {scope === 'me' && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  icon={<Icons.Download className="w-4 h-4" />}
+                  onClick={() => setExporting(true)}
+                >
+                  Export
+                </Button>
+              )}
+              {canSeeOrganization && (
+                <SegmentedToggle value={scope} onChange={setScope} options={TIMESHEET_SCOPES} />
+              )}
             </div>
           </div>
 
@@ -211,6 +230,7 @@ export function TimesheetDashboard() {
       )}
 
       <AddTimePanel initialDate={toDateKey(date)} isOpen={open === 'time'} onClose={close} />
+      {exporting && <ExportMyTimeModal onClose={() => setExporting(false)} />}
       <ProgrammePanel isOpen={open === 'programme'} onClose={close} />
       <DonorClientModal isOpen={open === 'client'} onClose={close} />
       <InvoicePanel isOpen={open === 'invoice'} onClose={close} defaultLines={[]} />

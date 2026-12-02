@@ -19,6 +19,7 @@ import { RequireModule } from '../auth/decorators/module.decorator';
 import { PermissionExempt } from '../auth/decorators/permissions.decorator';
 import { TimeApprovalsService } from './time-approvals.service';
 import {
+  DecideApprovalDto,
   ListApprovalsQueryDto,
   SetApprovalFrequencyDto,
   SubmitTimeDto,
@@ -92,7 +93,17 @@ export class TimeApprovalsController {
   @ApiOperation({
     summary: 'Reject submitted time, giving it back to its owner',
   })
-  reject(@Param('id') id: string, @Req() req: Req_) {
-    return this.approvals.decide(req.user.tenantId, req.user, id, 'REJECTED');
+  reject(
+    @Param('id') id: string,
+    @Body() dto: DecideApprovalDto,
+    @Req() req: Req_,
+  ) {
+    return this.approvals.decide(
+      req.user.tenantId,
+      req.user,
+      id,
+      'REJECTED',
+      dto.reason,
+    );
   }
 }

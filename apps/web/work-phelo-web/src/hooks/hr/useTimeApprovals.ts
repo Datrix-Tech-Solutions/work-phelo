@@ -29,6 +29,7 @@ interface ServerSubmission {
   submittedAt: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   decidedAt: string | null;
+  reason: string | null;
 }
 
 const DECISIONS: Record<string, ApprovalDecision> = {
@@ -47,6 +48,7 @@ const toApproval = (s: ServerSubmission): TimeApproval => ({
   submittedAt: s.submittedAt,
   decision: DECISIONS[s.status],
   decidedAt: s.decidedAt ?? undefined,
+  reason: s.reason ?? undefined,
 });
 
 function useTenantId() {
@@ -113,8 +115,19 @@ export function useSubmitTime() {
 export function useDecideApproval() {
   const refresh = useRefreshTime();
   return useMutation({
-    mutationFn: async ({ id, decision }: { id: string; decision: ApprovalDecision }) =>
-      api.post(`${BASE}/${id}/${decision === 'Approved' ? 'approve' : 'reject'}`),
+    mutationFn: async ({
+      id,
+      decision,
+      reason,
+    }: {
+      id: string;
+      decision: ApprovalDecision;
+      /** Why it is rejected; asked of a rejection only. */
+      reason?: string;
+    }) =>
+      decision === 'Approved'
+        ? api.post(`${BASE}/${id}/approve`)
+        : api.post(`${BASE}/${id}/reject`, { reason }),
     onSettled: refresh,
   });
 }

@@ -45,6 +45,7 @@ const serialize = (s: Submission) => ({
   submittedAt: s.submittedAt.toISOString(),
   status: s.status,
   decidedAt: s.decidedAt?.toISOString() ?? null,
+  reason: s.decisionReason,
 });
 
 /** The most a single request may reach over, so one can't ask for years of time at once. */
@@ -209,9 +210,14 @@ export class TimeApprovalsService {
     user: RequestUser,
     id: string,
     decision: 'APPROVED' | 'REJECTED',
+    reason?: string,
   ) {
     if (!timeAccess.decideApprovals(user)) {
       throw new ForbiddenException(HR_PERMISSION_DENY_MESSAGE);
+    }
+    const why = reason?.trim();
+    if (decision === TimeSubmissionStatus.REJECTED && !why) {
+      throw new BadRequestException('Say why the time is being rejected');
     }
     return this.prisma.$transaction(async (tx) => {
       const decided = await tx.timeSubmission.updateMany({
@@ -220,6 +226,8 @@ export class TimeApprovalsService {
           status: decision,
           decidedByUserId: user.id,
           decidedAt: new Date(),
+          decisionReason:
+            decision === TimeSubmissionStatus.REJECTED ? why : null,
         },
       });
       if (decided.count === 0) {

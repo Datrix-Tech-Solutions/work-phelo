@@ -2895,6 +2895,8 @@ model TimeSubmission {
   submittedAt       DateTime              @default(now())
   decidedByUserId   String?
   decidedAt         DateTime?
+  /// Why it was rejected, as the person who rejected it put it.
+  decisionReason    String?
 
   employee Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   /// Dropped on rejection, which gives the time back to its owner.
