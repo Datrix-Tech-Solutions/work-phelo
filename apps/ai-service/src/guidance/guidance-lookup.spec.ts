@@ -1,5 +1,6 @@
 import * as catalog from './guidance-catalog';
 import { lookupPublishedGuidance } from './guidance-lookup';
+import { IN_APP_GUIDANCE_QUESTIONS } from './guidance-questions';
 
 const release = catalog.IN_APP_GUIDANCE_RELEASE;
 const v2 = catalog.buildGuidancePublication(release);
@@ -42,6 +43,44 @@ describe('published Product Guidance lookup', () => {
     expect(
       lookupPublishedGuidance({ by: 'question', value: 'Who can read my demo conversation?' }),
     ).toStrictEqual(noMatch);
+  });
+
+  it.each(IN_APP_GUIDANCE_QUESTIONS.entries.slice(4))(
+    'excludes the new draft $id by ID and by exact question',
+    ({ id, question }) => {
+      expect(lookupPublishedGuidance({ by: 'id', value: id })).toStrictEqual(noMatch);
+      expect(lookupPublishedGuidance({ by: 'question', value: question })).toStrictEqual(noMatch);
+    },
+  );
+
+  it('attributes an expanded-catalog publication to its public release and honors withdrawal', () => {
+    const { id, question } = IN_APP_GUIDANCE_QUESTIONS.entries[4];
+    const answer = 'Synthetic reviewed answer.';
+    const published = {
+      ...release,
+      version: nextVersion,
+      entries: release.entries.map((entry) =>
+        entry.id === id ? { id, status: 'published' as const, answer } : entry,
+      ),
+    } satisfies typeof release;
+    const replacement = jest.replaceProperty(catalog, 'IN_APP_GUIDANCE_RELEASE', published);
+    const expected = {
+      status: 'matched',
+      answer,
+      source: { id, question, releaseVersion: nextVersion },
+    };
+    expect(lookupPublishedGuidance({ by: 'id', value: id })).toStrictEqual(expected);
+    expect(lookupPublishedGuidance({ by: 'question', value: question })).toStrictEqual(expected);
+
+    replacement.replaceValue({
+      ...published,
+      version: 'workphelo-in-app-guidance-v4',
+      entries: published.entries.map((entry) =>
+        entry.id === id ? { id, status: 'withdrawn' as const, answer: null } : entry,
+      ),
+    });
+    expect(lookupPublishedGuidance({ by: 'id', value: id })).toStrictEqual(noMatch);
+    expect(lookupPublishedGuidance({ by: 'question', value: question })).toStrictEqual(noMatch);
   });
 
   it('uses the new snapshot after withdrawal and pairs the revised answer with its new version', () => {
