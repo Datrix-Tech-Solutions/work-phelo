@@ -5,6 +5,47 @@ transport seam with a provider-independent adapter contract exercised by two
 synthetic adapters and a simulated authority, ledger, and clock. DEV remains
 eligibility-only and the existing local mock keeps its own interface.
 
+## OpenAI Responses adapter
+
+The OpenAI adapter is an unwired implementation of `ExternalInferenceAdapter`.
+It uses Node's HTTP facilities with a pinned Responses endpoint and
+`gpt-6-luna`, subject to project access and live API verification. Its
+constructor takes an injected credential, a fixed question and answer, and
+server-owned limits. It verifies the SHA-256 of the exact serialized request
+against the approved digest. A future relay must independently authorize that
+exact content and request framing before constructing the adapter.
+Construction does not read environment variables or load credentials.
+
+The adapter sends one foreground, non-streaming request with `store: false`,
+no tools, no transcript, and a strict single-field JSON output schema.
+It verifies that the selected model, input, and output budget match its
+configuration. It enforces the supplied deadline and abort signal and bounds
+the request and response bytes. Redirects, retries, and model fallback are
+disabled. A completed adapter result is candidate text. The coordinator must
+still verify it against the exact approved answer before returning it.
+
+Usage totals must be nonnegative, within configured token bounds, and
+internally consistent. Missing usage and provider cost remain explicitly
+unknown. Estimates, usage, and cost do not settle a reservation. Validated
+provider identifiers can reach only the optional reconciliation sink.
+The adapter does not log credentials, request text, or response bodies.
+
+The adapter is separate from these release decisions:
+
+- **Live execution authorization** requires an approved operation, provider,
+  model, exact request envelope, policy revision, and short activation window.
+- **Durable relay and budget enforcement** require an atomic acknowledged
+  attempt claim, a cost hold, a current-policy fence at egress, and independent
+  reconciliation. A failed or uncertain call may still incur charges.
+- **External Product Guidance approval** must independently authorize the exact
+  catalog content. In-app publication grants no disclosure permission.
+- **Authenticated DEV pilot** requires its own access and rollout approval
+  after an operator-only probe. Conversation and mock restrictions still apply.
+- **Production activation** requires separate sign-off and operational evidence.
+
+The adapter tests use simulated HTTP. They do not establish project entitlement,
+provider billing behavior, or the project's retention and residency settings.
+
 ## Authorization and submission
 
 The coordinator accepts an opaque append grant and a cancellation signal. A future
