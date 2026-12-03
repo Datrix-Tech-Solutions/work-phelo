@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import {
@@ -19,6 +20,7 @@ import {
   UpdateChecklistDto,
   ResignationPayload,
   ResignationRecord,
+  EmployeeSystemAccess,
 } from '@/types/hr';
 import type { EmployeeImportRow, BulkImportRowResult } from '@/lib/hr/bulkImportTypes';
 
@@ -334,6 +336,49 @@ export function useDismissResignation(employeeId: string) {
       queryClient.invalidateQueries({ queryKey: ['employees', employeeId, 'resignation'] });
       queryClient.invalidateQueries({ queryKey: ['employees', employeeId] });
     },
+  });
+}
+
+const ACCESS_POLL_MS = 5000;
+const ACCESS_POLL_LIMIT = 24;
+
+/** Where an employee's login stands. Polls for a while when an invite is still being set up. */
+export function useEmployeeSystemAccess(employeeId: string, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ['employees', employeeId, 'system-access'],
+    queryFn: async () => {
+      const res = await api.get<EmployeeSystemAccess>(`/hr/employees/${employeeId}/system-access`);
+      return res.data;
+    },
+    enabled: !!employeeId && (options?.enabled ?? true),
+    // Needs users:VIEW, which someone allowed to invite may not have.
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.status === 'PROVISIONING' && query.state.dataUpdateCount < ACCESS_POLL_LIMIT
+        ? ACCESS_POLL_MS
+        : false,
+  });
+}
+
+/** Queues a login and invite for an employee who has no system access. */
+export function useGrantEmployeeAccess() {
+  const queryClient = useQueryClient();
+  // Retrying the same employee and email reuses its key, so a lost response can't invite twice.
+  const keys = useRef(new Map<string, string>());
+
+  return useMutation({
+    mutationFn: async ({ employeeId, email }: { employeeId: string; email: string }) => {
+      const request = `${employeeId}:${email}`;
+      const key = keys.current.get(request) ?? `grant:${crypto.randomUUID()}`;
+      keys.current.set(request, key);
+      const res = await api.post(
+        `/hr/employees/${employeeId}/system-access/grant`,
+        { email },
+        { headers: { 'Idempotency-Key': key } },
+      );
+      return res.data;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['employees'] }),
   });
 }
 

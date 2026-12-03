@@ -1577,3 +1577,10 @@ export type RecordProjectInvoiceDto = Pick<
   ProjectInvoice,
   'id' | 'transactionId' | 'description' | 'amount' | 'lines'
 >;
+
+export interface EmployeeSystemAccess {
+  employeeId: string;
+  userId: string | null;
+  /** NONE, PROVISIONING, PROVISIONING_FAILED, INCONSISTENT, or the linked account's status. */
+  status: string;
+}

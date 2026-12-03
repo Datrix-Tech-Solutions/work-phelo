@@ -1,11 +1,14 @@
 'use client';
 
-import { use, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import axios from 'axios';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   useEmployee,
   useEmployeeOptions,
+  useEmployeeSystemAccess,
+  useGrantEmployeeAccess,
   useResendEmployeeInvite,
   useResignationRecord,
 } from '@/hooks/hr/useEmployees';
@@ -25,6 +28,8 @@ import {
   useUserPermissions,
 } from '@/hooks/hr/useRoles';
 import { useToast } from '@/hooks/useToast';
+import { extractError } from '@/lib/extractError';
+import { SendInviteModal } from '@/components/organisms/hr/employee/SendInviteModal';
 import { Breadcrumb } from '@/components/molecules/hr/employees/employeebreadcrumps';
 import { ProfileBanner } from '@/components/molecules/hr/employees/ProfileBanner';
 import { EmployeeDetailSidebar } from '@/components/molecules/hr/employees/EmployeeDetailSidebar';
@@ -71,6 +76,7 @@ export default function EmployeeDetailPage({
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [unassignOpen, setUnassignOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
 
   // Same rule as the employee directory cards.
   const canEditEmployee = usePermission(Permission.UPDATE_EMPLOYEE);
@@ -97,6 +103,36 @@ export default function EmployeeDetailPage({
     useAssignPermissionSet();
   const { mutate: removePermissionSet, isPending: isRemovingPermissionSet } =
     useRemovePermissionSet();
+
+  const canInviteUser = usePermission(Permission.INVITE_USER);
+  const canSendInvite = canEditEmployee && canInviteUser;
+  const needsInvite = canSendInvite && !!employee && !employee.userId;
+  const { data: systemAccess, isLoading: isLoadingAccess } = useEmployeeSystemAccess(id, {
+    enabled: needsInvite,
+  });
+  const grantAccess = useGrantEmployeeAccess();
+  const queryClient = useQueryClient();
+
+  // The account is linked in the background; reload the employee once it is.
+  const linkedUserId = systemAccess?.userId;
+  useEffect(() => {
+    if (needsInvite && linkedUserId) {
+      queryClient.invalidateQueries({ queryKey: ['employees', id], exact: true });
+    }
+  }, [needsInvite, linkedUserId, id, queryClient]);
+
+  const inviteState = (() => {
+    if (!needsInvite || isLoadingAccess) return undefined;
+    // Without the status (no permission to read it), remember what was sent from this page.
+    if (!systemAccess) {
+      const sent = grantAccess.isSuccess && grantAccess.variables?.employeeId === id;
+      return sent ? 'sending' : 'available';
+    }
+    if (systemAccess.status === 'NONE') return 'available';
+    if (systemAccess.status === 'PROVISIONING') return 'sending';
+    if (systemAccess.status === 'PROVISIONING_FAILED') return 'failed';
+    return undefined;
+  })();
 
   const toast = useToast();
   const canAccessProjects = Boolean(useAuthStore((s) => s.user)?.featureConfig?.hr?.projects);
@@ -128,6 +164,18 @@ export default function EmployeeDetailPage({
       onSuccess: () => toast.success('Invite resent successfully'),
       onError: () => toast.error('Failed to resend invite'),
     });
+
+  const handleSendInvite = (email: string) =>
+    grantAccess.mutate(
+      { employeeId: id, email },
+      {
+        onSuccess: () => {
+          toast.success('Invite queued');
+          setInviteOpen(false);
+        },
+        onError: (err) => toast.error(extractError(err, 'Failed to send invite')),
+      },
+    );
 
   const handleAssignPermissionSet = (permissionSetId: string) => {
     if (!employee?.userId) return;
@@ -192,6 +240,9 @@ export default function EmployeeDetailPage({
           onResign={hrIsNotified ? () => setActivePanel('resign') : undefined}
           onResendInvite={handleResendInvite}
           isResending={isResending}
+          invite={
+            inviteState ? { state: inviteState, onSend: () => setInviteOpen(true) } : undefined
+          }
           tabs={TABS}
           activeTab={activeTab}
           onTabChange={(tab) => setActiveTab(tab as EmployeeTab)}
@@ -254,6 +305,16 @@ export default function EmployeeDetailPage({
           {activeTab === 'documents' && <EmployeeDocumentsTab employee={employee} />}
         </div>
       </div>
+
+      {inviteOpen && (
+        <SendInviteModal
+          employeeName={`${employee.firstName} ${employee.lastName}`}
+          defaultEmail={employee.email ?? ''}
+          isSending={grantAccess.isPending}
+          onClose={() => setInviteOpen(false)}
+          onSend={handleSendInvite}
+        />
+      )}
 
       <AssetDetailPanel
         isOpen={!!selectedAssetId}
