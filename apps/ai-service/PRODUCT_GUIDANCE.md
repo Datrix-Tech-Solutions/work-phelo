@@ -2,9 +2,9 @@
 
 Eligible, authenticated users can open Product Guidance in the tenant navigation.
 Gateway checks current Auth state and AI verifies the signed Gateway identity
-using the same boundary as eligibility. The panel lists published, plain-text
-answers to four fixed catalog questions. Selecting a question displays its
-answer in the browser.
+using the same boundary as eligibility. The panel lists up to four published,
+plain-text answers in canonical order. Selecting a question displays its answer
+in the browser.
 
 `GET /api/v1/ai/guidance` accepts no query, body, or idempotency key. The
 response is `{ version, entries: [{ id, question, answer }] }` in source catalog
@@ -45,26 +45,42 @@ approval and Phase 4/5 execution controls still apply independently.
 
 ## Review and publish
 
-1. Edit the in-app release in `src/guidance/guidance-catalog.ts` through the
-   ordinary reviewed engineering PR process. Keep one record for each of the
-   four stable IDs. The endpoint takes their exact questions and order from
-   `workphelo-product-guidance-v1`. Keep the scripted demo answers separate.
+The internal canonical catalog version identifies the stable IDs, exact
+questions, and their order in `src/guidance/guidance-questions.ts`. The release
+binds to that version through `sourceCatalogVersion`. The public publication
+version identifies the visible answers and is the version returned by the API
+and used for lookup attribution. The canonical source is independent of the
+scripted-demo catalog and Phase 3 external approvals.
+
+Stage 1 expands the source to 16 questions in
+`workphelo-in-app-guidance-catalog-v2`. All 12 additions are drafts. The two
+existing published answers and the public `workphelo-in-app-guidance-v2`
+response are unchanged.
+
+1. Update the canonical version when IDs, exact questions, or their order
+   change. Update `sourceCatalogVersion` and keep one release record per
+   canonical ID in `src/guidance/guidance-catalog.ts`. Keep IDs and exact
+   questions unique. Preserve existing IDs and order when appending new topics.
 2. Keep new wording in `draft` until an engineering reviewer checks the exact
    copy against current WorkPhelo behavior. Engineering reviewers are temporarily
    responsible for accuracy and for keeping tenant records and sensitive
-   information out of the answers. The initial four revised answers are drafts.
+   information out of the answers. Publication requires separate authorization.
 3. In the reviewed change that publishes an answer, set its status to
    `published` and use a nonempty plain-text answer of at most 1024 UTF-8 bytes.
    Publication is independent for each entry. Draft entries can hold bounded
    text or a null answer. Withdrawn entries must have a null answer. Invalid
-   records or a serialized response over 8192 bytes make the catalog unavailable.
+   canonical or release data, more than four published entries, or a serialized
+   response over 8192 bytes make the whole publication unavailable.
 4. Increment the in-app release version whenever published wording or visibility
    changes. Compare the proposed public entries with the previous release
-   during review, including publication and withdrawal. Draft-only edits can
-   keep the current version. Publish only through the normal authorized rollout
-   and verify the deployed version and visible entries. When the last entry is
-   withdrawn, the internal release still advances and the endpoint returns the
-   empty response with a null version.
+   during review, including publication and withdrawal. A draft-only change
+   can advance the canonical version while keeping the public version if the
+   public response stays byte-for-byte identical. Before publishing a new
+   question, update the Gateway OpenAPI question schema. Publish only through
+   the normal authorized rollout and verify the deployed version and visible
+   entries. When the last entry is withdrawn, the public release version in
+   source still advances and the endpoint returns the empty response with a
+   null version.
 
 Formal Product approval is deferred. Engineering review grants in-app publication
 only. It does not modify Phase 3's external approval manifest or grant Phase 4/5
