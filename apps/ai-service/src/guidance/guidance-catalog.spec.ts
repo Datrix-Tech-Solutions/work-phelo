@@ -27,8 +27,8 @@ const expectedQuestions = [
   ['accounting-view-trial-balance', 'How do I generate a trial balance?'],
   ['accounting-view-aged-receivables', 'How do I see which customer invoices are outstanding?'],
 ];
-const expectedV2 = {
-  version: 'workphelo-in-app-guidance-v2',
+const expectedV3 = {
+  version: 'workphelo-in-app-guidance-v3',
   entries: [
     {
       id: 'getting-started',
@@ -41,6 +41,18 @@ const expectedV2 = {
       question: 'How are employee records different from user access?',
       answer:
         'An employee record holds HR information. A WorkPhelo user account provides sign-in access. Adding an employee record, even with a work email, does not grant that access. If you have permission to invite users, you can select “Give this employee system access” when adding the employee to request system access and a setup invitation. For changes to existing access, contact your WorkPhelo administrator.',
+    },
+    {
+      id: 'reset-workspace-password',
+      question: 'How do I reset my WorkPhelo password?',
+      answer:
+        'On your organization’s sign-in page, select “Forgot your Password?”. Enter the email address you use for that workspace and select “Send Reset Link”. If the email arrives, open the link, enter and confirm your new password, and select “Update Password”. If the email does not arrive, check your spam folder and confirm you are using the right workspace and email address. If the link has expired, request a new one.',
+    },
+    {
+      id: 'hr-request-leave',
+      question: 'How do I request leave for myself?',
+      answer:
+        'From your HR home dashboard, select “Request Leave”. Choose a leave type available to you and enter the start and end dates. Select “Submit Request”, then open “My Leave” to check the status after a successful submission. If your leave type requires a supporting document, contact HR for help before submitting.',
     },
   ],
 };
@@ -73,14 +85,17 @@ describe('in-app Product Guidance publication', () => {
     ).toStrictEqual(expectedQuestions.slice(0, 4));
   });
 
-  it('preserves the exact public v2 bytes and keeps the other fourteen entries in draft', () => {
+  it('serves the exact public v3 bytes and keeps the other twelve entries in draft', () => {
     const demoAnswers = new Set(PRODUCT_GUIDANCE_CATALOG.entries.map(({ answer }) => answer));
     expect(IN_APP_GUIDANCE_RELEASE.entries.map(({ id, status }) => [id, status])).toStrictEqual([
       ['demo-capabilities', 'draft'],
       ['getting-started', 'published'],
       ['employee-records-and-access', 'published'],
       ['conversation-privacy', 'draft'],
-      ...expectedQuestions.slice(4).map(([id]) => [id, 'draft']),
+      ['reset-workspace-password', 'published'],
+      ['missing-module-access', 'draft'],
+      ['hr-request-leave', 'published'],
+      ...expectedQuestions.slice(7).map(([id]) => [id, 'draft']),
     ]);
     expect(IN_APP_GUIDANCE_RELEASE.sourceCatalogVersion).toBe(canonical.version);
     expect(IN_APP_GUIDANCE_RELEASE.entries[0].answer).toBe(
@@ -95,8 +110,9 @@ describe('in-app Product Guidance publication', () => {
       expect(demoAnswers.has(entry.answer ?? '')).toBe(false);
     }
     const publication = buildGuidancePublication(IN_APP_GUIDANCE_RELEASE);
-    expect(publication).toStrictEqual(expectedV2);
-    expect(JSON.stringify(publication)).toBe(JSON.stringify(expectedV2));
+    expect(publication).toStrictEqual(expectedV3);
+    expect(JSON.stringify(publication)).toBe(JSON.stringify(expectedV3));
+    expect(Buffer.byteLength(JSON.stringify(publication), 'utf8')).toBe(1_860);
   });
 
   it('returns an empty publication when every entry is a draft', () => {

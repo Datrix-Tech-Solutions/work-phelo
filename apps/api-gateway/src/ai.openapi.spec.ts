@@ -345,9 +345,18 @@ describe('Generated Gateway AI OpenAPI contract', () => {
       required: ['id', 'question', 'answer'],
       additionalProperties: false,
       properties: {
-        question: { enum: [...AI_DEMO_QUESTIONS] },
+        question: { type: 'string', minLength: 1, maxLength: 256 },
         answer: { maxLength: 1024 },
       },
+    });
+  });
+  it('documents new in-app questions independently of the scripted demo enum', () => {
+    const question = schema('AiProductGuidanceEntry').properties?.question;
+    expect(question).toEqual({
+      type: 'string',
+      minLength: 1,
+      maxLength: 256,
+      description: 'Exact in-app canonical question, at most 256 UTF-8 bytes.',
     });
   });
   it('makes demo eligibility optional and always reports real inference unavailable', () => {

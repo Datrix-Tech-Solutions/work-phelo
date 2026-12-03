@@ -122,7 +122,12 @@ const schemas: Record<string, SchemaObject> = {
   }),
   AiProductGuidanceEntry: object({
     id: { type: 'string', minLength: 1, maxLength: 64 },
-    question: { type: 'string', enum: [...AI_DEMO_QUESTIONS] },
+    question: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 256,
+      description: 'Exact in-app canonical question, at most 256 UTF-8 bytes.',
+    },
     answer: {
       type: 'string',
       minLength: 1,
