@@ -25,6 +25,8 @@ interface ProfileBannerProps {
   onOffboard?: () => void;
   onResendInvite?: () => void;
   isResending?: boolean;
+  /** Invite for an employee with no system access. Omit to hide it. */
+  invite?: { state: 'available' | 'sending' | 'failed'; onSend: () => void };
   color?: string | null;
   backgroundImage?: string | null;
   tabs?: ProfileBannerTab[];
@@ -42,6 +44,7 @@ export function ProfileBanner({
   onOffboard,
   onResendInvite,
   isResending,
+  invite,
   color,
   backgroundImage,
   tabs,
@@ -160,6 +163,24 @@ export function ProfileBanner({
             >
               Resend Invite
             </Button>
+          )}
+
+          {invite && !employee.userId && !isOffboarded && (
+            <>
+              {invite.state === 'failed' ? (
+                <span className="text-xs font-medium text-amber-300">Invite setup failed</span>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={invite.onSend}
+                  disabled={invite.state === 'sending'}
+                  className="text-white border-white/40 bg-transparent hover:bg-white/10"
+                >
+                  {invite.state === 'sending' ? 'Sending invite…' : 'Send Invite'}
+                </Button>
+              )}
+            </>
           )}
 
           {canEdit && !isOffboarded && (
