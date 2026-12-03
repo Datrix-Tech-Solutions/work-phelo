@@ -50,9 +50,9 @@ const releaseEntries: readonly ReleaseEntry[] = [
   },
   {
     id: 'reset-workspace-password',
-    status: 'draft',
+    status: 'published',
     answer:
-      'On your organization’s sign-in page, select “Forgot your Password?”. Enter the email address you use for that workspace and select “Send Reset Link”. If you receive the email, follow its link to set a new password. If it does not arrive, check your spam folder and confirm you are using the right workspace and email address.',
+      'On your organization’s sign-in page, select “Forgot your Password?”. Enter the email address you use for that workspace and select “Send Reset Link”. If the email arrives, open the link, enter and confirm your new password, and select “Update Password”. If the email does not arrive, check your spam folder and confirm you are using the right workspace and email address. If the link has expired, request a new one.',
   },
   {
     id: 'missing-module-access',
@@ -62,9 +62,9 @@ const releaseEntries: readonly ReleaseEntry[] = [
   },
   {
     id: 'hr-request-leave',
-    status: 'draft',
+    status: 'published',
     answer:
-      'From your HR home dashboard, select “Request Leave”. Choose a leave type and enter the start and end dates. Attach a supporting document if the form requires one, then select “Submit Request”. You can check the request in “My Leave”.',
+      'From your HR home dashboard, select “Request Leave”. Choose a leave type available to you and enter the start and end dates. Select “Submit Request”, then open “My Leave” to check the status after a successful submission. If your leave type requires a supporting document, contact HR for help before submitting.',
   },
   {
     id: 'hr-review-leave-request',
@@ -123,7 +123,7 @@ const releaseEntries: readonly ReleaseEntry[] = [
 ];
 
 export const IN_APP_GUIDANCE_RELEASE: Release = Object.freeze({
-  version: 'workphelo-in-app-guidance-v2',
+  version: 'workphelo-in-app-guidance-v3',
   sourceCatalogVersion: 'workphelo-in-app-guidance-catalog-v2',
   purpose,
   entries: Object.freeze(releaseEntries.map((entry) => Object.freeze(entry))),

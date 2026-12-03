@@ -169,8 +169,8 @@ describe('DEV eligibility-only deployment contract', () => {
   });
 });
 
-const expectedGuidanceV2 = {
-  version: 'workphelo-in-app-guidance-v2',
+const expectedGuidanceV3 = {
+  version: 'workphelo-in-app-guidance-v3',
   entries: [
     {
       id: 'getting-started',
@@ -183,6 +183,18 @@ const expectedGuidanceV2 = {
       question: 'How are employee records different from user access?',
       answer:
         'An employee record holds HR information. A WorkPhelo user account provides sign-in access. Adding an employee record, even with a work email, does not grant that access. If you have permission to invite users, you can select “Give this employee system access” when adding the employee to request system access and a setup invitation. For changes to existing access, contact your WorkPhelo administrator.',
+    },
+    {
+      id: 'reset-workspace-password',
+      question: 'How do I reset my WorkPhelo password?',
+      answer:
+        'On your organization’s sign-in page, select “Forgot your Password?”. Enter the email address you use for that workspace and select “Send Reset Link”. If the email arrives, open the link, enter and confirm your new password, and select “Update Password”. If the email does not arrive, check your spam folder and confirm you are using the right workspace and email address. If the link has expired, request a new one.',
+    },
+    {
+      id: 'hr-request-leave',
+      question: 'How do I request leave for myself?',
+      answer:
+        'From your HR home dashboard, select “Request Leave”. Choose a leave type available to you and enter the start and end dates. Select “Submit Request”, then open “My Leave” to check the status after a successful submission. If your leave type requires a supporting document, contact HR for help before submitting.',
     },
   ],
 };
@@ -318,12 +330,14 @@ describe('Actual Gateway -> AI with DEV eligibility-only configuration', () => {
       .expect(403);
   });
   it.each(['Bearer', 'cookie'])(
-    'serves exactly the v2 in-app publication via %s while execution is disabled',
+    'serves the exact v3 in-app publication bytes via %s while execution is disabled',
     async (mode) => {
       const call = request(gateway.getHttpServer()).get('/api/v1/ai/guidance');
       if (mode === 'cookie') call.set('Cookie', `access_token=${token()}`);
       else call.set('Authorization', `Bearer ${token()}`);
-      await call.expect('Cache-Control', 'no-store').expect(200, expectedGuidanceV2);
+      await call
+        .expect('Cache-Control', 'no-store')
+        .expect(200, JSON.stringify(expectedGuidanceV3));
     },
   );
 
@@ -411,7 +425,7 @@ describe('Actual Gateway -> AI with DEV eligibility-only configuration', () => {
       .get('/api/v1/ai/guidance')
       .set(qualified)
       .expect('Cache-Control', 'no-store')
-      .expect(200, expectedGuidanceV2);
+      .expect(200, expectedGuidanceV3);
     await request(ai.getHttpServer())
       .get('/api/guidance')
       .set(qualified)

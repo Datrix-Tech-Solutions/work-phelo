@@ -3,50 +3,41 @@ import { lookupPublishedGuidance } from './guidance-lookup';
 import { IN_APP_GUIDANCE_QUESTIONS } from './guidance-questions';
 
 const release = catalog.IN_APP_GUIDANCE_RELEASE;
-const v2 = catalog.buildGuidancePublication(release);
-if (!v2) throw new Error('Expected a valid Product Guidance v2 publication');
+const publication = catalog.buildGuidancePublication(release);
+if (!publication) throw new Error('Expected a valid Product Guidance v3 publication');
 
 const noMatch = { status: 'no_match' };
 const invalid = { status: 'invalid_input' };
 const unavailable = { status: 'unavailable' };
-const nextVersion = 'workphelo-in-app-guidance-v3';
+const nextVersion = 'workphelo-in-app-guidance-v4';
 
 afterEach(() => jest.restoreAllMocks());
 
 describe('published Product Guidance lookup', () => {
   it('returns the exact answer and attribution for both selectors in canonical order', () => {
-    expect(v2.entries.map(({ id, question }) => [id, question])).toStrictEqual([
+    expect(publication.entries.map(({ id, question }) => [id, question])).toStrictEqual([
       ['getting-started', 'How do I get started with WorkPhelo?'],
       ['employee-records-and-access', 'How are employee records different from user access?'],
+      ['reset-workspace-password', 'How do I reset my WorkPhelo password?'],
+      ['hr-request-leave', 'How do I request leave for myself?'],
     ]);
-    for (const { id, question, answer } of v2.entries) {
+    for (const { id, question, answer } of publication.entries) {
       const expected = {
         status: 'matched',
         answer,
-        source: { id, question, releaseVersion: 'workphelo-in-app-guidance-v2' },
+        source: { id, question, releaseVersion: 'workphelo-in-app-guidance-v3' },
       };
       expect(lookupPublishedGuidance({ by: 'id', value: id })).toStrictEqual(expected);
       expect(lookupPublishedGuidance({ by: 'question', value: question })).toStrictEqual(expected);
     }
   });
 
-  it('excludes both drafts by ID and by canonical question', () => {
-    expect(lookupPublishedGuidance({ by: 'id', value: 'demo-capabilities' })).toStrictEqual(
-      noMatch,
-    );
-    expect(
-      lookupPublishedGuidance({ by: 'question', value: 'What can this demo do?' }),
-    ).toStrictEqual(noMatch);
-    expect(lookupPublishedGuidance({ by: 'id', value: 'conversation-privacy' })).toStrictEqual(
-      noMatch,
-    );
-    expect(
-      lookupPublishedGuidance({ by: 'question', value: 'Who can read my demo conversation?' }),
-    ).toStrictEqual(noMatch);
-  });
+  const draftIds = new Set(
+    release.entries.filter(({ status }) => status === 'draft').map(({ id }) => id),
+  );
 
-  it.each(IN_APP_GUIDANCE_QUESTIONS.entries.slice(4))(
-    'excludes the new draft $id by ID and by exact question',
+  it.each(IN_APP_GUIDANCE_QUESTIONS.entries.filter(({ id }) => draftIds.has(id)))(
+    'excludes draft $id by ID and by exact question',
     ({ id, question }) => {
       expect(lookupPublishedGuidance({ by: 'id', value: id })).toStrictEqual(noMatch);
       expect(lookupPublishedGuidance({ by: 'question', value: question })).toStrictEqual(noMatch);
@@ -54,14 +45,17 @@ describe('published Product Guidance lookup', () => {
   );
 
   it('attributes an expanded-catalog publication to its public release and honors withdrawal', () => {
-    const { id, question } = IN_APP_GUIDANCE_QUESTIONS.entries[4];
+    const { id, question } = IN_APP_GUIDANCE_QUESTIONS.entries[5];
     const answer = 'Synthetic reviewed answer.';
     const published = {
       ...release,
       version: nextVersion,
-      entries: release.entries.map((entry) =>
-        entry.id === id ? { id, status: 'published' as const, answer } : entry,
-      ),
+      entries: release.entries.map((entry) => {
+        if (entry.id === id) return { id, status: 'published' as const, answer };
+        if (entry.id === 'reset-workspace-password')
+          return { ...entry, status: 'withdrawn' as const, answer: null };
+        return entry;
+      }),
     } satisfies typeof release;
     const replacement = jest.replaceProperty(catalog, 'IN_APP_GUIDANCE_RELEASE', published);
     const expected = {
@@ -74,7 +68,7 @@ describe('published Product Guidance lookup', () => {
 
     replacement.replaceValue({
       ...published,
-      version: 'workphelo-in-app-guidance-v4',
+      version: 'workphelo-in-app-guidance-v5',
       entries: published.entries.map((entry) =>
         entry.id === id ? { id, status: 'withdrawn' as const, answer: null } : entry,
       ),
@@ -84,7 +78,7 @@ describe('published Product Guidance lookup', () => {
   });
 
   it('uses the new snapshot after withdrawal and pairs the revised answer with its new version', () => {
-    const [gettingStarted, employeeRecords] = v2.entries;
+    const [gettingStarted, employeeRecords] = publication.entries;
     const revisedAnswer = 'Revised published employee guidance.';
     jest.replaceProperty(catalog, 'IN_APP_GUIDANCE_RELEASE', {
       ...release,
@@ -143,10 +137,10 @@ describe('published Product Guidance lookup', () => {
   });
 
   it('returns ambiguity without disclosing either entry and confines matching to the selected mode', () => {
-    const [first, second] = v2.entries;
+    const [first, second] = publication.entries;
     const sharedQuestion = first.id;
     jest.spyOn(catalog, 'buildGuidancePublication').mockReturnValue({
-      version: v2.version,
+      version: publication.version,
       entries: [
         { ...first, question: sharedQuestion },
         { ...second, question: sharedQuestion },
@@ -158,7 +152,7 @@ describe('published Product Guidance lookup', () => {
     expect(lookupPublishedGuidance({ by: 'id', value: sharedQuestion })).toStrictEqual({
       status: 'matched',
       answer: first.answer,
-      source: { id: first.id, question: sharedQuestion, releaseVersion: v2.version },
+      source: { id: first.id, question: sharedQuestion, releaseVersion: publication.version },
     });
   });
 
@@ -239,11 +233,11 @@ describe('published Product Guidance lookup', () => {
   });
 
   it('bounds the serialized match, including attribution and JSON escaping', () => {
-    const [entry] = v2.entries;
+    const [entry] = publication.entries;
     const expected = {
       status: 'matched',
       answer: entry.answer,
-      source: { id: entry.id, question: '', releaseVersion: v2.version },
+      source: { id: entry.id, question: '', releaseVersion: publication.version },
     };
     const resultOverhead = Buffer.byteLength(JSON.stringify(expected));
     const question =
@@ -251,7 +245,10 @@ describe('published Product Guidance lookup', () => {
       'a'.repeat((8_192 - resultOverhead) % 2);
     const source = jest.spyOn(catalog, 'buildGuidancePublication');
     const setQuestion = (value: string) =>
-      source.mockReturnValue({ version: v2.version, entries: [{ ...entry, question: value }] });
+      source.mockReturnValue({
+        version: publication.version,
+        entries: [{ ...entry, question: value }],
+      });
     const selector = { by: 'id', value: entry.id };
     setQuestion(question);
     const result = lookupPublishedGuidance(selector);
