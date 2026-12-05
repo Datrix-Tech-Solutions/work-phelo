@@ -1,7 +1,7 @@
 'use client';
 
-import { Suspense, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { StockMovementsTable } from '@/components/organisms/inventory/StockMovementsTable';
 import { StockMovementTypeModal } from '@/components/organisms/inventory/StockMovementTypeModal';
 import { StockMovementPanel } from '@/components/organisms/inventory/StockMovementPanel';
@@ -19,11 +19,20 @@ const asMovementType = (value: string | null): StockMovementType | null =>
 
 function StockManagementInner() {
   const [typePickerOpen, setTypePickerOpen] = useState(false);
+  const router = useRouter();
+  const { tenantSlug } = useParams<{ tenantSlug: string }>();
+  // A new transfer is a transfer order (approve, dispatch, receive), made on the Transfers page.
+  const newTransfer = () => router.push(`/${tenantSlug}/operations/inventory/transfers?new=1`);
   // The dashboard's stock shortcuts arrive with ?type=STOCK_IN (or STOCK_OUT, TRANSFER, ADJUSTMENT).
   const searchParams = useSearchParams();
-  const [movementType, setMovementType] = useState<StockMovementType | null>(() =>
-    asMovementType(searchParams.get('type')),
-  );
+  const [movementType, setMovementType] = useState<StockMovementType | null>(() => {
+    const type = asMovementType(searchParams.get('type'));
+    return type === 'TRANSFER' ? null : type;
+  });
+  const wantsTransfer = searchParams.get('type') === 'TRANSFER';
+  useEffect(() => {
+    if (wantsTransfer) router.replace(`/${tenantSlug}/operations/inventory/transfers?new=1`);
+  }, [wantsTransfer, router, tenantSlug]);
   // The dashboard's chart panels link here with ?filter= to start the table on one type.
   const [initialType] = useState<StockMovementType | ''>(
     () => asMovementType(searchParams.get('filter')) ?? '',
@@ -65,7 +74,8 @@ function StockManagementInner() {
         onClose={() => setTypePickerOpen(false)}
         onSelect={(t) => {
           setTypePickerOpen(false);
-          setMovementType(t);
+          if (t === 'TRANSFER') newTransfer();
+          else setMovementType(t);
         }}
       />
       <StockMovementPanel

@@ -952,3 +952,133 @@ export class PurchaseInvoiceDto {
   @batchLines(PurchaseInvoiceLineDto)
   lines!: PurchaseInvoiceLineDto[];
 }
+
+// ---- Transfer orders ----
+
+export class TransferOrderLineDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  itemId!: string;
+  @ApiProperty({ required: false, nullable: true, type: String, maxLength: 100 })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @Length(1, 100)
+  variant?: string | null;
+  @ApiProperty({ type: String, example: '100' })
+  @Transform(decimal)
+  @IsDecimal({ decimal_digits: '0,4', force_decimal: false })
+  @Matches(POSITIVE_QUANTITY)
+  quantity!: string;
+}
+
+export class TransferOrderDto {
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    type: String,
+    maxLength: 64,
+    description: 'Generated when left out.',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @Length(1, 64)
+  reference?: string | null;
+  @ApiProperty({ example: '2026-11-24' })
+  @Matches(DATE_ONLY, { message: 'transferDate must be a date in YYYY-MM-DD format' })
+  transferDate!: string;
+  @ApiProperty({ format: 'uuid', description: 'The warehouse the stock is sent from.' })
+  @IsUUID()
+  sourceLocationId!: string;
+  @ApiProperty({ format: 'uuid', description: 'The warehouse the stock is sent to.' })
+  @IsUUID()
+  destinationLocationId!: string;
+  @ApiProperty({ required: false, nullable: true, type: String, maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string | null;
+  @batchLines(TransferOrderLineDto)
+  lines!: TransferOrderLineDto[];
+}
+
+export class DispatchLineDto {
+  @ApiProperty({ format: 'uuid', description: 'A line of the transfer order.' })
+  @IsUUID()
+  lineId!: string;
+  @ApiProperty({
+    type: String,
+    example: '60',
+    description: 'Units sent now. Cannot exceed what is requested and not yet dispatched.',
+  })
+  @Transform(decimal)
+  @IsDecimal({ decimal_digits: '0,4', force_decimal: false })
+  @Matches(POSITIVE_QUANTITY)
+  quantity!: string;
+  @lotIdField(
+    'Send this batch/lot. Without one, batches are drawn earliest expiry first, then stock with no batch.',
+  )
+  lotId?: string | null;
+}
+
+export class DispatchTransferDto {
+  @ApiProperty({ example: '2026-11-24' })
+  @Matches(DATE_ONLY, { message: 'dispatchDate must be a date in YYYY-MM-DD format' })
+  dispatchDate!: string;
+  @ApiProperty({ required: false, nullable: true, type: String, maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string | null;
+  @batchLines(DispatchLineDto)
+  lines!: DispatchLineDto[];
+}
+
+export class ReceiveTransferLineDto {
+  @ApiProperty({ format: 'uuid', description: 'A line of the transfer order.' })
+  @IsUUID()
+  lineId!: string;
+  @ApiProperty({ type: String, example: '90', description: 'Units that arrived in good order.' })
+  @Transform(decimal)
+  @IsDecimal({ decimal_digits: '0,4', force_decimal: false })
+  @Matches(QUANTITY)
+  receivedQuantity!: string;
+  @ApiProperty({
+    required: false,
+    type: String,
+    example: '6',
+    description:
+      'Units that arrived damaged. They are received and then written off with a stock adjustment (reason Damage) at the destination.',
+  })
+  @IsOptional()
+  @Transform(decimal)
+  @IsDecimal({ decimal_digits: '0,4', force_decimal: false })
+  @Matches(QUANTITY)
+  damagedQuantity?: string;
+  @ApiProperty({
+    required: false,
+    type: String,
+    example: '4',
+    description:
+      'Units that did not arrive. They are written off with a stock adjustment (reason Loss) at the destination. Received, damaged and missing together cannot exceed what was dispatched and not yet accounted for.',
+  })
+  @IsOptional()
+  @Transform(decimal)
+  @IsDecimal({ decimal_digits: '0,4', force_decimal: false })
+  @Matches(QUANTITY)
+  missingQuantity?: string;
+}
+
+export class ReceiveTransferDto {
+  @ApiProperty({ example: '2026-11-25' })
+  @Matches(DATE_ONLY, { message: 'receiveDate must be a date in YYYY-MM-DD format' })
+  receiveDate!: string;
+  @ApiProperty({ required: false, nullable: true, type: String, maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string | null;
+  @batchLines(ReceiveTransferLineDto)
+  lines!: ReceiveTransferLineDto[];
+}
