@@ -42,6 +42,9 @@ import {
   PurchaseInvoiceDto,
   ReceivePurchaseOrderDto,
   ReceiveLineDto,
+  TransferOrderDto,
+  DispatchTransferDto,
+  ReceiveTransferDto,
   AssignVariantDto,
   StockInBatchDto,
   StockOutBatchDto,
@@ -2145,6 +2148,493 @@ export class InventoryService {
       return balances.filter((row) => row.isOutOfStock);
     return balances;
   }
+  // ---- Transfer orders ----
+  private async lockTransfer(tx: Prisma.TransactionClient, tenantId: string, id: string) {
+    await tx.$queryRaw`SELECT "id" FROM "inventory"."StockTransfer" WHERE "tenantId" = ${tenantId} AND "id" = ${id} FOR UPDATE`;
+    const transfer = await tx.stockTransfer.findFirst({
+      where: { tenantId, id },
+      include: { lines: { orderBy: { id: 'asc' } } },
+    });
+    if (!transfer) throw new NotFoundException('Transfer not found');
+    return transfer;
+  }
+  /** Where a transfer stands, from what its lines have had dispatched and accounted for. */
+  private transferStatus(
+    lines: {
+      requestedQuantity: Prisma.Decimal;
+      dispatchedQuantity: Prisma.Decimal;
+      receivedQuantity: Prisma.Decimal;
+      damagedQuantity: Prisma.Decimal;
+      missingQuantity: Prisma.Decimal;
+    }[],
+  ) {
+    const settled = (l: (typeof lines)[number]) =>
+      l.receivedQuantity.plus(l.damagedQuantity).plus(l.missingQuantity);
+    if (lines.every((l) => settled(l).gte(l.requestedQuantity))) return 'RECEIVED' as const;
+    if (lines.some((l) => settled(l).gt(0))) return 'PARTIALLY_RECEIVED' as const;
+    if (lines.some((l) => l.dispatchedQuantity.gt(0))) return 'IN_TRANSIT' as const;
+    return 'APPROVED' as const;
+  }
+  private readonly transferInclude = {
+    lines: { orderBy: { id: 'asc' as const } },
+    source: { select: { name: true } },
+    destination: { select: { name: true } },
+  };
+  listTransfers(tenantId: string) {
+    return this.prisma.stockTransfer.findMany({
+      where: { tenantId },
+      include: this.transferInclude,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+  }
+  async getTransfer(tenantId: string, id: string) {
+    const transfer = await this.prisma.stockTransfer.findFirst({
+      where: { tenantId, id },
+      include: this.transferInclude,
+    });
+    if (!transfer) throw new NotFoundException('Transfer not found');
+    return transfer;
+  }
+  createTransfer(tenantId: string, userId: string, dto: TransferOrderDto) {
+    if (dto.sourceLocationId === dto.destinationLocationId)
+      throw new BadRequestException('Source and destination must differ');
+    const keys = dto.lines.map((l) => `${l.itemId}\u0000${(l.variant ?? '').toLowerCase()}`);
+    if (new Set(keys).size !== keys.length)
+      throw new BadRequestException('An item and variant can only appear once on a transfer');
+    return this.write(() =>
+      this.prisma.$transaction(async (tx) => {
+        await this.requireLocations(tx, tenantId, [
+          dto.sourceLocationId,
+          dto.destinationLocationId,
+        ]);
+        const itemIds = [...new Set(dto.lines.map((l) => l.itemId))];
+        const items = await tx.inventoryItem.findMany({
+          where: { tenantId, id: { in: itemIds } },
+          select: { status: true },
+        });
+        if (items.length !== itemIds.length)
+          throw new NotFoundException('Inventory item not found');
+        if (items.some((i) => i.status !== 'ACTIVE'))
+          throw new ConflictException('Inactive items cannot transfer stock');
+        const reference =
+          dto.reference ||
+          `TRF-${dto.transferDate.replace(/-/g, '')}-${randomUUID().slice(0, 4).toUpperCase()}`;
+        try {
+          return await tx.stockTransfer.create({
+            data: {
+              tenantId,
+              reference,
+              transferDate: new Date(dto.transferDate),
+              sourceLocationId: dto.sourceLocationId,
+              destinationLocationId: dto.destinationLocationId,
+              notes: dto.notes || null,
+              // A transfer is placed for approval; nothing can be dispatched until then.
+              status: 'PENDING_APPROVAL',
+              createdBy: userId,
+              lines: {
+                create: dto.lines.map((l) => ({
+                  itemId: l.itemId,
+                  variantName: l.variant || null,
+                  requestedQuantity: new StockDecimal(l.quantity),
+                })),
+              },
+            },
+            include: this.transferInclude,
+          });
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+            throw new ConflictException('Transfer reference already exists');
+          throw error;
+        }
+      }),
+    );
+  }
+  approveTransfer(tenantId: string, userId: string, id: string) {
+    return this.write(() =>
+      this.prisma.$transaction(async (tx) => {
+        const transfer = await this.lockTransfer(tx, tenantId, id);
+        if (transfer.status !== 'PENDING_APPROVAL')
+          throw new ConflictException('Only a transfer waiting for approval can be approved');
+        return tx.stockTransfer.update({
+          where: { id: transfer.id },
+          data: { status: 'APPROVED', approvedBy: userId, approvedAt: new Date() },
+          include: this.transferInclude,
+        });
+      }),
+    );
+  }
+  rejectTransfer(tenantId: string, userId: string, id: string, reason: string) {
+    return this.write(() =>
+      this.prisma.$transaction(async (tx) => {
+        const transfer = await this.lockTransfer(tx, tenantId, id);
+        if (transfer.status !== 'PENDING_APPROVAL')
+          throw new ConflictException('Only a transfer waiting for approval can be rejected');
+        return tx.stockTransfer.update({
+          where: { id: transfer.id },
+          data: {
+            status: 'REJECTED',
+            rejectedBy: userId,
+            rejectedAt: new Date(),
+            rejectionReason: reason,
+          },
+          include: this.transferInclude,
+        });
+      }),
+    );
+  }
+  /** Cancels a transfer before anything has been dispatched. */
+  cancelTransfer(tenantId: string, id: string) {
+    return this.write(() =>
+      this.prisma.$transaction(async (tx) => {
+        const transfer = await this.lockTransfer(tx, tenantId, id);
+        if (transfer.status !== 'PENDING_APPROVAL' && transfer.status !== 'APPROVED')
+          throw new ConflictException(
+            'Only a transfer that has not been dispatched can be cancelled: close it instead',
+          );
+        return tx.stockTransfer.update({
+          where: { id: transfer.id },
+          data: { status: 'CANCELLED' },
+          include: this.transferInclude,
+        });
+      }),
+    );
+  }
+  /** Closes a part-received transfer: whatever was not yet dispatched is no longer expected. */
+  closeTransfer(tenantId: string, id: string) {
+    return this.write(() =>
+      this.prisma.$transaction(async (tx) => {
+        const transfer = await this.lockTransfer(tx, tenantId, id);
+        if (transfer.status !== 'PARTIALLY_RECEIVED')
+          throw new ConflictException('Only a part-received transfer can be closed');
+        const pending = transfer.lines.some((l) =>
+          l.dispatchedQuantity
+            .minus(l.receivedQuantity)
+            .minus(l.damagedQuantity)
+            .minus(l.missingQuantity)
+            .gt(0),
+        );
+        if (pending)
+          throw new ConflictException('Receive the stock still in transit before closing');
+        return tx.stockTransfer.update({
+          where: { id: transfer.id },
+          data: { status: 'CLOSED' },
+          include: this.transferInclude,
+        });
+      }),
+    );
+  }
+  /**
+   * Sends stock from the source warehouse. Each line takes up to what is requested and not yet
+   * dispatched; the stock leaves the source now (batches earliest expiry first unless one is
+   * named) and stays pending until it is received.
+   */
+  dispatchTransfer(tenantId: string, userId: string, id: string, dto: DispatchTransferDto) {
+    const ids = dto.lines.map((l) => l.lineId);
+    if (new Set(ids).size !== ids.length)
+      throw new BadRequestException('A line can only appear once in a dispatch');
+    return this.write(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          const transfer = await this.lockTransfer(tx, tenantId, id);
+          if (transfer.status === 'PENDING_APPROVAL' || transfer.status === 'REJECTED')
+            throw new ConflictException('The transfer must be approved before it is dispatched');
+          if (!['APPROVED', 'IN_TRANSIT', 'PARTIALLY_RECEIVED'].includes(transfer.status))
+            throw new ConflictException(`The transfer is ${transfer.status.toLowerCase()}`);
+          await this.requireLocations(tx, tenantId, [
+            transfer.sourceLocationId,
+            transfer.destinationLocationId,
+          ]);
+          const inputs = dto.lines.map((input) => {
+            const line = transfer.lines.find((l) => l.id === input.lineId);
+            if (!line) throw new NotFoundException('Transfer line not found');
+            const quantity = new StockDecimal(input.quantity);
+            if (quantity.gt(line.requestedQuantity.minus(line.dispatchedQuantity)))
+              throw new ConflictException(
+                'Dispatched quantity exceeds what is requested and not yet dispatched',
+              );
+            return { line, quantity, lotId: input.lotId ?? null };
+          });
+          // Items are locked in a fixed order, as in every other stock movement.
+          inputs.sort((a, b) => a.line.itemId.localeCompare(b.line.itemId));
+          const batchId = randomUUID();
+          const date = new Date(dto.dispatchDate);
+          for (const { line, quantity, lotId } of inputs) {
+            const item = await this.lockItem(tx, tenantId, line.itemId);
+            if (item.status !== 'ACTIVE')
+              throw new ConflictException('Inactive items cannot transfer stock');
+            const variant = await this.resolveVariant(
+              tx,
+              tenantId,
+              item.id,
+              line.variantName,
+              false,
+            );
+            const held = await this.sourceBalance(
+              tx,
+              tenantId,
+              item.id,
+              transfer.sourceLocationId,
+              quantity,
+            );
+            await this.takeStock(
+              tx,
+              tenantId,
+              item.id,
+              transfer.sourceLocationId,
+              variant?.id,
+              quantity,
+              held.quantity,
+            );
+            await tx.stockBalance.update({
+              where: {
+                tenantId_itemId_locationId: {
+                  tenantId,
+                  itemId: item.id,
+                  locationId: transfer.sourceLocationId,
+                },
+              },
+              data: { quantity: { decrement: quantity } },
+            });
+            const allocations = await this.allocateLots(
+              tx,
+              tenantId,
+              item.id,
+              transfer.sourceLocationId,
+              variant?.id ?? null,
+              quantity,
+              lotId,
+            );
+            for (const part of allocations) {
+              await tx.stockTransferPart.create({
+                data: {
+                  tenantId,
+                  lineId: line.id,
+                  lotId: part.lot?.id ?? null,
+                  quantity: part.quantity,
+                },
+              });
+              await tx.stockMovement.create({
+                data: {
+                  tenantId,
+                  itemId: item.id,
+                  locationId: transfer.sourceLocationId,
+                  unitOfMeasureId: item.unitOfMeasureId,
+                  variantId: variant?.id,
+                  type: 'TRANSFER_OUT',
+                  quantity: part.quantity,
+                  // Valued at the item's cost price when moved.
+                  ...this.valued(item.costPrice, part.quantity),
+                  date,
+                  reference: transfer.reference,
+                  notes: dto.notes ?? undefined,
+                  lotId: part.lot?.id ?? null,
+                  stockTransferId: transfer.id,
+                  createdBy: userId,
+                  approvedBy: transfer.approvedBy,
+                  batchId,
+                },
+              });
+            }
+            line.dispatchedQuantity = line.dispatchedQuantity.plus(quantity);
+            await tx.stockTransferLine.update({
+              where: { id: line.id },
+              data: { dispatchedQuantity: line.dispatchedQuantity },
+            });
+          }
+          return tx.stockTransfer.update({
+            where: { id: transfer.id },
+            data: { status: this.transferStatus(transfer.lines) },
+            include: this.transferInclude,
+          });
+        },
+        { timeout: 30_000, maxWait: 10_000 },
+      ),
+    );
+  }
+  /**
+   * Receives dispatched stock at the destination. Everything accounted for arrives as a transfer
+   * in, into the same batches it left; the damaged and missing units are then written off there
+   * with a stock adjustment (Damage / Loss), so the stock records stay balanced and the losses
+   * are visible.
+   */
+  receiveTransfer(tenantId: string, userId: string, id: string, dto: ReceiveTransferDto) {
+    const ids = dto.lines.map((l) => l.lineId);
+    if (new Set(ids).size !== ids.length)
+      throw new BadRequestException('A line can only appear once in a receipt');
+    return this.write(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          const transfer = await this.lockTransfer(tx, tenantId, id);
+          if (!['IN_TRANSIT', 'PARTIALLY_RECEIVED', 'APPROVED'].includes(transfer.status))
+            throw new ConflictException(`The transfer is ${transfer.status.toLowerCase()}`);
+          const inputs = dto.lines
+            .map((input) => {
+              const line = transfer.lines.find((l) => l.id === input.lineId);
+              if (!line) throw new NotFoundException('Transfer line not found');
+              const received = new StockDecimal(input.receivedQuantity);
+              const damaged = new StockDecimal(input.damagedQuantity ?? 0);
+              const missing = new StockDecimal(input.missingQuantity ?? 0);
+              const total = received.plus(damaged).plus(missing);
+              const pending = line.dispatchedQuantity
+                .minus(line.receivedQuantity)
+                .minus(line.damagedQuantity)
+                .minus(line.missingQuantity);
+              if (total.gt(pending))
+                throw new ConflictException(
+                  'Received, damaged and missing quantities exceed what is in transit',
+                );
+              return { line, received, damaged, missing, total };
+            })
+            .filter((i) => i.total.gt(0));
+          if (!inputs.length)
+            throw new BadRequestException('Enter a quantity for at least one line');
+          inputs.sort((a, b) => a.line.itemId.localeCompare(b.line.itemId));
+          await this.requireLocations(tx, tenantId, [transfer.destinationLocationId]);
+          const batchId = randomUUID();
+          const date = new Date(dto.receiveDate);
+          for (const { line, received, damaged, missing, total } of inputs) {
+            const item = await this.lockItem(tx, tenantId, line.itemId);
+            const variant = await this.resolveVariant(
+              tx,
+              tenantId,
+              item.id,
+              line.variantName,
+              false,
+            );
+            await this.addVariantStock(
+              tx,
+              tenantId,
+              item.id,
+              transfer.destinationLocationId,
+              variant?.id,
+              total,
+            );
+            await tx.stockBalance.upsert({
+              where: {
+                tenantId_itemId_locationId: {
+                  tenantId,
+                  itemId: item.id,
+                  locationId: transfer.destinationLocationId,
+                },
+              },
+              create: {
+                tenantId,
+                itemId: item.id,
+                locationId: transfer.destinationLocationId,
+                quantity: total,
+              },
+              update: { quantity: { increment: total } },
+            });
+            const parts = (
+              await tx.stockTransferPart.findMany({
+                where: { tenantId, lineId: line.id },
+                include: { lot: true },
+                orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+              })
+            ).filter((p) => p.settledQuantity.lt(p.quantity));
+            let left = total;
+            let receivedLeft = received;
+            let damagedLeft = damaged;
+            for (const part of parts) {
+              if (left.lte(0)) break;
+              const take = Prisma.Decimal.min(part.quantity.minus(part.settledQuantity), left);
+              const good = Prisma.Decimal.min(take, receivedLeft);
+              const bad = Prisma.Decimal.min(take.minus(good), damagedLeft);
+              const gone = take.minus(good).minus(bad);
+              const destinationLotId = part.lot
+                ? await this.receiveIntoLot(
+                    tx,
+                    tenantId,
+                    item.id,
+                    transfer.destinationLocationId,
+                    variant?.id ?? null,
+                    part.lot,
+                    take,
+                  )
+                : null;
+              await tx.stockMovement.create({
+                data: {
+                  tenantId,
+                  itemId: item.id,
+                  locationId: transfer.destinationLocationId,
+                  unitOfMeasureId: item.unitOfMeasureId,
+                  variantId: variant?.id,
+                  type: 'TRANSFER_IN',
+                  quantity: take,
+                  ...this.valued(item.costPrice, take),
+                  date,
+                  reference: transfer.reference,
+                  notes: dto.notes ?? undefined,
+                  lotId: destinationLotId,
+                  stockTransferId: transfer.id,
+                  createdBy: userId,
+                  approvedBy: transfer.approvedBy,
+                  batchId,
+                },
+              });
+              // Units that did not arrive in good order are written off at the destination, from
+              // the batch they were received into. (Stock with no batch is drawn from the
+              // destination's batches earliest expiry first, as any adjustment is.)
+              for (const [quantity, reason] of [
+                [bad, 'DAMAGE'],
+                [gone, 'LOSS'],
+              ] as const) {
+                if (!quantity.gt(0)) continue;
+                const adjusted = await this.adjustTx(
+                  tx,
+                  tenantId,
+                  userId,
+                  {
+                    itemId: item.id,
+                    locationId: transfer.destinationLocationId,
+                    type: StockAdjustmentType.DECREASE,
+                    reason,
+                    quantity: quantity.toString(),
+                    variant: line.variantName ?? undefined,
+                    lotId: destinationLotId ?? undefined,
+                    date: dto.receiveDate,
+                    reference: transfer.reference,
+                    notes: `Transfer ${transfer.reference}: ${reason === 'DAMAGE' ? 'damaged' : 'missing'} on receipt`,
+                  } as StockAdjustmentDto,
+                  // Not grouped with the transfer rows: each write-off is an adjustment of its own.
+                  null,
+                );
+                // Tied to the transfer so it can only be changed from the order.
+                await tx.stockMovement.updateMany({
+                  where: { tenantId, id: { in: adjusted.movements.map((m) => m.id) } },
+                  data: { stockTransferId: transfer.id, approvedBy: transfer.approvedBy },
+                });
+              }
+              await tx.stockTransferPart.update({
+                where: { id: part.id },
+                data: { settledQuantity: { increment: take } },
+              });
+              left = left.minus(take);
+              receivedLeft = receivedLeft.minus(good);
+              damagedLeft = damagedLeft.minus(bad);
+            }
+            line.receivedQuantity = line.receivedQuantity.plus(received);
+            line.damagedQuantity = line.damagedQuantity.plus(damaged);
+            line.missingQuantity = line.missingQuantity.plus(missing);
+            await tx.stockTransferLine.update({
+              where: { id: line.id },
+              data: {
+                receivedQuantity: line.receivedQuantity,
+                damagedQuantity: line.damagedQuantity,
+                missingQuantity: line.missingQuantity,
+              },
+            });
+          }
+          return tx.stockTransfer.update({
+            where: { id: transfer.id },
+            data: { status: this.transferStatus(transfer.lines) },
+            include: this.transferInclude,
+          });
+        },
+        { timeout: 30_000, maxWait: 10_000 },
+      ),
+    );
+  }
   // ---- Movement approvals ----
   /** Saves a movement for approval. Nothing is checked against stock until it is approved. */
   submitMovementRequest(
@@ -2248,11 +2738,13 @@ export class InventoryService {
   private async activeMovementRows(tenantId: string, key: string) {
     const rows = await this.prisma.stockMovement.findMany({
       where: this.movementWhere(tenantId, key),
-      select: { id: true, state: true, purchaseOrderLineId: true },
+      select: { id: true, state: true, purchaseOrderLineId: true, stockTransferId: true },
     });
     if (!rows.length) throw new NotFoundException('Stock movement not found');
     if (rows.some((r) => r.state !== 'ACTIVE'))
       throw new ConflictException('This movement has already been reversed, cancelled or deleted');
+    if (rows.some((r) => r.stockTransferId))
+      throw new ConflictException('A transfer order is changed from the order, not as a movement');
     return rows;
   }
   /** Marks a movement as reversed. This is a label: no stock changes. */

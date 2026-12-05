@@ -204,6 +204,15 @@ function toMovements(rows: ApiStockMovement[]): StockMovement[] {
         transfers.set(m.transferId, merged);
         result.push(merged);
       }
+    } else if (type === 'TRANSFER') {
+      // A transfer order posts its two sides at different times: stock leaves the source when it
+      // is dispatched and reaches the destination when it is received. Each side is listed alone.
+      const out = m.type === 'TRANSFER_OUT';
+      result.push({
+        ...base,
+        fromWarehouseId: out ? m.locationId : null,
+        toWarehouseId: out ? null : m.locationId,
+      });
     } else if (type === 'STOCK_IN') {
       result.push({ ...base, toWarehouseId: m.locationId, source: m.source ?? m.supplier });
     } else if (type === 'STOCK_OUT') {

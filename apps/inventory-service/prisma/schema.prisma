@@ -75,6 +75,21 @@ enum PurchaseInvoiceStatus {
 // What has happened to a posted movement since. REVERSED is a label only: it changes no stock.
 // CANCELLED and DELETED mean the stock was put back by another movement (the OFFSET one, which is
 // hidden from lists); DELETED movements are hidden too.
+// A transfer order moves stock between two warehouses in steps: approved, dispatched (the stock
+// leaves the source) and received (it arrives at the destination).
+enum StockTransferStatus {
+  PENDING_APPROVAL
+  APPROVED
+  IN_TRANSIT
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CLOSED
+  CANCELLED
+  REJECTED
+
+  @@schema("inventory")
+}
+
 enum StockMovementState {
   ACTIVE
   REVERSED
@@ -182,6 +197,8 @@ model StockLocation {
   lots            StockLot[]
   variantBalances VariantBalance[]
   purchaseOrders  PurchaseOrder[]
+  transfersOut    StockTransfer[]              @relation("StockTransferSource")
+  transfersIn     StockTransfer[]              @relation("StockTransferDestination")
 
   @@unique([tenantId, name])
   @@unique([tenantId, code])
@@ -215,6 +232,7 @@ model InventoryItem {
   variantBalances    VariantBalance[]
   lots               StockLot[]
   purchaseOrderLines PurchaseOrderLine[]
+  transferLines      StockTransferLine[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, id])
@@ -266,6 +284,7 @@ model StockMovement {
   expiryDate          DateTime?          @db.Date
   lotId               String?
   purchaseOrderLineId String?
+  stockTransferId     String?
   createdBy           String
   // Who approved the request this movement was posted from; null for movements posted directly.
   approvedBy          String?
@@ -277,6 +296,7 @@ model StockMovement {
   variant             ItemVariant?       @relation(fields: [tenantId, variantId], references: [tenantId, id], onDelete: Restrict)
   lot                 StockLot?          @relation(fields: [tenantId, lotId], references: [tenantId, id], onDelete: Restrict)
   purchaseOrderLine   PurchaseOrderLine? @relation(fields: [tenantId, purchaseOrderLineId], references: [tenantId, id], onDelete: Restrict)
+  stockTransfer       StockTransfer?     @relation(fields: [tenantId, stockTransferId], references: [tenantId, id], onDelete: Restrict)
   location            StockLocation      @relation(fields: [tenantId, locationId], references: [tenantId, id], onDelete: Restrict)
   unitOfMeasure       UnitOfMeasure      @relation(fields: [tenantId, unitOfMeasureId], references: [tenantId, id], onDelete: Restrict)
 
@@ -290,6 +310,7 @@ model StockMovement {
   @@index([tenantId, itemId, lotNumber])
   @@index([tenantId, lotId])
   @@index([tenantId, purchaseOrderLineId])
+  @@index([tenantId, stockTransferId])
   @@schema("inventory")
 }
 
@@ -392,21 +413,22 @@ model AdjustmentReason {
 // A batch/lot received by a stock in line that names a batch number or an expiry date. Stock in
 // sets remainingQuantity to what was received; stock out draws it down.
 model StockLot {
-  id                String          @id @default(uuid())
+  id                String              @id @default(uuid())
   tenantId          String
   itemId            String
   locationId        String
   variantId         String?
   lotNumber         String?
-  manufactureDate   DateTime?       @db.Date
-  expiryDate        DateTime?       @db.Date
-  receivedQuantity  Decimal         @db.Decimal(18, 4)
-  remainingQuantity Decimal         @db.Decimal(18, 4)
-  createdAt         DateTime        @default(now())
-  item              InventoryItem   @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Restrict)
-  location          StockLocation   @relation(fields: [tenantId, locationId], references: [tenantId, id], onDelete: Restrict)
-  variant           ItemVariant?    @relation(fields: [tenantId, variantId], references: [tenantId, id], onDelete: Restrict)
+  manufactureDate   DateTime?           @db.Date
+  expiryDate        DateTime?           @db.Date
+  receivedQuantity  Decimal             @db.Decimal(18, 4)
+  remainingQuantity Decimal             @db.Decimal(18, 4)
+  createdAt         DateTime            @default(now())
+  item              InventoryItem       @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Restrict)
+  location          StockLocation       @relation(fields: [tenantId, locationId], references: [tenantId, id], onDelete: Restrict)
+  variant           ItemVariant?        @relation(fields: [tenantId, variantId], references: [tenantId, id], onDelete: Restrict)
   movements         StockMovement[]
+  transferParts     StockTransferPart[]
 
   @@unique([tenantId, id])
   @@index([tenantId, itemId, locationId])
@@ -582,5 +604,79 @@ model PurchaseInvoiceLine {
   @@unique([tenantId, id])
   @@index([tenantId, invoiceId])
   @@index([tenantId, purchaseOrderLineId])
+  @@schema("inventory")
+}
+
+// Stock sent from one warehouse to another. Nothing moves until it is approved and dispatched;
+// dispatching takes the stock out of the source, receiving puts it into the destination.
+model StockTransfer {
+  id                    String              @id @default(uuid())
+  tenantId              String
+  reference             String
+  transferDate          DateTime            @db.Date
+  sourceLocationId      String
+  destinationLocationId String
+  notes                 String?
+  status                StockTransferStatus @default(PENDING_APPROVAL)
+  createdBy             String
+  approvedBy            String?
+  approvedAt            DateTime?
+  rejectedBy            String?
+  rejectedAt            DateTime?
+  rejectionReason       String?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  source                StockLocation       @relation("StockTransferSource", fields: [tenantId, sourceLocationId], references: [tenantId, id], onDelete: Restrict)
+  destination           StockLocation       @relation("StockTransferDestination", fields: [tenantId, destinationLocationId], references: [tenantId, id], onDelete: Restrict)
+  lines                 StockTransferLine[]
+  movements             StockMovement[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, reference])
+  @@index([tenantId, createdAt, id])
+  @@index([tenantId, sourceLocationId])
+  @@index([tenantId, destinationLocationId])
+  @@schema("inventory")
+}
+
+// dispatchedQuantity has left the source; receivedQuantity, damagedQuantity and missingQuantity
+// are what became of it at the destination. Dispatched but not yet accounted for is still pending.
+model StockTransferLine {
+  id                 String              @id @default(uuid())
+  tenantId           String
+  transferId         String
+  itemId             String
+  variantName        String?
+  requestedQuantity  Decimal             @db.Decimal(18, 4)
+  dispatchedQuantity Decimal             @default(0) @db.Decimal(18, 4)
+  receivedQuantity   Decimal             @default(0) @db.Decimal(18, 4)
+  damagedQuantity    Decimal             @default(0) @db.Decimal(18, 4)
+  missingQuantity    Decimal             @default(0) @db.Decimal(18, 4)
+  transfer           StockTransfer       @relation(fields: [tenantId, transferId], references: [tenantId, id], onDelete: Cascade)
+  item               InventoryItem       @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Restrict)
+  parts              StockTransferPart[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, transferId])
+  @@index([tenantId, itemId])
+  @@schema("inventory")
+}
+
+// One batch (or unbatched stock) taken from the source by a dispatch, so that receiving puts it
+// into the same batch at the destination. settledQuantity is how much of it has been accounted for.
+model StockTransferPart {
+  id              String            @id @default(uuid())
+  tenantId        String
+  lineId          String
+  lotId           String?
+  quantity        Decimal           @db.Decimal(18, 4)
+  settledQuantity Decimal           @default(0) @db.Decimal(18, 4)
+  createdAt       DateTime          @default(now())
+  line            StockTransferLine @relation(fields: [tenantId, lineId], references: [tenantId, id], onDelete: Cascade)
+  lot             StockLot?         @relation(fields: [tenantId, lotId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, lineId])
+  @@index([tenantId, lotId])
   @@schema("inventory")
 }

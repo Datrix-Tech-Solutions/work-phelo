@@ -35,7 +35,7 @@ const PATHS: Record<Action, string> = {
   'purchase-order': 'purchase-orders?new=1',
   receive: 'stock-management?type=STOCK_IN',
   'stock-out': 'stock-management?type=STOCK_OUT',
-  transfer: 'stock-management?type=TRANSFER',
+  transfer: 'transfers?new=1',
   adjustment: 'stock-management?type=ADJUSTMENT',
   item: 'items?new=1',
   supplier: 'suppliers-customers?tab=SUPPLIER&new=1',

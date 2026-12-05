@@ -23,6 +23,7 @@ export const inventoryKeys = {
   movementRequests: ['inventory', 'stock-movement-requests'] as const,
   lots: ['inventory', 'stock-lots'] as const,
   purchaseOrders: ['inventory', 'purchase-orders'] as const,
+  transfers: ['inventory', 'transfers'] as const,
   parties: ['inventory', 'parties'] as const,
   subcategories: ['inventory', 'subcategories'] as const,
   variants: ['inventory', 'variants'] as const,

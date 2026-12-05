@@ -7,6 +7,7 @@ import {
   Package,
   ShoppingCart,
   Settings,
+  Truck,
   Users,
   Warehouse,
 } from 'lucide-react';
@@ -15,6 +16,7 @@ import {
 const InventoryIcon = () => <Package className="w-5 h-5" />;
 const StockIcon = () => <ArrowLeftRight className="w-5 h-5" />;
 const PurchaseIcon = () => <ShoppingCart className="w-5 h-5" />;
+const TransferIcon = () => <Truck className="w-5 h-5" />;
 const DashboardIcon = () => <LayoutDashboard className="w-5 h-5" />;
 const WarehouseIcon = () => <Warehouse className="w-5 h-5" />;
 const PartnersIcon = () => <Handshake className="w-5 h-5" />;
@@ -62,6 +64,14 @@ export const INVENTORY_NAV_GROUPS: NavGroup[] = [
         label: 'Purchase Orders',
         icon: <PurchaseIcon />,
         href: 'purchase-orders',
+        enabled: true,
+        active: true,
+      },
+      {
+        key: 'transfers',
+        label: 'Transfers',
+        icon: <TransferIcon />,
+        href: 'transfers',
         enabled: true,
         active: true,
       },

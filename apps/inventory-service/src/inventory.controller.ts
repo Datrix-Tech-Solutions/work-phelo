@@ -41,6 +41,9 @@ import {
   UpdateItemDto,
   StockInDto,
   PurchaseOrderDto,
+  TransferOrderDto,
+  DispatchTransferDto,
+  ReceiveTransferDto,
   ReceivePurchaseOrderDto,
   AssignVariantDto,
   StockInBatchDto,
@@ -538,6 +541,80 @@ export class PurchaseOrdersController {
   @RequirePermissions('operations.inventory.stock-in:CREATE')
   close(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.closePurchaseOrder(req.user.tenantId, id);
+  }
+}
+
+@ApiTags('Inventory - Transfers')
+@ApiBearerAuth('access-token')
+@Controller('transfers')
+@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@RequireModule('operations')
+export class TransfersController {
+  constructor(private readonly service: InventoryService) {}
+  @Get()
+  @RequirePermissions('operations.inventory.transfers:VIEW')
+  list(@Req() req: UserRequest) {
+    return this.service.listTransfers(req.user.tenantId);
+  }
+  @Get(':id')
+  @RequirePermissions('operations.inventory.transfers:VIEW')
+  get(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.getTransfer(req.user.tenantId, id);
+  }
+  @Post()
+  @RequirePermissions('operations.inventory.transfers:CREATE')
+  create(@Req() req: UserRequest, @Body() dto: TransferOrderDto) {
+    return this.service.createTransfer(req.user.tenantId, req.user.id, dto);
+  }
+  // Approving, dispatching and receiving need the resource's EDIT permission, which keeps them
+  // apart from placing a transfer.
+  @Post(':id/approve')
+  @HttpCode(200)
+  @RequirePermissions('operations.inventory.transfers:EDIT')
+  approve(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.approveTransfer(req.user.tenantId, req.user.id, id);
+  }
+  @Post(':id/reject')
+  @HttpCode(200)
+  @RequirePermissions('operations.inventory.transfers:EDIT')
+  reject(
+    @Req() req: UserRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RejectionDto,
+  ) {
+    return this.service.rejectTransfer(req.user.tenantId, req.user.id, id, dto.reason);
+  }
+  @Post(':id/dispatch')
+  @HttpCode(201)
+  @RequirePermissions('operations.inventory.transfers:EDIT')
+  dispatch(
+    @Req() req: UserRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DispatchTransferDto,
+  ) {
+    return this.service.dispatchTransfer(req.user.tenantId, req.user.id, id, dto);
+  }
+  @Post(':id/receive')
+  @HttpCode(201)
+  @RequirePermissions('operations.inventory.transfers:EDIT')
+  receive(
+    @Req() req: UserRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReceiveTransferDto,
+  ) {
+    return this.service.receiveTransfer(req.user.tenantId, req.user.id, id, dto);
+  }
+  @Post(':id/cancel')
+  @HttpCode(200)
+  @RequirePermissions('operations.inventory.transfers:CREATE')
+  cancel(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.cancelTransfer(req.user.tenantId, id);
+  }
+  @Post(':id/close')
+  @HttpCode(200)
+  @RequirePermissions('operations.inventory.transfers:EDIT')
+  close(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.closeTransfer(req.user.tenantId, id);
   }
 }
 
