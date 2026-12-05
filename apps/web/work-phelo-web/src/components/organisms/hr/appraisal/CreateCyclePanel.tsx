@@ -323,8 +323,8 @@ export function CreateCyclePanel({
             {overlaps.length > 0 && (
               <div className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
                 A selected goal is already running in{' '}
-                {overlaps.map((c) => `"${c.title}"`).join(', ')} during these dates. Objectives
-                added in both periods will be rated in each cycle.
+                {overlaps.map((c) => `"${c.title}"`).join(', ')} during these dates. KPIs added in
+                both periods will be rated in each cycle.
               </div>
             )}
           </>

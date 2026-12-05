@@ -126,7 +126,7 @@ export function CreateKpiPanel({
       isOpen={isOpen}
       onClose={handleClose}
       title={isEditing ? 'Edit KPI' : 'Add KPI'}
-      description="Define a performance objective for this cycle."
+      description="Define a KPI for this cycle."
       footer={
         <div className="flex justify-end gap-3">
           <Button variant="secondary" onClick={handleClose}>

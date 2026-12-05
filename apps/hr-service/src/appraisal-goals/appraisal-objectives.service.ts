@@ -186,11 +186,11 @@ export class AppraisalObjectivesService {
     const assignments: { employeeId: string; name: string }[] = [];
     for (const draft of drafts) {
       const name = draft.name.trim();
-      if (!name) throw new BadRequestException('An objective needs a name');
+      if (!name) throw new BadRequestException('A KPI needs a name');
       for (const employeeId of draft.employeeIds) {
         if (!onGoal.has(employeeId)) {
           throw new BadRequestException(
-            'Objectives can only be given to employees on the goal',
+            'KPIs can only be given to employees on the goal',
           );
         }
         const id = `${employeeId}:${name.toLowerCase()}`;
@@ -266,12 +266,12 @@ export class AppraisalObjectivesService {
       where: { id: objectiveId, tenantId },
       include: { _count: { select: { scores: true } } },
     });
-    if (!objective) throw new NotFoundException('Objective not found');
+    if (!objective) throw new NotFoundException('KPI not found');
     await this.assertCanActFor(tenantId, actor, objective.employeeId);
 
     if (objective._count.scores > 0) {
       throw new ConflictException(
-        'This objective has been rated, so its goal can no longer change',
+        'This KPI has been rated, so its goal can no longer change',
       );
     }
     const goalId = dto.goalId ?? null;
@@ -294,7 +294,7 @@ export class AppraisalObjectivesService {
       where: { id: objectiveId, tenantId },
       select: { employeeId: true },
     });
-    if (!objective) throw new NotFoundException('Objective not found');
+    if (!objective) throw new NotFoundException('KPI not found');
     await this.assertCanActFor(tenantId, actor, objective.employeeId);
     return this.prisma.appraisalObjectiveComment.create({
       data: { tenantId, objectiveId, body: body.trim(), createdBy: actor.id },
@@ -352,9 +352,7 @@ export class AppraisalObjectivesService {
     );
     const outside = objectiveIds.filter((id) => !allowed.has(id));
     if (outside.length > 0) {
-      throw new BadRequestException(
-        'Some objectives do not count for this cycle',
-      );
+      throw new BadRequestException('Some KPIs do not count for this cycle');
     }
   }
 }

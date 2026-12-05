@@ -13,6 +13,7 @@ import { useDepartmentOptions } from '@/hooks/hr/useDepartments';
 import {
   EMPLOYMENT_TYPE_OPTIONS,
   narrows,
+  jobAndDepartment,
 } from '@/components/organisms/hr/appraisal/CreateGoalModal';
 import type { GoalObjectiveDraft } from '@/types/appraisal';
 import type { Employee, ProjectDetail, ProjectObjective } from '@/types/hr';
@@ -105,7 +106,7 @@ export function ObjectiveAssignmentsField({ value, onChange, members }: Props) {
       ))}
       <div>
         <Button variant="outline" onClick={add}>
-          <Plus className="w-4 h-4" /> Add objective
+          <Plus className="w-4 h-4" /> Add KPI
         </Button>
       </div>
     </div>
@@ -136,17 +137,9 @@ function ObjectiveBlock({
   const [employmentType, setEmploymentType] = useState('');
   const ids = draft.employeeIds;
 
+  // Department and type only narrow the dropdown; they never change who is selected.
   const fits = (e: Employee, dept: string, type: string) =>
-    (!narrows(dept) || e.departmentId === dept) && (!narrows(type) || e.employmentType === type);
-
-  // Choosing a department or type picks everyone in the goal it covers; the list then adjusts it.
-  const pick = (dept: string, type: string) => {
-    setDepartment(dept);
-    setEmploymentType(type);
-    if (dept === '' && type === '') return;
-    const picked = members.filter((e) => fits(e, dept, type)).map((e) => e.id);
-    onChange({ employeeIds: [...new Set([...ids, ...picked])] });
-  };
+    (!narrows(dept) || e.department?.id === dept) && (!narrows(type) || e.employmentType === type);
 
   // Suggestions: the objectives of the projects this objective's people are on.
   const employeeProjects = useQueries({
@@ -208,7 +201,7 @@ function ObjectiveBlock({
           className="flex flex-1 min-w-0 items-center justify-between gap-3 text-left"
         >
           <span className="truncate text-sm font-bold text-gray-900">
-            {draft.name.trim() || `Objective ${index + 1}`}
+            {draft.name.trim() || `KPI ${index + 1}`}
           </span>
           <span className="flex shrink-0 items-center gap-2 text-sm text-gray-600">
             <span className={cn(incomplete && !open && 'text-amber-600')}>{summary}</span>
@@ -218,7 +211,7 @@ function ObjectiveBlock({
           </span>
         </button>
         {onRemove && (
-          <Button variant="outline" aria-label="Remove objective" onClick={onRemove}>
+          <Button variant="outline" aria-label="Remove KPI" onClick={onRemove}>
             <Trash2 className="w-4 h-4" />
           </Button>
         )}
@@ -229,8 +222,8 @@ function ObjectiveBlock({
         <div className="flex items-end gap-2">
           <div className="flex-1 min-w-0">
             <SearchSelect
-              label={`Objective ${index + 1}`}
-              placeholder="Select objective"
+              label={`KPI ${index + 1}`}
+              placeholder="Select KPI"
               options={options}
               value={draft.name}
               onChange={(v) => onChange({ name: v })}
@@ -246,7 +239,7 @@ function ObjectiveBlock({
                 >
                   <Icons.Plus className="w-4 h-4 shrink-0" />
                   <span>
-                    No objective found — <span className="font-semibold">Create objective</span>
+                    No KPI found — <span className="font-semibold">Create KPI</span>
                   </span>
                 </button>
               )}
@@ -265,29 +258,29 @@ function ObjectiveBlock({
               options={[
                 { value: 'all', label: 'All departments' },
                 ...departments
-                  .filter((d) => members.some((e) => e.departmentId === d.id))
+                  .filter((d) => members.some((e) => e.department?.id === d.id))
                   .map((d) => ({ value: d.id, label: d.name })),
               ]}
               value={department}
-              onChange={(v) => pick(v, employmentType)}
+              onChange={setDepartment}
             />
             <SearchSelect
               label="Employee type"
               placeholder="Select a type"
               options={[{ value: 'all', label: 'All types' }, ...EMPLOYMENT_TYPE_OPTIONS]}
               value={employmentType}
-              onChange={(v) => pick(department, v)}
+              onChange={setEmploymentType}
             />
           </div>
           <MultiSelect
             placeholder="Add employees"
             hideChips
             options={members
-              .filter((e) => ids.includes(e.id) || fits(e, department, employmentType))
+              .filter((e) => fits(e, department, employmentType))
               .map((e) => ({
                 value: e.id,
                 label: `${e.firstName} ${e.lastName}`,
-                sublabel: e.jobTitle,
+                sublabel: jobAndDepartment(e),
               }))}
             value={ids}
             onChange={(next) => onChange({ employeeIds: next })}
@@ -303,7 +296,7 @@ function ObjectiveBlock({
                       <span className="truncate text-sm text-gray-900">
                         {e.firstName} {e.lastName}
                       </span>
-                      <span className="truncate text-xs text-gray-500">{e.jobTitle}</span>
+                      <span className="truncate text-xs text-gray-500">{jobAndDepartment(e)}</span>
                     </span>
                     <button
                       type="button"
@@ -320,8 +313,8 @@ function ObjectiveBlock({
           {overlap.length > 0 && (
             <p className={cn('text-xs text-amber-600')}>
               {overlap.map((e) => `${e.firstName} ${e.lastName}`).join(', ')} already{' '}
-              {overlap.length === 1 ? 'has' : 'have'} this objective from another block and will get
-              it once.
+              {overlap.length === 1 ? 'has' : 'have'} this KPI from another block and will get it
+              once.
             </p>
           )}
         </div>

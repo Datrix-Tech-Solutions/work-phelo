@@ -86,14 +86,14 @@ export function AddObjectivePanel({ isOpen, onClose, projects, onSave }: Props) 
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Add Objective"
+      title="Add KPI"
       width="max-w-2xl"
       footer={
         <>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={submit}>Save Objective</Button>
+          <Button onClick={submit}>Save KPI</Button>
         </>
       }
     >
@@ -120,8 +120,8 @@ export function AddObjectivePanel({ isOpen, onClose, projects, onSave }: Props) 
           rules={{ validate: (v) => !!v.trim() || 'Required' }}
           render={({ field, fieldState }) => (
             <SearchSelect
-              label="Objective"
-              placeholder="Select objective"
+              label="KPI"
+              placeholder="Select KPI"
               options={objectiveOptions}
               value={field.value}
               onChange={field.onChange}
@@ -138,7 +138,7 @@ export function AddObjectivePanel({ isOpen, onClose, projects, onSave }: Props) 
                 >
                   <Icons.Plus className="w-4 h-4 shrink-0" />
                   <span>
-                    No objective found — <span className="font-semibold">Create objective</span>
+                    No KPI found — <span className="font-semibold">Create KPI</span>
                   </span>
                 </button>
               )}

@@ -16,13 +16,6 @@ export const STATUS_LABELS: Record<AssessmentStatus, string> = {
   FINALIZED: 'Completed',
 };
 
-export const STATUS_STYLES: Record<AssessmentStatus, { dot: string; text: string }> = {
-  NOT_STARTED: { dot: 'bg-blue-500', text: 'text-blue-600' },
-  SELF_SUBMITTED: { dot: 'bg-amber-400', text: 'text-amber-500' },
-  MANAGER_SUBMITTED: { dot: 'bg-purple-400', text: 'text-purple-600' },
-  FINALIZED: { dot: 'bg-green-500', text: 'text-green-600' },
-};
-
 const dayOf = (iso: string) => iso.slice(0, 10);
 
 /** The calendar day of a timestamp, as YYYY-MM-DD. Days are UTC, as on the server. */

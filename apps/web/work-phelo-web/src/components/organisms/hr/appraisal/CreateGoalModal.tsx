@@ -46,6 +46,10 @@ export function eligibleEmployees(employees: Employee[]) {
   );
 }
 
+/** "Job title · Department", leaving out whichever the person doesn't have. */
+export const jobAndDepartment = (e: Employee) =>
+  [e.jobTitle, e.department?.name].filter(Boolean).join(' · ');
+
 interface Props {
   isOpen: boolean;
   onClose: () => void;
@@ -83,20 +87,6 @@ export function CreateGoalModal({ isOpen, onClose, employees, onSave, goal }: Pr
   const [drafts, setDrafts] = useState<ObjectiveDraft[]>(() => [newDraft()]);
 
   const eligible = eligibleEmployees(employees);
-  const matching = (dept: string, type: string) =>
-    eligible.filter(
-      (e) =>
-        (!narrows(dept) || e.departmentId === dept) &&
-        (!narrows(type) || e.employmentType === type),
-    );
-  // Choosing a department or type picks everyone it covers; the list below then adjusts it.
-  const pick = (dept: string, type: string) => {
-    setDepartment(dept);
-    setEmploymentType(type);
-    if (dept === '' && type === '') return;
-    const picked = matching(dept, type).map((e) => e.id);
-    setMemberIds((prev) => [...new Set([...prev, ...picked])]);
-  };
   const validMembers = memberIds.filter((id) => eligible.some((e) => e.id === id));
 
   const handleClose = () => {
@@ -254,34 +244,34 @@ export function CreateGoalModal({ isOpen, onClose, employees, onSave, goal }: Pr
               options={[
                 { value: 'all', label: 'All departments' },
                 ...departments
-                  .filter((d) => eligible.some((e) => e.departmentId === d.id))
+                  .filter((d) => eligible.some((e) => e.department?.id === d.id))
                   .map((d) => ({ value: d.id, label: d.name })),
               ]}
               value={department}
-              onChange={(v) => pick(v, employmentType)}
+              onChange={setDepartment}
             />
             <SearchSelect
               label="Employee type"
               placeholder="Select a type"
               options={[{ value: 'all', label: 'All types' }, ...EMPLOYMENT_TYPE_OPTIONS]}
               value={employmentType}
-              onChange={(v) => pick(department, v)}
+              onChange={setEmploymentType}
             />
           </div>
+          {/* Department and type only narrow this list; they never change who is selected. */}
           <MultiSelect
             placeholder="Add employees to this goal"
             hideChips
             options={eligible
               .filter(
                 (e) =>
-                  validMembers.includes(e.id) ||
-                  ((!narrows(department) || e.departmentId === department) &&
-                    (!narrows(employmentType) || e.employmentType === employmentType)),
+                  (!narrows(department) || e.department?.id === department) &&
+                  (!narrows(employmentType) || e.employmentType === employmentType),
               )
               .map((e) => ({
                 value: e.id,
                 label: `${e.firstName} ${e.lastName}`,
-                sublabel: e.jobTitle,
+                sublabel: jobAndDepartment(e),
               }))}
             value={validMembers}
             onChange={setMemberIds}
@@ -297,7 +287,9 @@ export function CreateGoalModal({ isOpen, onClose, employees, onSave, goal }: Pr
                       <span className="truncate text-sm text-gray-900">
                         {employee.firstName} {employee.lastName}
                       </span>
-                      <span className="truncate text-xs text-gray-500">{employee.jobTitle}</span>
+                      <span className="truncate text-xs text-gray-500">
+                        {jobAndDepartment(employee)}
+                      </span>
                     </span>
                     <button
                       type="button"
@@ -315,7 +307,7 @@ export function CreateGoalModal({ isOpen, onClose, employees, onSave, goal }: Pr
 
         {canSetObjectives && (
           <CollapsibleSection
-            title="Objectives"
+            title="KPIs"
             summary={
               draftsIncomplete
                 ? 'Needs a name and employees'

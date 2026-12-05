@@ -7,7 +7,7 @@ import { cn, cardClass } from '@/lib/utils';
 type PerformanceSection = 'objectives' | 'assessments';
 
 const SECTIONS: { key: PerformanceSection; label: string; icon: typeof Target }[] = [
-  { key: 'objectives', label: 'Objectives', icon: Target },
+  { key: 'objectives', label: 'KPIs', icon: Target },
   { key: 'assessments', label: 'Assessments', icon: ClipboardCheck },
 ];
 
@@ -49,7 +49,7 @@ export function PerformanceTab({ objectives, assessments }: Props) {
 
       <div className="flex-1 min-w-0 w-full">
         {section === 'objectives'
-          ? (objectives ?? <ComingSoon label="Objectives" />)
+          ? (objectives ?? <ComingSoon label="KPIs" />)
           : (assessments ?? <ComingSoon label="Assessments" />)}
       </div>
     </div>

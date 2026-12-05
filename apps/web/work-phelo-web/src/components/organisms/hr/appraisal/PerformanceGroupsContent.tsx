@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusBadge } from '@/components/molecules/shared/StatusBadge';
 import { useMemo, useState } from 'react';
 import { DataTable, type Column } from '@/components/organisms/shared/DataTable';
 import { ConfirmModal } from '@/components/organisms/hr/payroll/pay-components/ConfirmModal';
@@ -38,11 +39,13 @@ export function PerformanceGroupsContent() {
     {
       key: 'name',
       label: 'Group',
-      render: (g) => <span className="font-medium text-gray-900">{g.name}</span>,
+      width: 'minmax(150px, 1fr)',
+      render: (g) => <span className="font-bold text-gray-900">{g.name}</span>,
     },
     {
       key: 'employees',
       label: 'Employees',
+      width: '150px',
       render: (g) => (
         <span className="tabular-nums">
           {
@@ -55,8 +58,9 @@ export function PerformanceGroupsContent() {
     {
       key: 'goals',
       label: 'Goals and weights',
+      width: 'minmax(150px, 1fr)',
       render: (g) => (
-        <span className="text-sm text-gray-700">
+        <span className="text-sm font-semibold text-gray-700">
           {g.goals
             .map(
               (x) =>
@@ -69,14 +73,12 @@ export function PerformanceGroupsContent() {
     {
       key: 'status',
       label: 'Status',
+      width: '150px',
       render: (g) => {
         const problems = goals.length === 0 ? [] : groupProblems(g, goals);
-        return problems.length === 0 ? (
-          <span className="text-sm text-green-600">Ready</span>
-        ) : (
-          <span className="text-sm text-amber-600" title={problems.join('\n')}>
-            {problems[0]}
-            {problems.length > 1 ? ` (+${problems.length - 1})` : ''}
+        return (
+          <span title={problems.join('\n') || undefined}>
+            <StatusBadge status={problems.length === 0 ? 'Ready' : 'NeedsAttention'} />
           </span>
         );
       },
