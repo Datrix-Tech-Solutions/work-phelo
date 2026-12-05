@@ -145,13 +145,13 @@ export function AssessmentDetail({
         <div className="px-6 pb-6 overflow-x-auto">
           {entries.length === 0 ? (
             <p className="py-8 text-sm text-gray-400 text-center">
-              No objectives under this cycle&apos;s goals.
+              No KPIs under this cycle&apos;s goals.
             </p>
           ) : (
             <table className="w-full text-sm border-collapse">
               <thead>
                 <tr className="border-b border-gray-200 text-left">
-                  <th className="py-3 pr-4 font-semibold text-gray-700">Objective</th>
+                  <th className="py-3 pr-4 font-semibold text-gray-700">KPI</th>
                   <th className="py-3 pr-4 font-semibold text-gray-700">Goal</th>
                   <th className="py-3 pr-4 font-semibold text-gray-700">Employee</th>
                   <th className="py-3 pr-4 font-semibold text-gray-700">Manager</th>

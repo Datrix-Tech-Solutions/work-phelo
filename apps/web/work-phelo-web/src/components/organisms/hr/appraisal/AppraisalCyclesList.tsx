@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusBadge } from '@/components/molecules/shared/StatusBadge';
 import { useMemo, useState } from 'react';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
 import { Button } from '@/components/atoms/Button';
@@ -16,18 +17,8 @@ import {
   useStartCycle,
 } from '@/hooks/hr/useGoalAppraisals';
 import type { GoalCycle } from '@/types/appraisal';
-import { cn } from '@/lib/utils';
 
 type DerivedStatus = 'Upcoming' | 'In Progress' | 'Completed' | 'Expired' | 'Cancelled' | 'Closed';
-
-const STATUS_STYLES: Record<DerivedStatus, { dot: string; text: string }> = {
-  'In Progress': { dot: 'bg-blue-500', text: 'text-blue-600' },
-  Completed: { dot: 'bg-green-500', text: 'text-green-600' },
-  Upcoming: { dot: 'bg-gray-400', text: 'text-gray-500' },
-  Expired: { dot: 'bg-red-400', text: 'text-red-500' },
-  Cancelled: { dot: 'bg-red-300', text: 'text-red-400' },
-  Closed: { dot: 'bg-gray-500', text: 'text-gray-600' },
-};
 
 function deriveStatus(cycle: GoalCycle): DerivedStatus {
   const today = new Date().toISOString().slice(0, 10);
@@ -35,16 +26,6 @@ function deriveStatus(cycle: GoalCycle): DerivedStatus {
   if (cycle.status === 'CLOSED') return 'Closed';
   if (cycle.endDate < today) return 'Expired';
   return cycle.status === 'UPCOMING' ? 'Upcoming' : 'In Progress';
-}
-
-function CycleStatusBadge({ status }: { status: DerivedStatus }) {
-  const s = STATUS_STYLES[status];
-  return (
-    <span className={cn('inline-flex items-center gap-1.5 text-sm font-medium', s.text)}>
-      <span className={cn('w-2 h-2 rounded-full shrink-0', s.dot)} />
-      {status}
-    </span>
-  );
 }
 
 export function AppraisalCyclesList() {
@@ -76,7 +57,7 @@ export function AppraisalCyclesList() {
 
   const startedMessage = (skipped: number) =>
     skipped > 0
-      ? `Cycle started. ${skipped} ${skipped === 1 ? 'employee has' : 'employees have'} no objectives in this period and was skipped`
+      ? `Cycle started. ${skipped} ${skipped === 1 ? 'employee has' : 'employees have'} no KPIs in this period and was skipped`
       : 'Cycle started';
 
   const columns: Column<GoalCycle>[] = [
@@ -108,7 +89,7 @@ export function AppraisalCyclesList() {
       key: 'status',
       label: 'Status',
       width: '140px',
-      render: (row) => <CycleStatusBadge status={deriveStatus(row)} />,
+      render: (row) => <StatusBadge status={deriveStatus(row).replace(' ', '')} />,
     },
     {
       key: 'actions',
@@ -321,7 +302,7 @@ export function AppraisalCyclesList() {
         isOpen={!!closeTarget}
         onClose={() => setCloseTarget(null)}
         title="Close Appraisal Cycle"
-        description={`Close "${closeTarget?.title}"? Objectives added from today on will no longer count for it. Assessments already started can still be completed.`}
+        description={`Close "${closeTarget?.title}"? KPIs added from today on will no longer count for it. Assessments already started can still be completed.`}
         footer={
           <div className="flex justify-end gap-3">
             <Button variant="secondary" onClick={() => setCloseTarget(null)}>

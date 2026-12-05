@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusBadge } from '@/components/molecules/shared/StatusBadge';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
@@ -76,16 +77,7 @@ export function AppraisalTemplatesList({ tenantSlug }: Props) {
       key: 'isActive',
       label: 'Status',
       width: '110px',
-      render: (row) => (
-        <span
-          className={`inline-flex items-center gap-1.5 text-sm font-medium ${row.isActive ? 'text-green-600' : 'text-gray-500'}`}
-        >
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${row.isActive ? 'bg-green-500' : 'bg-gray-400'}`}
-          />
-          {row.isActive ? 'Active' : 'Inactive'}
-        </span>
-      ),
+      render: (row) => <StatusBadge status={row.isActive ? 'ACTIVE' : 'INACTIVE'} />,
     },
     {
       key: 'createdAt',

@@ -5,6 +5,7 @@ import { Modal } from '@/components/organisms/shared/Modal';
 import { Button } from '@/components/atoms/Button';
 import { MultiSelect } from '@/components/atoms/MultiSelect';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
+import { CollapsibleSection } from '@/components/organisms/hr/payroll/payroll-groups/PayrollGroupFields';
 import { useDepartmentOptions } from '@/hooks/hr/useDepartments';
 import { useMultiEntryPanel } from '@/hooks/useMultiEntryPanel';
 import { cn } from '@/lib/utils';
@@ -18,6 +19,7 @@ import {
   EMPLOYMENT_TYPE_OPTIONS,
   eligibleEmployees,
   narrows,
+  jobAndDepartment,
 } from '@/components/organisms/hr/appraisal/CreateGoalModal';
 import type { Goal, PerformanceGroup, PerformanceGroupInput } from '@/types/appraisal';
 import type { Employee } from '@/types/hr';
@@ -58,17 +60,9 @@ export function PerformanceGroupModal({
 
   const eligible = eligibleEmployees(employees);
   const members = memberIds.filter((id) => eligible.some((e) => e.id === id));
+  // Department and type only narrow the dropdown; they never change who is selected.
   const fits = (e: Employee, dept: string, type: string) =>
-    (!narrows(dept) || e.departmentId === dept) && (!narrows(type) || e.employmentType === type);
-
-  // Choosing a department or type picks everyone it covers; the list below then adjusts it.
-  const pick = (dept: string, type: string) => {
-    setDepartment(dept);
-    setEmploymentType(type);
-    if (dept === '' && type === '') return;
-    const picked = eligible.filter((e) => fits(e, dept, type)).map((e) => e.id);
-    setMemberIds((prev) => [...new Set([...prev, ...picked])]);
-  };
+    (!narrows(dept) || e.department?.id === dept) && (!narrows(type) || e.employmentType === type);
 
   // Every goal at least one of the group's people is on. A person not on a chosen goal is scored on
   // the rest, rescaled to 100.
@@ -78,7 +72,12 @@ export function PerformanceGroupModal({
     goalId,
     weight: weights[goalId] === '' ? NaN : Number(weights[goalId]),
   }));
-  const total = weightTotal(chosenGoals);
+  // Rounded so that decimal weights can still add up to exactly 100.
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const total = round(weightTotal(chosenGoals));
+  const left = round(100 - total);
+  const unweighted = chosen.filter((id) => weights[id] === '');
+  const started = unweighted.length < chosen.length;
 
   const toggleGoal = (goalId: string) =>
     setWeights((prev) => {
@@ -87,12 +86,18 @@ export function PerformanceGroupModal({
       else next[goalId] = '';
       return next;
     });
-  const splitEvenly = () => {
-    const shares = evenWeights(chosen.length);
-    setWeights((prev) => ({
-      ...prev,
-      ...Object.fromEntries(chosen.map((id, i) => [id, shares[i]])),
-    }));
+  const fill = (ids: string[], shares: number[]) =>
+    setWeights((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id, i) => [id, shares[i]])) }));
+  const splitEvenly = () => fill(chosen, evenWeights(chosen.length));
+  // Shares what is left among the goals with no weight yet; the last one takes the rounding.
+  const splitRemaining = () => {
+    const share = Math.floor(left / unweighted.length);
+    fill(
+      unweighted,
+      unweighted.map((_, i) =>
+        i < unweighted.length - 1 ? share : round(left - share * (unweighted.length - 1)),
+      ),
+    );
   };
 
   const nameTaken = groups.some(
@@ -181,8 +186,10 @@ export function PerformanceGroupModal({
           {tried && nameError && <p className="text-xs text-red-500">{nameError}</p>}
         </div>
 
-        <div className="flex flex-col gap-3">
-          <p className={SECTION}>Employees ({members.length} selected)</p>
+        <CollapsibleSection
+          title="Employees"
+          summary={members.length === 0 ? 'None selected' : `${members.length} selected`}
+        >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <SearchSelect
               label="Department"
@@ -190,29 +197,29 @@ export function PerformanceGroupModal({
               options={[
                 { value: 'all', label: 'All departments' },
                 ...departments
-                  .filter((d) => eligible.some((e) => e.departmentId === d.id))
+                  .filter((d) => eligible.some((e) => e.department?.id === d.id))
                   .map((d) => ({ value: d.id, label: d.name })),
               ]}
               value={department}
-              onChange={(v) => pick(v, employmentType)}
+              onChange={setDepartment}
             />
             <SearchSelect
               label="Employee type"
               placeholder="Select a type"
               options={[{ value: 'all', label: 'All types' }, ...EMPLOYMENT_TYPE_OPTIONS]}
               value={employmentType}
-              onChange={(v) => pick(department, v)}
+              onChange={setEmploymentType}
             />
           </div>
           <MultiSelect
             placeholder="Add employees to this group"
             hideChips
             options={eligible
-              .filter((e) => members.includes(e.id) || fits(e, department, employmentType))
+              .filter((e) => fits(e, department, employmentType))
               .map((e) => ({
                 value: e.id,
                 label: `${e.firstName} ${e.lastName}`,
-                sublabel: e.jobTitle,
+                sublabel: jobAndDepartment(e),
               }))}
             value={members}
             onChange={setMemberIds}
@@ -228,7 +235,7 @@ export function PerformanceGroupModal({
                       <span className="truncate text-sm text-gray-900">
                         {e.firstName} {e.lastName}
                       </span>
-                      <span className="truncate text-xs text-gray-500">{e.jobTitle}</span>
+                      <span className="truncate text-xs text-gray-500">{jobAndDepartment(e)}</span>
                     </span>
                     <button
                       type="button"
@@ -249,14 +256,19 @@ export function PerformanceGroupModal({
               another group. A cycle can only use one group per person.
             </p>
           )}
-        </div>
+        </CollapsibleSection>
 
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
             <p className={SECTION}>Goals and weights</p>
-            {chosen.length > 1 && (
+            {!started && chosen.length > 1 && (
               <Button variant="outline" onClick={splitEvenly}>
                 Split evenly
+              </Button>
+            )}
+            {started && unweighted.length > 0 && left > 0 && (
+              <Button variant="outline" onClick={splitRemaining}>
+                Split remaining {left}%
               </Button>
             )}
           </div>
@@ -321,7 +333,8 @@ export function PerformanceGroupModal({
                 total === 100 ? 'text-green-600' : 'text-amber-600',
               )}
             >
-              Total {Number.isNaN(total) ? '—' : total}%{total === 100 ? '' : ' — must be 100'}
+              Total {total}%
+              {left > 0 ? ` — ${left}% left` : left < 0 ? ` — ${round(-left)}% over` : ''}
             </p>
           )}
         </div>

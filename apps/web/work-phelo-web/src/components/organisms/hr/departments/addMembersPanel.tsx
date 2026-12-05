@@ -50,6 +50,7 @@ export function AddMembersPanel({ isOpen, onClose, department, employees, onAddM
     <SidePanel
       isOpen={isOpen}
       onClose={onClose}
+      width="sm:w-[480px]"
       title="Add Members"
       description={`Select employees to add to "${department?.name}"`}
       footer={

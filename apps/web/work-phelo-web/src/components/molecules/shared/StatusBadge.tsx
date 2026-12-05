@@ -31,6 +31,16 @@ const statusMap: Record<
   InProgress: { label: 'In Progress', variant: 'warning' },
   Completed: { label: 'Completed', variant: 'success' },
   Cancelled: { label: 'Cancelled', variant: 'danger' },
+  Closed: { label: 'Closed', variant: 'neutral' },
+  Expired: { label: 'Expired', variant: 'danger' },
+  // Goal appraisal assessment stages
+  NOT_STARTED: { label: 'Not started', variant: 'neutral' },
+  SELF_SUBMITTED: { label: 'Awaiting manager', variant: 'warning' },
+  MANAGER_SUBMITTED: { label: 'Awaiting HR', variant: 'info' },
+  FINALIZED: { label: 'Completed', variant: 'success' },
+  // Performance group readiness
+  Ready: { label: 'Ready', variant: 'success' },
+  NeedsAttention: { label: 'Needs attention', variant: 'warning' },
   // Employee appraisal statuses
   NotStarted: { label: 'Not Started', variant: 'neutral' },
   SelfSubmitted: { label: 'Self Submitted', variant: 'info' },

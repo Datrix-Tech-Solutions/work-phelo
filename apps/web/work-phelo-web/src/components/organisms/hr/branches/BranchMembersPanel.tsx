@@ -70,6 +70,7 @@ export function BranchMembersPanel({
     <SidePanel
       isOpen={isOpen}
       onClose={handleClose}
+      width="sm:w-[480px]"
       title="Add Members"
       description={`Assign employees to "${branch?.name ?? ''}"`}
       footer={

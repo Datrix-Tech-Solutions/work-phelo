@@ -459,7 +459,7 @@ export class AppraisalGoalCyclesService {
     const recipients = employees.filter((e) => counting.has(e.id));
     if (recipients.length === 0) {
       throw new BadRequestException(
-        'No employee covered by this cycle has an objective in this period',
+        'No employee covered by this cycle has a KPI in this period',
       );
     }
 
@@ -819,7 +819,7 @@ export class AppraisalGoalCyclesService {
       ids,
     );
     if (counting.some((o) => !ids.includes(o.id))) {
-      throw new BadRequestException('Every objective needs a rating');
+      throw new BadRequestException('Every KPI needs a rating');
     }
 
     const selfScore = sideScore(
@@ -871,9 +871,7 @@ export class AppraisalGoalCyclesService {
       ids.length !== frozen.length ||
       frozen.some((id) => !ids.includes(id))
     ) {
-      throw new BadRequestException(
-        'Rate exactly the objectives the employee rated',
-      );
+      throw new BadRequestException('Rate exactly the KPIs the employee rated');
     }
 
     const view = (await this.viewsFor(tenantId, [appraisal]))[0];

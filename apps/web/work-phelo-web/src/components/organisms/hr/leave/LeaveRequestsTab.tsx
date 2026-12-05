@@ -3,6 +3,9 @@
 import { useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
+import { DataCardGrid } from '@/components/organisms/shared/DataCardGrid';
+import { ViewModeToggle, type ViewMode } from '@/components/atoms/ViewModeToggle';
+import { LeaveCalendar } from '@/components/organisms/hr/leave/LeaveCalendar';
 import { KpiCard } from '@/components/molecules/reinsurance/stats/KpiCard';
 import { Badge } from '@/components/atoms/Badge';
 import { Avatar } from '@/components/atoms/Avatar';
@@ -37,6 +40,7 @@ export function LeaveRequestsTab({ tenantSlug, canReview }: Props) {
   const [filterFrom] = useState('');
   const [reqPage, setReqPage] = useState(1);
   const [recordOpen, setRecordOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>('table');
 
   const { data: leaveTypesRaw } = useLeaveTypes(tenantSlug);
   const leaveTypes: LeaveType[] = Array.isArray(leaveTypesRaw)
@@ -65,14 +69,22 @@ export function LeaveRequestsTab({ tenantSlug, canReview }: Props) {
     [reqList],
   );
 
+  // Requests don't carry a department, so it comes from the employee.
+  const departmentByEmployee = useMemo(
+    () => new Map((allEmployeeOptions ?? []).map((e) => [e.id, e.department?.id])),
+    [allEmployeeOptions],
+  );
+
   const filteredRequests = useMemo(() => {
     return reqList.filter((r) => {
+      if (filterDepartment && departmentByEmployee.get(r.employeeId) !== filterDepartment)
+        return false;
       if (search && !r.employeeName.toLowerCase().includes(search.toLowerCase())) return false;
       if (filterLeaveType && r.leaveTypeId !== filterLeaveType) return false;
       if (filterFrom && r.createdAt.slice(0, 10) < filterFrom) return false;
       return true;
     });
-  }, [reqList, search, filterLeaveType, filterFrom]);
+  }, [reqList, search, filterLeaveType, filterDepartment, departmentByEmployee, filterFrom]);
 
   const PAGE_SIZE = 10;
   const reqTotalPages = Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE));
@@ -141,6 +153,56 @@ export function LeaveRequestsTab({ tenantSlug, canReview }: Props) {
     },
   ];
 
+  // Shared by the table and the calendar so both views have the same toolbar.
+  const toolbarProps = {
+    searchPlaceholder: 'Search by employee name…',
+    searchValue: search,
+    onSearch: (q: string) => {
+      setSearch(q);
+      setReqPage(1);
+    },
+    extraFilters: (
+      <>
+        <div className="w-44">
+          <SearchSelect
+            placeholder="All leave types"
+            size="sm"
+            options={[
+              { value: '', label: 'All leave types' },
+              ...leaveTypes.map((t) => ({ value: t.id, label: t.name })),
+            ]}
+            value={filterLeaveType}
+            onChange={(v) => {
+              setFilterLeaveType(v);
+              setReqPage(1);
+            }}
+          />
+        </div>
+        <div className="w-44">
+          <SearchSelect
+            placeholder="All departments"
+            size="sm"
+            options={[
+              { value: '', label: 'All departments' },
+              ...departments.map((d) => ({ value: d.id, label: d.name })),
+            ]}
+            value={filterDepartment}
+            onChange={(v) => {
+              setFilterDepartment(v);
+              setReqPage(1);
+            }}
+          />
+        </div>
+      </>
+    ),
+    toolbarTrailing: (
+      <ViewModeToggle value={viewMode} onChange={setViewMode} alternate="calendar" />
+    ),
+    actionButton: canReview
+      ? { label: 'Request for Employee', onClick: () => setRecordOpen(true) }
+      : undefined,
+  };
+
   return (
     <>
       <div className="flex flex-col gap-4">
@@ -169,62 +231,36 @@ export function LeaveRequestsTab({ tenantSlug, canReview }: Props) {
           />
         </div>
 
-        <DataTable
-          columns={columns}
-          data={pagedRequests}
-          isLoading={reqLoading}
-          searchPlaceholder="Search by employee name…"
-          searchValue={search}
-          onSearch={(q) => {
-            setSearch(q);
-            setReqPage(1);
-          }}
-          extraFilters={
-            <>
-              <div className="w-44">
-                <SearchSelect
-                  placeholder="All leave types"
-                  size="sm"
-                  options={[
-                    { value: '', label: 'All leave types' },
-                    ...leaveTypes.map((t) => ({ value: t.id, label: t.name })),
-                  ]}
-                  value={filterLeaveType}
-                  onChange={(v) => {
-                    setFilterLeaveType(v);
-                    setReqPage(1);
-                  }}
-                />
-              </div>
-              <div className="w-44">
-                <SearchSelect
-                  placeholder="All departments"
-                  size="sm"
-                  options={[
-                    { value: '', label: 'All departments' },
-                    ...departments.map((d) => ({ value: d.id, label: d.name })),
-                  ]}
-                  value={filterDepartment}
-                  onChange={(v) => {
-                    setFilterDepartment(v);
-                    setReqPage(1);
-                  }}
-                />
-              </div>
-            </>
-          }
-          actionButton={
-            canReview
-              ? { label: 'Request for Employee', onClick: () => setRecordOpen(true) }
-              : undefined
-          }
-          emptyMessage="No leave requests found"
-          currentPage={reqPage}
-          totalPages={reqTotalPages}
-          onPageChange={setReqPage}
-          onRowClick={(row) => handleRequestOpen(row)}
-          noInternalScroll
-        />
+        {viewMode === 'calendar' ? (
+          // The calendar is the grid's one full-width item, so it keeps the same toolbar.
+          <DataCardGrid
+            {...toolbarProps}
+            data={[{ id: 'calendar' }]}
+            gridClassName="grid grid-cols-1"
+            isLoading={reqLoading}
+            skeletonCount={1}
+            renderSkeleton={() => <div className="h-96 rounded-2xl bg-gray-200 animate-pulse" />}
+            renderCard={() => (
+              <LeaveCalendar requests={filteredRequests} onOpenRequest={handleRequestOpen} />
+            )}
+            currentPage={1}
+            totalPages={0}
+            onPageChange={setReqPage}
+          />
+        ) : (
+          <DataTable
+            {...toolbarProps}
+            columns={columns}
+            data={pagedRequests}
+            isLoading={reqLoading}
+            emptyMessage="No leave requests found"
+            currentPage={reqPage}
+            totalPages={reqTotalPages}
+            onPageChange={setReqPage}
+            onRowClick={(row) => handleRequestOpen(row)}
+            noInternalScroll
+          />
+        )}
       </div>
 
       {canReview && (

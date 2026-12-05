@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
+import { StatusBadge } from '@/components/molecules/shared/StatusBadge';
 import { useParams } from 'next/navigation';
 import { useLoadingRouter as useRouter } from '@/hooks/useLoadingRouter';
 import { formatDate } from '@/lib/formatters';
 import { Column, DataTable } from '../../shared/DataTable';
-import { cn } from '@/lib/utils';
 import { useGoalCycles } from '@/hooks/hr/useGoalAppraisals';
 import type { GoalCycle } from '@/types/appraisal';
 
@@ -15,15 +15,6 @@ interface Props {
 }
 
 type CycleStatus = 'In Progress' | 'Completed' | 'Upcoming' | 'Expired' | 'Cancelled' | 'Closed';
-
-const CYCLE_STATUS_STYLES: Record<CycleStatus, { dot: string; text: string }> = {
-  'In Progress': { dot: 'bg-blue-500', text: 'text-blue-600' },
-  Completed: { dot: 'bg-green-500', text: 'text-green-600' },
-  Closed: { dot: 'bg-gray-500', text: 'text-gray-600' },
-  Upcoming: { dot: 'bg-gray-400', text: 'text-gray-500' },
-  Expired: { dot: 'bg-red-400', text: 'text-red-500' },
-  Cancelled: { dot: 'bg-red-300', text: 'text-red-400' },
-};
 
 const PAGE_SIZE = 10;
 
@@ -100,15 +91,7 @@ export function HRAppraisalsTable({ search, onSearch, page, onPageChange }: Prop
       key: 'status',
       label: 'Status',
       width: '150px',
-      render: (r) => {
-        const s = CYCLE_STATUS_STYLES[r.status];
-        return (
-          <span className={cn('inline-flex items-center gap-1.5 text-sm font-medium', s.text)}>
-            <span className={cn('w-2 h-2 rounded-full shrink-0', s.dot)} />
-            {r.status}
-          </span>
-        );
-      },
+      render: (r) => <StatusBadge status={r.status.replace(' ', '')} />,
     },
   ];
 

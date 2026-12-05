@@ -4,6 +4,7 @@ import { useState, useMemo } from 'react';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
 import { Badge } from '@/components/atoms/Badge';
 import { Button } from '@/components/atoms/Button';
+import { TableButton } from '@/components/atoms/TableButton';
 import { Modal } from '@/components/organisms/shared/Modal';
 import { SuccessModal } from '@/components/organisms/shared/SuccessModal';
 import {
@@ -114,6 +115,13 @@ export function DepartmentsTable() {
     });
   };
 
+  const viewDepartment = (id: string) =>
+    router.push(`/${params.tenantSlug}/hr/hrmanagement/departments/${id}`);
+
+  // With nothing but viewing allowed, View Department shows on the row; otherwise it sits in
+  // the row menu with the other actions.
+  const viewOnly = !canUpdate && !canDelete;
+
   const columns: Column<Department>[] = [
     {
       key: 'name',
@@ -160,6 +168,19 @@ export function DepartmentsTable() {
     },
   ];
 
+  if (viewOnly) {
+    columns.push({
+      key: 'view',
+      label: '',
+      width: '160px',
+      render: (row) => (
+        <div onClick={(e) => e.stopPropagation()}>
+          <TableButton onClick={() => viewDepartment(row.id)}>View Department</TableButton>
+        </div>
+      ),
+    });
+  }
+
   return (
     <div className="flex flex-col">
       <DataTable
@@ -175,29 +196,27 @@ export function DepartmentsTable() {
         {...(canCreate && {
           actionButton: { label: 'New Department', onClick: () => setCreateOpen(true) },
         })}
-        onRowClick={(row) =>
-          router.push(`/${params.tenantSlug}/hr/hrmanagement/departments/${row.id}`)
-        }
-        rowActions={(row) => [
-          {
-            label: 'View Department',
-            onClick: () =>
-              router.push(`/${params.tenantSlug}/hr/hrmanagement/departments/${row.id}`),
-          },
-          ...(canUpdate
-            ? [
-                { label: 'Edit Department', onClick: () => setEditTarget(row) },
-                { label: 'Add Members', onClick: () => setMembersTarget(row) },
-                {
-                  label: row.isActive ? 'Deactivate' : 'Activate',
-                  onClick: () => setToggleActiveTarget(row),
-                },
+        onRowClick={(row) => viewDepartment(row.id)}
+        rowActions={
+          viewOnly
+            ? undefined
+            : (row) => [
+                { label: 'View Department', onClick: () => viewDepartment(row.id) },
+                ...(canUpdate
+                  ? [
+                      { label: 'Edit Department', onClick: () => setEditTarget(row) },
+                      { label: 'Add Members', onClick: () => setMembersTarget(row) },
+                      {
+                        label: row.isActive ? 'Deactivate' : 'Activate',
+                        onClick: () => setToggleActiveTarget(row),
+                      },
+                    ]
+                  : []),
+                ...(canDelete
+                  ? [{ label: 'Delete', onClick: () => setDeleteTarget(row), danger: true }]
+                  : []),
               ]
-            : []),
-          ...(canDelete
-            ? [{ label: 'Delete', onClick: () => setDeleteTarget(row), danger: true }]
-            : []),
-        ]}
+        }
         emptyMessage="No departments found"
         currentPage={page}
         totalPages={totalPages}

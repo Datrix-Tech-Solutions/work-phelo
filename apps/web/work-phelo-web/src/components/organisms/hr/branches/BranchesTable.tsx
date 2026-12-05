@@ -6,6 +6,7 @@ import { useLoadingRouter as useRouter } from '@/hooks/useLoadingRouter';
 import { MapPin } from 'lucide-react';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
 import { Button } from '@/components/atoms/Button';
+import { TableButton } from '@/components/atoms/TableButton';
 import { Modal } from '@/components/organisms/shared/Modal';
 import { BranchStatus, HeadOfficeTag } from '@/components/molecules/hr/branches/BranchStatus';
 import { useToast } from '@/hooks/useToast';
@@ -65,6 +66,13 @@ export function BranchesTable() {
 
   const { mutate: deleteBranch, isPending: isDeleting } = useDeleteBranch();
   const { mutate: updateBranch, isPending: isTogglingActive } = useUpdateBranch();
+
+  const viewBranch = (id: string) =>
+    router.push(`/${params.tenantSlug}/hr/hrmanagement/branches/${id}`);
+
+  // With nothing but viewing allowed, View Branch shows on the row; otherwise it sits in the
+  // row menu with the other actions.
+  const viewOnly = !canUpdate && !canDelete;
 
   const columns: Column<Branch>[] = [
     {
@@ -126,6 +134,19 @@ export function BranchesTable() {
     },
   ];
 
+  if (viewOnly) {
+    columns.push({
+      key: 'view',
+      label: '',
+      width: '130px',
+      render: (row) => (
+        <div onClick={(e) => e.stopPropagation()}>
+          <TableButton onClick={() => viewBranch(row.id)}>View Branch</TableButton>
+        </div>
+      ),
+    });
+  }
+
   const confirmDelete = () => {
     if (!deleteTarget) return;
     deleteBranch(deleteTarget.id, {
@@ -151,34 +172,33 @@ export function BranchesTable() {
         {...(canCreate && {
           actionButton: { label: 'New Branch', onClick: () => setCreateOpen(true) },
         })}
-        onRowClick={(row) =>
-          router.push(`/${params.tenantSlug}/hr/hrmanagement/branches/${row.id}`)
+        onRowClick={(row) => viewBranch(row.id)}
+        rowActions={
+          viewOnly
+            ? undefined
+            : (row) => [
+                { label: 'View Branch', onClick: () => viewBranch(row.id) },
+                ...(canUpdate
+                  ? [
+                      { label: 'Edit Branch', onClick: () => setEditTarget(row) },
+                      { label: 'Add Members', onClick: () => setMembersTarget(row) },
+                      {
+                        label: row.isActive ? 'Deactivate' : 'Activate',
+                        onClick: () => setToggleActiveTarget(row),
+                      },
+                    ]
+                  : []),
+                ...(canDelete
+                  ? [
+                      {
+                        label: 'Delete Branch',
+                        danger: true,
+                        onClick: () => setDeleteTarget(row),
+                      },
+                    ]
+                  : []),
+              ]
         }
-        rowActions={(row) => [
-          {
-            label: 'View Branch',
-            onClick: () => router.push(`/${params.tenantSlug}/hr/hrmanagement/branches/${row.id}`),
-          },
-          ...(canUpdate
-            ? [
-                { label: 'Edit Branch', onClick: () => setEditTarget(row) },
-                { label: 'Add Members', onClick: () => setMembersTarget(row) },
-                {
-                  label: row.isActive ? 'Deactivate' : 'Activate',
-                  onClick: () => setToggleActiveTarget(row),
-                },
-              ]
-            : []),
-          ...(canDelete
-            ? [
-                {
-                  label: 'Delete Branch',
-                  danger: true,
-                  onClick: () => setDeleteTarget(row),
-                },
-              ]
-            : []),
-        ]}
         emptyMessage="No branches found"
         currentPage={page}
         totalPages={totalPages}

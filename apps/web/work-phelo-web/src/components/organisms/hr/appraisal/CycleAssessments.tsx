@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusBadge } from '@/components/molecules/shared/StatusBadge';
 import { useRatingThresholds } from '@/hooks/hr/useRatingThresholds';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -17,8 +18,6 @@ import { formatDate } from '@/lib/formatters';
 import { pageContent } from '@/lib/layout';
 import {
   RATINGS,
-  STATUS_LABELS,
-  STATUS_STYLES,
   managerScorePct,
   overallScore,
   ratingForScore,
@@ -31,13 +30,7 @@ import type { Assessment } from '@/types/appraisal';
 type Tab = 'overview' | 'results';
 
 export function StatusLabel({ status }: { status: Assessment['status'] }) {
-  const s = STATUS_STYLES[status];
-  return (
-    <span className={cn('inline-flex items-center gap-1.5 text-sm font-medium', s.text)}>
-      <span className={cn('w-2 h-2 rounded-full shrink-0', s.dot)} />
-      {STATUS_LABELS[status]}
-    </span>
-  );
+  return <StatusBadge status={status} />;
 }
 
 const pct = (value: number | null) => (value === null ? '—' : `${value}%`);

@@ -56,8 +56,8 @@ export function SetGoalObjectivePanel({
     <SidePanel
       isOpen={isOpen}
       onClose={onClose}
-      title="Create objectives"
-      description={`For employees on "${goalName}". Each objective goes to the people you pick under it.`}
+      title="Create KPIs"
+      description={`For employees on "${goalName}". Each KPI goes to the people you pick under it.`}
       footer={
         <div className="flex justify-end gap-3">
           <Button variant="secondary" onClick={onClose}>
@@ -65,8 +65,8 @@ export function SetGoalObjectivePanel({
           </Button>
           <Button isLoading={saving} loadingText="Saving..." disabled={!canSave} onClick={save}>
             {drafts.length === 1 && assignments.length <= 1
-              ? 'Add objective'
-              : `Add ${drafts.length} objectives (${assignments.length} assignments)`}
+              ? 'Add KPI'
+              : `Add ${drafts.length} KPIs (${assignments.length} assignments)`}
           </Button>
         </div>
       }

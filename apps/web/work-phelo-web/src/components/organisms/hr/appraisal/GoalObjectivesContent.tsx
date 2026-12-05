@@ -82,7 +82,7 @@ function GoalObjectives({ goal, employees }: { goal: Goal; employees: Employee[]
                 setPanelOpen(true);
               }}
             >
-              <Plus className="w-4 h-4" /> Set objective
+              <Plus className="w-4 h-4" /> Set KPI
             </Button>
           )}
         </div>
@@ -119,7 +119,7 @@ function GoalObjectives({ goal, employees }: { goal: Goal; employees: Employee[]
                       </span>
                       <span
                         className="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium tabular-nums text-gray-600"
-                        title="Objectives under this goal"
+                        title="KPIs under this goal"
                       >
                         {countOf(e.id)}
                       </span>
@@ -136,14 +136,14 @@ function GoalObjectives({ goal, employees }: { goal: Goal; employees: Employee[]
             <div className="flex items-center justify-between gap-3">
               <h3 className="text-sm font-semibold text-gray-900">
                 {selected
-                  ? `${selected.firstName} ${selected.lastName}'s objectives`
+                  ? `${selected.firstName} ${selected.lastName}'s KPIs`
                   : 'Select an employee'}
               </h3>
             </div>
 
             {underGoal.length === 0 ? (
               <p className="py-10 text-center text-sm text-gray-400">
-                No objectives under this goal yet.
+                No KPIs under this goal yet.
               </p>
             ) : (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-4 items-start">

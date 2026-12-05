@@ -109,7 +109,7 @@ export function AssessmentForm({
 
       {objectiveCount === 0 ? (
         <div className={cardClass('p-8 text-center text-sm text-gray-400')}>
-          No objectives have been added under this cycle&apos;s goals yet.
+          No KPIs have been added under this cycle&apos;s goals yet.
         </div>
       ) : (
         entries.map(({ goal, objectives }) => (

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { DataTable, type Column } from '@/components/organisms/shared/DataTable';
+import { TableButton } from '@/components/atoms/TableButton';
 import { ConfirmModal } from '@/components/organisms/hr/payroll/pay-components/ConfirmModal';
 import { useAllEmployees } from '@/hooks/hr/useEmployees';
 import { useToast } from '@/hooks/useToast';
@@ -42,21 +43,25 @@ export function GoalsContent() {
     {
       key: 'name',
       label: 'Goal',
+      width: 'minmax(150px, 1fr)',
       render: (g) => <span className="font-medium text-gray-900">{g.name}</span>,
     },
     {
       key: 'self',
       label: 'Self assessment',
+      width: '150px',
       render: (g) => <span className="tabular-nums">{g.selfAssessmentWeight}%</span>,
     },
     {
       key: 'manager',
       label: 'Manager assessment',
+      width: '150px',
       render: (g) => <span className="tabular-nums">{g.managerAssessmentWeight}%</span>,
     },
     {
       key: 'employees',
       label: 'Employees',
+      width: '100px',
       render: (g) => (
         <span className="tabular-nums">
           {
@@ -64,6 +69,39 @@ export function GoalsContent() {
               .length
           }
         </span>
+      ),
+    },
+    {
+      key: 'actions',
+      label: 'Actions',
+      width: '260px',
+      render: (g) => (
+        <div className="flex items-center gap-3.5" onClick={(e) => e.stopPropagation()}>
+          {canCreateObjectives && (
+            <TableButton
+              onClick={() =>
+                g.employeeIds.length === 0
+                  ? toast.error('Add employees to this goal first')
+                  : setObjectivesFor((prev) => ({ goal: g, key: (prev?.key ?? 0) + 1 }))
+              }
+            >
+              Create KPIs
+            </TableButton>
+          )}
+          <TableButton variant="blue" onClick={() => setModal({ goal: g })}>
+            Edit
+          </TableButton>
+          <TableButton
+            variant="red"
+            onClick={() =>
+              g.inCycle
+                ? toast.error('This goal is part of a cycle and cannot be deleted')
+                : setDeleting(g)
+            }
+          >
+            Delete
+          </TableButton>
+        </div>
       ),
     },
   ];
@@ -96,33 +134,7 @@ export function GoalsContent() {
         searchValue={search}
         onSearch={setSearch}
         actionButton={{ label: 'Create goal', onClick: () => setModal({}) }}
-        onRowClick={(g) => setModal({ goal: g })}
-        rowActions={(g) => [
-          {
-            label: 'View objectives',
-            onClick: () => router.push(`/${tenantSlug}/hr/appraisal/settings/goals/${g.id}`),
-          },
-          ...(canCreateObjectives
-            ? [
-                {
-                  label: 'Create objectives',
-                  onClick: () =>
-                    g.employeeIds.length === 0
-                      ? toast.error('Add employees to this goal first')
-                      : setObjectivesFor((prev) => ({ goal: g, key: (prev?.key ?? 0) + 1 })),
-                },
-              ]
-            : []),
-          { label: 'Edit', onClick: () => setModal({ goal: g }) },
-          {
-            label: 'Delete',
-            onClick: () =>
-              g.inCycle
-                ? toast.error('This goal is part of a cycle and cannot be deleted')
-                : setDeleting(g),
-            danger: true,
-          },
-        ]}
+        onRowClick={(g) => router.push(`/${tenantSlug}/hr/appraisal/settings/goals/${g.id}`)}
         emptyMessage="No goals yet. Create one to choose who it applies to."
         currentPage={1}
         totalPages={1}
@@ -157,7 +169,7 @@ export function GoalsContent() {
       <ConfirmModal
         isOpen={deleting !== null}
         title="Delete goal"
-        description={`Delete "${deleting?.name ?? ''}"? Objectives written under it are kept but no longer belong to a goal.`}
+        description={`Delete "${deleting?.name ?? ''}"? KPIs written under it are kept but no longer belong to a goal.`}
         confirmLabel="Delete"
         danger
         onCancel={() => setDeleting(null)}

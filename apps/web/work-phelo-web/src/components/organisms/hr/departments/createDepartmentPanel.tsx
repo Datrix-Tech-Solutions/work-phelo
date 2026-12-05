@@ -2,7 +2,7 @@
 
 import { useCallback } from 'react';
 import { useForm } from 'react-hook-form';
-import { SidePanel } from '@/components/organisms/shared/SidePanel';
+import { Modal } from '@/components/organisms/shared/Modal';
 import { Button } from '@/components/atoms/Button';
 import {
   DepartmentFormFields,
@@ -53,13 +53,13 @@ function CreateDepartmentForm({
   };
 
   return (
-    <SidePanel
+    <Modal
       isOpen={isOpen}
       onClose={handleClose}
       title="New Department"
       description="Add a new department to your organisation."
       footer={
-        <div className="flex justify-end gap-3">
+        <>
           <Button variant="outline" onClick={handleClose}>
             Cancel
           </Button>
@@ -70,11 +70,13 @@ function CreateDepartmentForm({
           >
             Create Department
           </Button>
-        </div>
+        </>
       }
     >
-      <DepartmentFormFields form={form} employees={employees} branches={branches} />
-    </SidePanel>
+      <div className="flex flex-col gap-4 mt-4">
+        <DepartmentFormFields form={form} employees={employees} branches={branches} />
+      </div>
+    </Modal>
   );
 }
 

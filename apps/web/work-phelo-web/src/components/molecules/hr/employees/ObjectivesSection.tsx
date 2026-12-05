@@ -42,16 +42,16 @@ export function ObjectivesSection({ employeeId, projects }: Props) {
   return (
     <div className="flex flex-col gap-4">
       <div className={cardClass('px-4 py-2 flex items-center justify-between gap-3')}>
-        <h3 className="text-sm font-semibold text-gray-900">Objectives</h3>
+        <h3 className="text-sm font-semibold text-gray-900">KPIs</h3>
         {canAdd && (
           <Button onClick={() => setPanelOpen(true)}>
-            <Plus className="w-4 h-4" /> Add objective
+            <Plus className="w-4 h-4" /> Add KPI
           </Button>
         )}
       </div>
 
       {objectives.length === 0 ? (
-        <div className={cardClass('p-8 text-center text-sm text-gray-400')}>No objectives yet.</div>
+        <div className={cardClass('p-8 text-center text-sm text-gray-400')}>No KPIs yet.</div>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(18rem,22rem))] gap-4 items-start">
           {objectives.map((o) => (
