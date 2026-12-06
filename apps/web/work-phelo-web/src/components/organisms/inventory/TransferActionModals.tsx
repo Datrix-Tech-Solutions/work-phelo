@@ -3,7 +3,7 @@
 import { Modal } from '@/components/organisms/shared/Modal';
 import { Button } from '@/components/atoms/Button';
 import { RejectModal } from '@/components/organisms/inventory/RejectModal';
-import { useTransfers, type Transfer } from '@/hooks/inventory/useTransfers';
+import { linePending, useTransfers, type Transfer } from '@/hooks/inventory/useTransfers';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
 
@@ -39,15 +39,25 @@ export function RejectTransferModal({ transfer, onClose }: TransferModalProps) {
   );
 }
 
-/** Confirms, then cancels, a transfer still waiting for approval. */
+/**
+ * Confirms, then cancels, a transfer: one still waiting for approval, or an approved one with
+ * nothing received yet, whose stock in transit goes back to the source.
+ */
 export function CancelTransferModal({ transfer, onClose }: TransferModalProps) {
   const toast = useToast();
-  const { cancelTransfer, isCancelling } = useTransfers();
+  const { cancelTransfer, isCancelling, cancelInTransit, isCancellingInTransit } = useTransfers();
+  const inTransit = !!transfer && transfer.status !== 'PENDING_APPROVAL';
+  const returning = (transfer?.lines ?? []).reduce((n, l) => n + linePending(l), 0);
   const confirm = async () => {
     if (!transfer) return;
     try {
-      await cancelTransfer(transfer.id);
-      toast.success('Transfer cancelled');
+      if (inTransit) await cancelInTransit(transfer.id);
+      else await cancelTransfer(transfer.id);
+      toast.success(
+        inTransit
+          ? 'Transfer cancelled and the stock returned to the source'
+          : 'Transfer cancelled',
+      );
       onClose();
     } catch (err) {
       toast.error(extractError(err, 'Could not cancel the transfer'));
@@ -58,7 +68,11 @@ export function CancelTransferModal({ transfer, onClose }: TransferModalProps) {
       isOpen={transfer !== null}
       onClose={onClose}
       title="Cancel Transfer"
-      description={`Cancel ${transfer?.reference ?? 'this transfer'}? No stock has moved yet, so stock is not affected. This cannot be undone.`}
+      description={
+        inTransit
+          ? `Cancel ${transfer?.reference}? The ${returning.toLocaleString(undefined, { maximumFractionDigits: 4 })} units in transit go back to ${transfer?.sourceName}, into the batches they came from. This cannot be undone.`
+          : `Cancel ${transfer?.reference ?? 'this transfer'}? No stock has moved yet, so stock is not affected. This cannot be undone.`
+      }
       footer={
         <div className="flex justify-end gap-3">
           <Button variant="outline" onClick={onClose}>
@@ -66,7 +80,7 @@ export function CancelTransferModal({ transfer, onClose }: TransferModalProps) {
           </Button>
           <Button
             variant="danger"
-            isLoading={isCancelling}
+            isLoading={isCancelling || isCancellingInTransit}
             loadingText="Cancelling..."
             onClick={confirm}
           >

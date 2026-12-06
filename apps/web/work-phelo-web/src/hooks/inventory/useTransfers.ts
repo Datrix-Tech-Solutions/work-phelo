@@ -78,6 +78,9 @@ export const canApproveTransfer = (t: Transfer) => t.status === 'PENDING_APPROVA
 export const canReceiveTransfer = (t: Transfer) =>
   ['IN_TRANSIT', 'PARTIALLY_RECEIVED'].includes(t.status) && transferPending(t) > 0;
 export const canCancelTransfer = (t: Transfer) => t.status === 'PENDING_APPROVAL';
+/** An approved transfer with nothing received yet can still be pulled back to the source. */
+export const canCancelInTransit = (t: Transfer) =>
+  t.status === 'IN_TRANSIT' && t.lines.every((l) => lineSettled(l) === 0);
 export const canCloseTransfer = (t: Transfer) =>
   t.status === 'PARTIALLY_RECEIVED' && transferPending(t) === 0;
 
@@ -244,6 +247,11 @@ export function useTransfers() {
     mutationFn: (id: string) => inventoryApi.post<ApiTransfer>(`/transfers/${id}/cancel`, {}),
     onSettled: refresh,
   });
+  const cancelInTransit = useMutation({
+    mutationFn: (id: string) =>
+      inventoryApi.post<ApiTransfer>(`/transfers/${id}/cancel-in-transit`, {}),
+    onSettled: refreshStock,
+  });
   const close = useMutation({
     mutationFn: (id: string) => inventoryApi.post<ApiTransfer>(`/transfers/${id}/close`, {}),
     onSettled: refresh,
@@ -264,6 +272,8 @@ export function useTransfers() {
     isReceiving: receive.isPending,
     cancelTransfer: cancel.mutateAsync,
     isCancelling: cancel.isPending,
+    cancelInTransit: cancelInTransit.mutateAsync,
+    isCancellingInTransit: cancelInTransit.isPending,
     closeTransfer: close.mutateAsync,
     isClosing: close.isPending,
   };

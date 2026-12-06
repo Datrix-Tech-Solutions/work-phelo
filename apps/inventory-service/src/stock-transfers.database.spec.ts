@@ -86,6 +86,11 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
 
     const done = await receive(transfer.id, [{ lineId, receivedQuantity: '20' }]);
     expect(done.status).toBe('RECEIVED');
+    const inRefs = (await service.movements(tenant))
+      .filter((r) => r.type === 'TRANSFER_IN')
+      .map((r) => r.reference)
+      .sort();
+    expect(inRefs).toEqual([`${transfer.reference}-IN-1`, `${transfer.reference}-IN-2`]);
     expect(await stock(widget, source)).toBe('40');
     expect(await stock(widget, destination)).toBe('60');
   });
@@ -159,6 +164,15 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
     ]);
     expect(adjustments.every((r) => r.locationId === destination)).toBe(true);
     expect(adjustments.every((r) => r.stockTransferId === transfer.id)).toBe(true);
+    // One reference per step, all under the transfer's own: -OUT, -IN-1, -DMG-1, -LOSS-1.
+    const ref = transfer.reference;
+    expect(
+      rows.filter((r) => r.type === 'TRANSFER_OUT').every((r) => r.reference === `${ref}-OUT`),
+    ).toBe(true);
+    expect(
+      rows.filter((r) => r.type === 'TRANSFER_IN').every((r) => r.reference === `${ref}-IN-1`),
+    ).toBe(true);
+    expect(adjustments.map((r) => r.reference).sort()).toEqual([`${ref}-DMG-1`, `${ref}-LOSS-1`]);
     // Everything that left the source also came in at the destination before the write-off.
     const inRows = rows.filter((r) => r.type === 'TRANSFER_IN');
     expect(inRows.reduce((s, r) => s + Number(r.quantity), 0)).toBe(100);
@@ -241,6 +255,42 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
     await expect(service.reverseMovement(tenant, 'user-a', row.id)).rejects.toThrow(
       'from the order',
     );
+  });
+
+  it('cancels in transit: stock, batches and variants go back to the source', async () => {
+    await stockIn(milk, '10', { lotNumber: 'B1', expiryDate: '2026-12-01' });
+    await stockIn(milk, '10', { lotNumber: 'B2', expiryDate: '2027-01-01' });
+    const transfer = await approved([{ itemId: milk, quantity: '15' }]);
+    expect(await stock(milk, source)).toBe('5');
+    const cancelled = await service.cancelInTransitTransfer(tenant, 'user-b', transfer.id);
+    expect(cancelled.status).toBe('CANCELLED');
+    expect(await stock(milk, source)).toBe('20');
+    expect(await stock(milk, destination)).toBe('0');
+    const lots = await prisma.stockLot.findMany({
+      where: { tenantId: tenant, itemId: milk, locationId: source },
+      orderBy: { lotNumber: 'asc' },
+    });
+    expect(lots.map((l) => [l.lotNumber, l.remainingQuantity.toString()])).toEqual([
+      ['B1', '10'],
+      ['B2', '10'],
+    ]);
+    const back = (await service.movements(tenant)).filter(
+      (r) => r.reference === `${transfer.reference}-RTN`,
+    );
+    expect(back.reduce((n, r) => n + Number(r.quantity), 0)).toBe(15);
+    await expect(service.cancelInTransitTransfer(tenant, 'user-b', transfer.id)).rejects.toThrow(
+      'in transit can be cancelled',
+    );
+  });
+
+  it('will not cancel in transit once part has been received', async () => {
+    await stockIn(widget, '100');
+    const transfer = await approved([{ itemId: widget, quantity: '100' }]);
+    await receive(transfer.id, [{ lineId: transfer.lines[0].id, receivedQuantity: '40' }]);
+    await expect(service.cancelInTransitTransfer(tenant, 'user-b', transfer.id)).rejects.toThrow(
+      'can no longer be cancelled',
+    );
+    expect(await stock(widget, source)).toBe('0');
   });
 
   it('does not let two approvals send the same stock', async () => {
