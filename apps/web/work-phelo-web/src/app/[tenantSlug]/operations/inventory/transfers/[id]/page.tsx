@@ -9,6 +9,7 @@ import { CollapsibleOverview } from '@/components/atoms/CollapsibleOverview';
 import { DetailField } from '@/components/atoms/DetailField';
 import { DataTable, type Column } from '@/components/organisms/shared/DataTable';
 import { ReceiveTransferPanel } from '@/components/organisms/inventory/ReceiveTransferPanel';
+import { TransferOrderPanel } from '@/components/organisms/inventory/TransferOrderPanel';
 import { TransferTimeline } from '@/components/organisms/inventory/TransferTimeline';
 import {
   CancelTransferModal,
@@ -23,6 +24,7 @@ import {
   TRANSFER_STATUS_BADGE,
   canApproveTransfer,
   canCancelTransfer,
+  canEditTransfer,
   canCloseTransfer,
   canReceiveTransfer,
   linePending,
@@ -49,6 +51,7 @@ export default function TransferDetailsPage({
   const toast = useToast();
   const userName = useUserNames();
   const canApprove = useCanApprove('TRANSFER');
+  const [editOpen, setEditOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
@@ -183,6 +186,11 @@ export default function TransferDetailsPage({
                 Close Transfer
               </Button>
             )}
+            {canEditTransfer(transfer) && (
+              <Button size="xs" variant="outline" onClick={() => setEditOpen(true)}>
+                Edit Transfer
+              </Button>
+            )}
             {canCancelTransfer(transfer) && (
               <Button size="xs" variant="danger" onClick={() => setCancelOpen(true)}>
                 Cancel Transfer
@@ -246,6 +254,12 @@ export default function TransferDetailsPage({
       <RejectTransferModal
         transfer={rejectOpen ? transfer : null}
         onClose={() => setRejectOpen(false)}
+      />
+      <TransferOrderPanel
+        key={`edit-${transfer.id}-${editOpen}`}
+        isOpen={editOpen}
+        transfer={transfer}
+        onClose={() => setEditOpen(false)}
       />
       <CancelTransferModal
         transfer={cancelOpen ? transfer : null}

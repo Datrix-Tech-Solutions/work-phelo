@@ -11,6 +11,12 @@ const setup = (status: string, lines: Record<string, unknown>[] = []) => {
     .mockImplementation(({ data }: { data: object }) => ({ id: 't1', ...data }));
   const tx = {
     $queryRaw: jest.fn().mockResolvedValue([]),
+    inventoryItem: {
+      findMany: jest.fn().mockResolvedValue([{ id: 'i1', name: 'Widget', status: 'ACTIVE' }]),
+    },
+    stockBalance: { findMany: jest.fn().mockResolvedValue([]) },
+    variantBalance: { findMany: jest.fn().mockResolvedValue([]) },
+    stockTransferLine: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     stockTransfer: {
       findFirst: jest.fn().mockResolvedValue({
         id: 't1',
@@ -27,6 +33,7 @@ const setup = (status: string, lines: Record<string, unknown>[] = []) => {
         { id: 'a', status: 'ACTIVE' },
         { id: 'b', status: 'ACTIVE' },
       ]),
+      findFirst: jest.fn().mockResolvedValue({ name: 'Main Store' }),
     },
   };
   const prisma = { $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) };
@@ -56,8 +63,18 @@ describe('InventoryService transfer orders - payload', () => {
           { id: 'a', status: 'ACTIVE' },
           { id: 'b', status: 'ACTIVE' },
         ]),
+        findFirst: jest.fn().mockResolvedValue({ name: 'Main Store' }),
       },
-      inventoryItem: { findMany: jest.fn().mockResolvedValue([{ status: 'ACTIVE' }]) },
+      inventoryItem: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'i1', name: 'Widget', status: 'ACTIVE' }]),
+      },
+      stockBalance: { findMany: jest.fn().mockResolvedValue([{ itemId: 'i1', quantity: D(40) }]) },
+      variantBalance: {
+        findMany: jest.fn().mockResolvedValue([
+          { itemId: 'i1', quantity: D(10), variant: { name: 'Red' } },
+          { itemId: 'i1', quantity: D(30), variant: { name: 'Blue' } },
+        ]),
+      },
       stockTransfer: { create },
     };
     const prisma = { $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) };
@@ -100,6 +117,93 @@ describe('InventoryService transfer orders - payload', () => {
       }),
     ).toThrow(/only appear once/);
   });
+});
+
+describe('InventoryService transfer orders - stock check by variant and editing', () => {
+  const place = (variant: string | null, quantity: string) => {
+    const create = jest.fn().mockResolvedValue({ id: 't1', lines: [] });
+    const base = setup('PENDING_APPROVAL', [line()]).tx;
+    const tx = {
+      ...base,
+      inventoryItem: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'i1', name: 'Widget', status: 'ACTIVE' }]),
+      },
+      stockBalance: { findMany: jest.fn().mockResolvedValue([{ itemId: 'i1', quantity: D(40) }]) },
+      variantBalance: {
+        findMany: jest.fn().mockResolvedValue([
+          { itemId: 'i1', quantity: D(10), variant: { name: 'Red' } },
+          { itemId: 'i1', quantity: D(30), variant: { name: 'Blue' } },
+        ]),
+      },
+      stockTransfer: { ...base.stockTransfer, create },
+    };
+    const prisma = { $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) };
+    const service = new InventoryService(prisma as unknown as PrismaService);
+    return {
+      create,
+      placed: service.createTransfer('t', 'u', {
+        transferDate: '2026-11-24',
+        sourceLocationId: 'a',
+        destinationLocationId: 'b',
+        lines: [{ itemId: 'i1', variant, quantity }],
+      }),
+    };
+  };
+
+  it('limits a variant line to that variant, not the item total of 40', async () => {
+    const { placed, create } = place('Red', '11');
+    await expect(placed).rejects.toThrow('Only 10 of Widget (Red) at Main Store');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('places a variant line within that variant', async () => {
+    const { placed } = place('Red', '10');
+    await expect(placed).resolves.toBeDefined();
+  });
+
+  it('keeps a line with no variant to stock no variant accounts for', async () => {
+    const { placed } = place(null, '5');
+    await expect(placed).rejects.toThrow(/without a variant.*choose a variant/);
+  });
+
+  it('edits a transfer waiting for approval, replacing its lines and re-checking stock', async () => {
+    const { service, update, tx } = setup('PENDING_APPROVAL', [line()]);
+    tx.stockBalance.findMany.mockResolvedValue([{ itemId: 'i1', quantity: D(40) }]);
+    await service.updateTransfer('t', 't1', {
+      transferDate: '2026-11-25',
+      sourceLocationId: 'a',
+      destinationLocationId: 'b',
+      lines: [{ itemId: 'i1', quantity: '30' }],
+    });
+    expect(tx.stockTransferLine.deleteMany).toHaveBeenCalled();
+    expect(update.mock.calls[0][0]).toMatchObject({
+      data: { reference: 'TRF-1', sourceLocationId: 'a' },
+    });
+    await expect(
+      service.updateTransfer('t', 't1', {
+        transferDate: '2026-11-25',
+        sourceLocationId: 'a',
+        destinationLocationId: 'b',
+        lines: [{ itemId: 'i1', quantity: '41' }],
+      }),
+    ).rejects.toThrow('Only 40 of Widget at Main Store');
+  });
+
+  it.each(['IN_TRANSIT', 'PARTIALLY_RECEIVED', 'RECEIVED', 'REJECTED', 'CANCELLED'])(
+    'cannot edit a %s transfer',
+    async (status) => {
+      const { service, update } = setup(status, [line()]);
+      await expect(
+        service.updateTransfer('t', 't1', {
+          transferDate: '2026-11-25',
+          sourceLocationId: 'a',
+          destinationLocationId: 'b',
+          lines: [{ itemId: 'i1', quantity: '1' }],
+        }),
+      ).rejects.toThrow(/waiting for approval/);
+      expect(update).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('InventoryService transfer orders - approval', () => {

@@ -8,6 +8,7 @@ import {
   RejectTransferModal,
 } from '@/components/organisms/inventory/TransferActionModals';
 import { ReceiveTransferPanel } from '@/components/organisms/inventory/ReceiveTransferPanel';
+import { TransferOrderPanel } from '@/components/organisms/inventory/TransferOrderPanel';
 import { TransfersTable } from '@/components/organisms/inventory/TransfersTable';
 import { useCanApprove } from '@/hooks/inventory/useApprovalAccess';
 import { useTransfers, type Transfer } from '@/hooks/inventory/useTransfers';
@@ -30,6 +31,7 @@ export function TransfersManager({ transfers, isLoading, actionButton }: Transfe
   const toast = useToast();
   const canApprove = useCanApprove('TRANSFER');
   const { approveTransfer } = useTransfers();
+  const [editId, setEditId] = useState<string | null>(null);
   const [receiveId, setReceiveId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Transfer | null>(null);
   const [closeTarget, setCloseTarget] = useState<Transfer | null>(null);
@@ -56,7 +58,14 @@ export function TransfersManager({ transfers, isLoading, actionButton }: Transfe
         onReceive={canApprove ? (t) => setReceiveId(t.id) : undefined}
         onCloseTransfer={canApprove ? setCloseTarget : undefined}
         onCancel={setCancelTarget}
+        onEdit={(t) => setEditId(t.id)}
         onRowClick={(t) => router.push(`/${tenantSlug}/operations/inventory/transfers/${t.id}`)}
+      />
+      <TransferOrderPanel
+        key={`edit-${editId ?? 'none'}`}
+        isOpen={editId !== null}
+        transfer={transfers.find((t) => t.id === editId) ?? null}
+        onClose={() => setEditId(null)}
       />
       <ReceiveTransferPanel
         key={`receive-${receiveTarget?.id ?? 'none'}`}

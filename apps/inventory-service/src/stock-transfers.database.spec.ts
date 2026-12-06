@@ -58,7 +58,7 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
       destinationLocationId: destination,
       lines,
     });
-  const approved = async (lines: { itemId: string; quantity: string }[]) => {
+  const approved = async (lines: { itemId: string; quantity: string; variant?: string }[]) => {
     const placed = await place(lines);
     return service.approveTransfer(tenant, 'user-b', placed.id);
   };
@@ -88,6 +88,44 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
     expect(done.status).toBe('RECEIVED');
     expect(await stock(widget, source)).toBe('40');
     expect(await stock(widget, destination)).toBe('60');
+  });
+
+  it('checks stock by variant when a transfer is placed, and lets a pending one be edited', async () => {
+    await stockIn(widget, '10', { variant: 'Red' });
+    await stockIn(widget, '30', { variant: 'Blue' });
+    // The item holds 40, but only 10 of it is Red.
+    await expect(place([{ itemId: widget, quantity: '11', variant: 'Red' }])).rejects.toThrow(
+      'Only 10 of Widget (Red)',
+    );
+    const placed = await place([{ itemId: widget, quantity: '10', variant: 'Red' }]);
+    // Blue stock leaves, so the Red line is still good, but change it to Blue and shrink it.
+    const edited = await service.updateTransfer(tenant, placed.id, {
+      transferDate: '2026-11-25',
+      sourceLocationId: source,
+      destinationLocationId: destination,
+      lines: [{ itemId: widget, quantity: '20', variant: 'Blue' }],
+    });
+    expect(edited.status).toBe('PENDING_APPROVAL');
+    expect(edited.lines).toHaveLength(1);
+    expect(edited.lines[0]).toMatchObject({ variantName: 'Blue' });
+    await expect(
+      service.updateTransfer(tenant, placed.id, {
+        transferDate: '2026-11-25',
+        sourceLocationId: source,
+        destinationLocationId: destination,
+        lines: [{ itemId: widget, quantity: '31', variant: 'Blue' }],
+      }),
+    ).rejects.toThrow('Only 30 of Widget (Blue)');
+    const sent = await service.approveTransfer(tenant, 'user-b', placed.id);
+    expect(sent.status).toBe('IN_TRANSIT');
+    await expect(
+      service.updateTransfer(tenant, placed.id, {
+        transferDate: '2026-11-25',
+        sourceLocationId: source,
+        destinationLocationId: destination,
+        lines: [{ itemId: widget, quantity: '1', variant: 'Blue' }],
+      }),
+    ).rejects.toThrow('waiting for approval');
   });
 
   it('fails the approval, moving nothing, when the source holds too little', async () => {
