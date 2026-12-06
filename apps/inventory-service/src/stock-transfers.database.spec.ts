@@ -62,8 +62,6 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
     const placed = await place(lines);
     return service.approveTransfer(tenant, 'user-b', placed.id);
   };
-  const dispatch = (id: string, lines: object[]) =>
-    service.dispatchTransfer(tenant, 'user-b', id, { dispatchDate: '2026-11-24', lines } as never);
   const receive = (id: string, lines: object[]) =>
     service.receiveTransfer(tenant, 'user-c', id, { receiveDate: '2026-11-25', lines } as never);
   const stock = async (itemId: string, locationId: string) =>
@@ -71,54 +69,41 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
       await prisma.stockBalance.findFirst({ where: { tenantId: tenant, itemId, locationId } })
     )?.quantity.toString() ?? '0';
 
-  it('moves no stock until it is dispatched, then holds it pending until received', async () => {
+  it('moves no stock until approved; approval sends it, then it is pending until received', async () => {
     await stockIn(widget, '100');
     const placed = await place([{ itemId: widget, quantity: '60' }]);
     expect(placed.status).toBe('PENDING_APPROVAL');
-    await expect(
-      dispatch(placed.id, [{ lineId: placed.lines[0].id, quantity: '10' }]),
-    ).rejects.toThrow('approved');
-    const transfer = await service.approveTransfer(tenant, 'user-b', placed.id);
-    expect(transfer).toMatchObject({ status: 'APPROVED', approvedBy: 'user-b' });
     expect(await stock(widget, source)).toBe('100');
-
-    const lineId = transfer.lines[0].id;
-    const sent = await dispatch(transfer.id, [{ lineId, quantity: '40' }]);
-    expect(sent.status).toBe('IN_TRANSIT');
-    expect(await stock(widget, source)).toBe('60');
+    const transfer = await service.approveTransfer(tenant, 'user-b', placed.id);
+    expect(transfer).toMatchObject({ status: 'IN_TRANSIT', approvedBy: 'user-b' });
+    expect(await stock(widget, source)).toBe('40');
     expect(await stock(widget, destination)).toBe('0');
 
+    const lineId = transfer.lines[0].id;
     const got = await receive(transfer.id, [{ lineId, receivedQuantity: '40' }]);
     expect(got.status).toBe('PARTIALLY_RECEIVED');
-    expect(await stock(widget, source)).toBe('60');
     expect(await stock(widget, destination)).toBe('40');
 
-    await dispatch(transfer.id, [{ lineId, quantity: '20' }]);
     const done = await receive(transfer.id, [{ lineId, receivedQuantity: '20' }]);
     expect(done.status).toBe('RECEIVED');
     expect(await stock(widget, source)).toBe('40');
     expect(await stock(widget, destination)).toBe('60');
   });
 
-  it('will not dispatch more than is requested or than the source holds', async () => {
+  it('fails the approval, moving nothing, when the source holds too little', async () => {
     await stockIn(widget, '30');
-    const transfer = await approved([{ itemId: widget, quantity: '50' }]);
-    const lineId = transfer.lines[0].id;
-    await expect(dispatch(transfer.id, [{ lineId, quantity: '51' }])).rejects.toThrow(
-      'exceeds what is requested',
-    );
-    await expect(dispatch(transfer.id, [{ lineId, quantity: '31' }])).rejects.toThrow(
+    const placed = await place([{ itemId: widget, quantity: '50' }]);
+    await expect(service.approveTransfer(tenant, 'user-b', placed.id)).rejects.toThrow(
       'Insufficient stock',
     );
     expect(await stock(widget, source)).toBe('30');
-    expect((await service.getTransfer(tenant, transfer.id)).status).toBe('APPROVED');
+    expect((await service.getTransfer(tenant, placed.id)).status).toBe('PENDING_APPROVAL');
   });
 
   it('writes off damaged and missing units with adjustments at the destination', async () => {
     await stockIn(widget, '100');
     const transfer = await approved([{ itemId: widget, quantity: '100' }]);
     const lineId = transfer.lines[0].id;
-    await dispatch(transfer.id, [{ lineId, quantity: '100' }]);
     const done = await receive(transfer.id, [
       { lineId, receivedQuantity: '90', damagedQuantity: '6', missingQuantity: '4' },
     ]);
@@ -143,9 +128,8 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
 
   it('refuses to account for more than is in transit', async () => {
     await stockIn(widget, '100');
-    const transfer = await approved([{ itemId: widget, quantity: '100' }]);
+    const transfer = await approved([{ itemId: widget, quantity: '50' }]);
     const lineId = transfer.lines[0].id;
-    await dispatch(transfer.id, [{ lineId, quantity: '50' }]);
     await expect(
       receive(transfer.id, [
         { lineId, receivedQuantity: '45', damagedQuantity: '3', missingQuantity: '3' },
@@ -163,7 +147,6 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
     const transfer = await approved([{ itemId: milk, quantity: '15' }]);
     const lineId = transfer.lines[0].id;
     // Earliest expiry first: all of B1 and 5 of B2.
-    await dispatch(transfer.id, [{ lineId, quantity: '15' }]);
     await receive(transfer.id, [{ lineId, receivedQuantity: '15' }]);
     const lots = await prisma.stockLot.findMany({
       where: { tenantId: tenant, itemId: milk, locationId: destination },
@@ -181,7 +164,6 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
     await stockIn(milk, '10', { lotNumber: 'B2', expiryDate: '2027-01-01' });
     const transfer = await approved([{ itemId: milk, quantity: '20' }]);
     const lineId = transfer.lines[0].id;
-    await dispatch(transfer.id, [{ lineId, quantity: '20' }]);
     // Parts are settled in dispatch order, good units first: B1 (10) arrives whole, and B2 (10)
     // arrives as 6 good and 4 damaged, so the write-off comes out of B2.
     await receive(transfer.id, [{ lineId, receivedQuantity: '16', damagedQuantity: '4' }]);
@@ -196,7 +178,7 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
     expect(await stock(milk, destination)).toBe('16');
   });
 
-  it('cancels before dispatch and closes after a part receipt', async () => {
+  it('cancels before approval and closes after a part receipt', async () => {
     await stockIn(widget, '100');
     const cancelled = await service.cancelTransfer(
       tenant,
@@ -206,33 +188,29 @@ localTests('Transfer orders - disposable PostgreSQL', () => {
 
     const transfer = await approved([{ itemId: widget, quantity: '100' }]);
     const lineId = transfer.lines[0].id;
-    await dispatch(transfer.id, [{ lineId, quantity: '40' }]);
     await expect(service.cancelTransfer(tenant, transfer.id)).rejects.toThrow(
-      'not been dispatched',
+      'waiting for approval',
     );
     await expect(service.closeTransfer(tenant, transfer.id)).rejects.toThrow('part-received');
-    await receive(transfer.id, [{ lineId, receivedQuantity: '40' }]);
-    expect((await service.closeTransfer(tenant, transfer.id)).status).toBe('CLOSED');
-    await expect(dispatch(transfer.id, [{ lineId, quantity: '10' }])).rejects.toThrow('closed');
+    await receive(transfer.id, [{ lineId, receivedQuantity: '100' }]);
+    await expect(service.closeTransfer(tenant, transfer.id)).rejects.toThrow('part-received');
   });
 
   it('keeps its movements out of reverse, cancel and delete', async () => {
     await stockIn(widget, '10');
-    const transfer = await approved([{ itemId: widget, quantity: '10' }]);
-    await dispatch(transfer.id, [{ lineId: transfer.lines[0].id, quantity: '10' }]);
+    await approved([{ itemId: widget, quantity: '10' }]);
     const [row] = (await service.movements(tenant)).filter((r) => r.type === 'TRANSFER_OUT');
     await expect(service.reverseMovement(tenant, 'user-a', row.id)).rejects.toThrow(
       'from the order',
     );
   });
 
-  it('does not let two dispatches take the same stock', async () => {
+  it('does not let two approvals send the same stock', async () => {
     await stockIn(widget, '100');
-    const transfer = await approved([{ itemId: widget, quantity: '100' }]);
-    const lineId = transfer.lines[0].id;
+    const placed = await place([{ itemId: widget, quantity: '70' }]);
     const results = await Promise.allSettled([
-      dispatch(transfer.id, [{ lineId, quantity: '70' }]),
-      dispatch(transfer.id, [{ lineId, quantity: '70' }]),
+      service.approveTransfer(tenant, 'user-b', placed.id),
+      service.approveTransfer(tenant, 'user-b', placed.id),
     ]);
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(await stock(widget, source)).toBe('30');

@@ -10,7 +10,6 @@ import {
   canApproveTransfer,
   canCancelTransfer,
   canCloseTransfer,
-  canDispatchTransfer,
   canReceiveTransfer,
   transferPending,
   transferRequested,
@@ -26,7 +25,6 @@ interface TransfersTableProps {
   isLoading?: boolean;
   onApprove?: (transfer: Transfer) => void;
   onReject?: (transfer: Transfer) => void;
-  onDispatch?: (transfer: Transfer) => void;
   onReceive?: (transfer: Transfer) => void;
   onCloseTransfer?: (transfer: Transfer) => void;
   onCancel?: (transfer: Transfer) => void;
@@ -42,7 +40,6 @@ export function TransfersTable({
   actionButton,
   onApprove,
   onReject,
-  onDispatch,
   onReceive,
   onCloseTransfer,
   onCancel,
@@ -186,9 +183,6 @@ export function TransfersTable({
           : []),
         ...(canApproveTransfer(row) && onReject
           ? [{ label: 'Reject', danger: true, onClick: () => onReject(row) }]
-          : []),
-        ...(canDispatchTransfer(row) && onDispatch
-          ? [{ label: 'Dispatch Items', onClick: () => onDispatch(row) }]
           : []),
         ...(canReceiveTransfer(row) && onReceive
           ? [{ label: 'Receive Items', onClick: () => onReceive(row) }]

@@ -22,7 +22,7 @@ interface Stage {
 const formatNumber = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 4 });
 
 /**
- * The steps a transfer goes through: placed, approved, dispatched, received. A step's counts say
+ * The steps a transfer goes through: placed, approved and sent, received. A step's counts say
  * how much of the transfer has got that far, since stock moves in several parts.
  */
 export function TransferTimeline({ transfer }: { transfer: Transfer }) {
@@ -58,11 +58,12 @@ export function TransferTimeline({ transfer }: { transfer: Transfer }) {
           }
         : {
             key: 'approval',
-            title: 'Transfer approved',
+            title: 'Approved and sent',
             waiting: 'Awaiting approval',
             done: !!transfer.approvedAt || dispatched > 0,
             at: transfer.approvedAt,
             by: transfer.approvedBy,
+            detail: `${formatNumber(dispatched)} of ${formatNumber(requested)} sent`,
           };
     if (transfer.status === 'REJECTED' || transfer.status === 'CANCELLED') {
       return transfer.status === 'REJECTED'
@@ -73,13 +74,6 @@ export function TransferTimeline({ transfer }: { transfer: Transfer }) {
             { key: 'cancelled', title: 'Transfer cancelled', waiting: '', done: true },
           ];
     }
-    const dispatch: Stage = {
-      key: 'dispatch',
-      title: 'Dispatched',
-      waiting: 'Not dispatched yet',
-      done: dispatched > 0,
-      detail: `${formatNumber(dispatched)} of ${formatNumber(requested)} sent`,
-    };
     const receive: Stage = {
       key: 'receive',
       title: transfer.status === 'CLOSED' ? 'Received and closed' : 'Received',
@@ -90,7 +84,7 @@ export function TransferTimeline({ transfer }: { transfer: Transfer }) {
         (lost > 0 ? `, ${formatNumber(lost)} damaged or missing` : '') +
         (pending > 0 ? `, ${formatNumber(pending)} in transit` : ''),
     };
-    return [placed, approval, dispatch, receive];
+    return [placed, approval, receive];
   }, [transfer]);
 
   const currentKey = stages.find((s) => !s.done)?.key;

@@ -63,7 +63,7 @@ interface TransferOrderPanelProps {
 
 /**
  * Places a transfer order between two warehouses. It is saved for approval and moves no stock:
- * the stock leaves the source when the order is dispatched and reaches the destination when it
+ * the stock leaves the source when the order is approved and reaches the destination when it
  * is received.
  */
 export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps) {
@@ -160,7 +160,7 @@ export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps)
         isOpen={isOpen}
         onClose={handleClose}
         title="Transfer Stock"
-        description="Send stock from one warehouse to another. Nothing moves until the transfer is approved and dispatched, and it reaches the destination when it is received."
+        description="Send stock from one warehouse to another. Nothing moves until the transfer is approved; approving sends the stock, and it reaches the destination when it is received."
         footer={
           <div className="flex justify-end gap-3">
             <Button variant="outline" onClick={handleClose}>
@@ -350,7 +350,7 @@ export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps)
       <ApprovePromptModal
         isOpen={justPlaced !== null}
         title="Transfer Created"
-        description={`${justPlaced?.reference ?? 'The transfer'} is waiting for approval. Stock can only be dispatched once it is approved. Approve it now?`}
+        description={`${justPlaced?.reference ?? 'The transfer'} is waiting for approval. Approving it sends the stock from the source. Approve it now?`}
         isApproving={isApproving}
         onApprove={approveNow}
         onLater={() => {

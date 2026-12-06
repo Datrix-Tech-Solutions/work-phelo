@@ -39,7 +39,7 @@ export function RejectTransferModal({ transfer, onClose }: TransferModalProps) {
   );
 }
 
-/** Confirms, then cancels, a transfer nothing has been dispatched on. */
+/** Confirms, then cancels, a transfer still waiting for approval. */
 export function CancelTransferModal({ transfer, onClose }: TransferModalProps) {
   const toast = useToast();
   const { cancelTransfer, isCancelling } = useTransfers();
@@ -58,7 +58,7 @@ export function CancelTransferModal({ transfer, onClose }: TransferModalProps) {
       isOpen={transfer !== null}
       onClose={onClose}
       title="Cancel Transfer"
-      description={`Cancel ${transfer?.reference ?? 'this transfer'}? Nothing has been dispatched, so stock is not affected. This cannot be undone.`}
+      description={`Cancel ${transfer?.reference ?? 'this transfer'}? No stock has moved yet, so stock is not affected. This cannot be undone.`}
       footer={
         <div className="flex justify-end gap-3">
           <Button variant="outline" onClick={onClose}>
@@ -78,7 +78,7 @@ export function CancelTransferModal({ transfer, onClose }: TransferModalProps) {
   );
 }
 
-/** Confirms, then closes, a part-received transfer: what was not dispatched is no longer expected. */
+/** Confirms, then closes, a part-received transfer: what was not received is no longer expected. */
 export function CloseTransferModal({ transfer, onClose }: TransferModalProps) {
   const toast = useToast();
   const { closeTransfer, isClosing } = useTransfers();
@@ -97,7 +97,7 @@ export function CloseTransferModal({ transfer, onClose }: TransferModalProps) {
       isOpen={transfer !== null}
       onClose={onClose}
       title="Close Transfer"
-      description={`Close ${transfer?.reference ?? 'this transfer'}? Whatever has not been dispatched is no longer expected. Stock already moved stays where it is. This cannot be undone.`}
+      description={`Close ${transfer?.reference ?? 'this transfer'}? Anything not yet received is no longer expected. Stock already moved stays where it is. This cannot be undone.`}
       footer={
         <div className="flex justify-end gap-3">
           <Button variant="outline" onClick={onClose}>

@@ -1003,38 +1003,6 @@ export class TransferOrderDto {
   lines!: TransferOrderLineDto[];
 }
 
-export class DispatchLineDto {
-  @ApiProperty({ format: 'uuid', description: 'A line of the transfer order.' })
-  @IsUUID()
-  lineId!: string;
-  @ApiProperty({
-    type: String,
-    example: '60',
-    description: 'Units sent now. Cannot exceed what is requested and not yet dispatched.',
-  })
-  @Transform(decimal)
-  @IsDecimal({ decimal_digits: '0,4', force_decimal: false })
-  @Matches(POSITIVE_QUANTITY)
-  quantity!: string;
-  @lotIdField(
-    'Send this batch/lot. Without one, batches are drawn earliest expiry first, then stock with no batch.',
-  )
-  lotId?: string | null;
-}
-
-export class DispatchTransferDto {
-  @ApiProperty({ example: '2026-11-24' })
-  @Matches(DATE_ONLY, { message: 'dispatchDate must be a date in YYYY-MM-DD format' })
-  dispatchDate!: string;
-  @ApiProperty({ required: false, nullable: true, type: String, maxLength: 500 })
-  @IsOptional()
-  @IsString()
-  @MaxLength(500)
-  notes?: string | null;
-  @batchLines(DispatchLineDto)
-  lines!: DispatchLineDto[];
-}
-
 export class ReceiveTransferLineDto {
   @ApiProperty({ format: 'uuid', description: 'A line of the transfer order.' })
   @IsUUID()
