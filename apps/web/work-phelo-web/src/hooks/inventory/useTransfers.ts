@@ -73,6 +73,7 @@ export const transferPending = (t: Transfer) => t.lines.reduce((s, l) => s + lin
 export const transferRequested = (t: Transfer) =>
   t.lines.reduce((s, l) => s + l.requestedQuantity, 0);
 
+export const canEditTransfer = (t: Transfer) => t.status === 'PENDING_APPROVAL';
 export const canApproveTransfer = (t: Transfer) => t.status === 'PENDING_APPROVAL';
 export const canReceiveTransfer = (t: Transfer) =>
   ['IN_TRANSIT', 'PARTIALLY_RECEIVED'].includes(t.status) && transferPending(t) > 0;
@@ -200,6 +201,22 @@ export function useTransfers() {
       }),
     onSuccess: refresh,
   });
+  const update = useMutation({
+    mutationFn: ({ id, transfer: t }: { id: string; transfer: NewTransfer }) =>
+      inventoryApi.patch<ApiTransfer>(`/transfers/${id}`, {
+        reference: t.reference,
+        transferDate: t.date,
+        sourceLocationId: t.sourceId,
+        destinationLocationId: t.destinationId,
+        notes: t.notes,
+        lines: t.lines.map((l) => ({
+          itemId: l.itemId,
+          variant: l.variant,
+          quantity: String(l.quantity),
+        })),
+      }),
+    onSuccess: refresh,
+  });
   const approve = useMutation({
     mutationFn: (id: string) => inventoryApi.post<ApiTransfer>(`/transfers/${id}/approve`, {}),
     onSettled: refreshStock,
@@ -237,6 +254,8 @@ export function useTransfers() {
     isLoading,
     createTransfer: create.mutateAsync,
     isCreating: create.isPending,
+    updateTransfer: (id: string, transfer: NewTransfer) => update.mutateAsync({ id, transfer }),
+    isUpdating: update.isPending,
     approveTransfer: approve.mutateAsync,
     isApproving: approve.isPending,
     rejectTransfer: (id: string, reason: string) => reject.mutateAsync({ id, reason }),

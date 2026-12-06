@@ -565,6 +565,16 @@ export class TransfersController {
   create(@Req() req: UserRequest, @Body() dto: TransferOrderDto) {
     return this.service.createTransfer(req.user.tenantId, req.user.id, dto);
   }
+  // A transfer still waiting for approval can be changed by whoever can place one.
+  @Patch(':id')
+  @RequirePermissions('operations.inventory.transfers:CREATE')
+  update(
+    @Req() req: UserRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: TransferOrderDto,
+  ) {
+    return this.service.updateTransfer(req.user.tenantId, id, dto);
+  }
   // Approving (which sends the stock), receiving and closing need the resource's EDIT permission, which keeps them
   // apart from placing a transfer.
   @Post(':id/approve')

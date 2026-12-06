@@ -2194,27 +2194,86 @@ export class InventoryService {
     if (!transfer) throw new NotFoundException('Transfer not found');
     return transfer;
   }
+  /** The checks a transfer's content must pass whether it is placed or edited. */
+  private async checkTransferContent(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    dto: TransferOrderDto,
+  ) {
+    await this.requireLocations(tx, tenantId, [dto.sourceLocationId, dto.destinationLocationId]);
+    const source = await tx.stockLocation.findFirst({
+      where: { tenantId, id: dto.sourceLocationId },
+      select: { name: true },
+    });
+    const itemIds = [...new Set(dto.lines.map((l) => l.itemId))];
+    const items = await tx.inventoryItem.findMany({
+      where: { tenantId, id: { in: itemIds } },
+      select: { id: true, name: true, status: true },
+    });
+    if (items.length !== itemIds.length) throw new NotFoundException('Inventory item not found');
+    if (items.some((i) => i.status !== 'ACTIVE'))
+      throw new ConflictException('Inactive items cannot transfer stock');
+    await this.checkSourceHolds(tx, tenantId, dto, items, source?.name);
+  }
+  /**
+   * The source must hold what the lines ask for, by variant: a variant's lines are limited to
+   * that variant's stock, lines with no variant to what no variant accounts for, and all of an
+   * item's lines together to the item's stock. A read-only check: approval is what takes stock.
+   */
+  private async checkSourceHolds(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    dto: TransferOrderDto,
+    items: { id: string; name: string }[],
+    locationName: string | undefined,
+  ) {
+    const where = {
+      tenantId,
+      locationId: dto.sourceLocationId,
+      itemId: { in: items.map((i) => i.id) },
+    };
+    const [balances, tagged] = await Promise.all([
+      tx.stockBalance.findMany({ where }),
+      tx.variantBalance.findMany({ where, include: { variant: { select: { name: true } } } }),
+    ]);
+    const at = locationName ? ` at ${locationName}` : ' at the source';
+    for (const item of items) {
+      const total = balances.find((b) => b.itemId === item.id)?.quantity ?? new StockDecimal(0);
+      const itemTagged = tagged.filter((t) => t.itemId === item.id);
+      const taggedTotal = itemTagged.reduce((n, t) => n.plus(t.quantity), new StockDecimal(0));
+      const lines = dto.lines.filter((l) => l.itemId === item.id);
+      const asked = lines.reduce(
+        (n, l) => n.plus(new StockDecimal(l.quantity)),
+        new StockDecimal(0),
+      );
+      if (asked.gt(total))
+        throw new ConflictException(`Only ${total.toString()} of ${item.name}${at}`);
+      for (const line of lines) {
+        const quantity = new StockDecimal(line.quantity);
+        const variant = line.variant?.trim();
+        if (variant) {
+          const held =
+            itemTagged.find((t) => t.variant.name.toLowerCase() === variant.toLowerCase())
+              ?.quantity ?? new StockDecimal(0);
+          if (quantity.gt(held))
+            throw new ConflictException(
+              `Only ${held.toString()} of ${item.name} (${variant})${at}`,
+            );
+        } else if (taggedTotal.gt(0)) {
+          const free = total.minus(taggedTotal);
+          if (quantity.gt(free))
+            throw new ConflictException(
+              `Only ${free.toString()} of ${item.name} without a variant${at}: choose a variant`,
+            );
+        }
+      }
+    }
+  }
   createTransfer(tenantId: string, userId: string, dto: TransferOrderDto) {
-    if (dto.sourceLocationId === dto.destinationLocationId)
-      throw new BadRequestException('Source and destination must differ');
-    const keys = dto.lines.map((l) => `${l.itemId}\u0000${(l.variant ?? '').toLowerCase()}`);
-    if (new Set(keys).size !== keys.length)
-      throw new BadRequestException('An item and variant can only appear once on a transfer');
+    this.assertTransferShape(dto);
     return this.write(() =>
       this.prisma.$transaction(async (tx) => {
-        await this.requireLocations(tx, tenantId, [
-          dto.sourceLocationId,
-          dto.destinationLocationId,
-        ]);
-        const itemIds = [...new Set(dto.lines.map((l) => l.itemId))];
-        const items = await tx.inventoryItem.findMany({
-          where: { tenantId, id: { in: itemIds } },
-          select: { status: true },
-        });
-        if (items.length !== itemIds.length)
-          throw new NotFoundException('Inventory item not found');
-        if (items.some((i) => i.status !== 'ACTIVE'))
-          throw new ConflictException('Inactive items cannot transfer stock');
+        await this.checkTransferContent(tx, tenantId, dto);
         const reference =
           dto.reference ||
           `TRF-${dto.transferDate.replace(/-/g, '')}-${randomUUID().slice(0, 4).toUpperCase()}`;
@@ -2227,16 +2286,59 @@ export class InventoryService {
               sourceLocationId: dto.sourceLocationId,
               destinationLocationId: dto.destinationLocationId,
               notes: dto.notes || null,
-              // A transfer is placed for approval; nothing can be dispatched until then.
+              // A transfer is placed for approval; nothing is sent until then.
               status: 'PENDING_APPROVAL',
               createdBy: userId,
-              lines: {
-                create: dto.lines.map((l) => ({
-                  itemId: l.itemId,
-                  variantName: l.variant || null,
-                  requestedQuantity: new StockDecimal(l.quantity),
-                })),
-              },
+              lines: { create: this.transferLineData(dto) },
+            },
+            include: this.transferInclude,
+          });
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+            throw new ConflictException('Transfer reference already exists');
+          throw error;
+        }
+      }),
+    );
+  }
+  private assertTransferShape(dto: TransferOrderDto) {
+    if (dto.sourceLocationId === dto.destinationLocationId)
+      throw new BadRequestException('Source and destination must differ');
+    const keys = dto.lines.map((l) => `${l.itemId}\u0000${(l.variant ?? '').toLowerCase()}`);
+    if (new Set(keys).size !== keys.length)
+      throw new BadRequestException('An item and variant can only appear once on a transfer');
+  }
+  private transferLineData(dto: TransferOrderDto) {
+    return dto.lines.map((l) => ({
+      itemId: l.itemId,
+      variantName: l.variant || null,
+      requestedQuantity: new StockDecimal(l.quantity),
+    }));
+  }
+  /**
+   * Changes a transfer that is still waiting for approval (nothing has moved yet): header and
+   * lines are replaced, and the stock check runs again. Once it is approved the stock is on its
+   * way and the order can no longer be edited.
+   */
+  updateTransfer(tenantId: string, id: string, dto: TransferOrderDto) {
+    this.assertTransferShape(dto);
+    return this.write(() =>
+      this.prisma.$transaction(async (tx) => {
+        const transfer = await this.lockTransfer(tx, tenantId, id);
+        if (transfer.status !== 'PENDING_APPROVAL')
+          throw new ConflictException('Only a transfer waiting for approval can be edited');
+        await this.checkTransferContent(tx, tenantId, dto);
+        await tx.stockTransferLine.deleteMany({ where: { tenantId, transferId: transfer.id } });
+        try {
+          return await tx.stockTransfer.update({
+            where: { id: transfer.id },
+            data: {
+              reference: dto.reference || transfer.reference,
+              transferDate: new Date(dto.transferDate),
+              sourceLocationId: dto.sourceLocationId,
+              destinationLocationId: dto.destinationLocationId,
+              notes: dto.notes || null,
+              lines: { create: this.transferLineData(dto) },
             },
             include: this.transferInclude,
           });
@@ -2352,6 +2454,29 @@ export class InventoryService {
       transfer.sourceLocationId,
       transfer.destinationLocationId,
     ]);
+    // Say which item is short before anything is taken (the check is repeated under the locks).
+    const names = await tx.inventoryItem.findMany({
+      where: { tenantId, id: { in: transfer.lines.map((l) => l.itemId) } },
+      select: { id: true, name: true },
+    });
+    const source = await tx.stockLocation.findFirst({
+      where: { tenantId, id: transfer.sourceLocationId },
+      select: { name: true },
+    });
+    await this.checkSourceHolds(
+      tx,
+      tenantId,
+      {
+        sourceLocationId: transfer.sourceLocationId,
+        lines: transfer.lines.map((l) => ({
+          itemId: l.itemId,
+          variant: l.variantName,
+          quantity: l.requestedQuantity.minus(l.dispatchedQuantity).toString(),
+        })),
+      } as TransferOrderDto,
+      names,
+      source?.name,
+    );
     // Items are locked in a fixed order, as in every other stock movement.
     const lines = [...transfer.lines].sort((a, b) => a.itemId.localeCompare(b.itemId));
     const batchId = randomUUID();

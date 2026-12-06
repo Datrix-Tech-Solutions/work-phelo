@@ -9,6 +9,7 @@ import {
   TRANSFER_STATUS_BADGE,
   canApproveTransfer,
   canCancelTransfer,
+  canEditTransfer,
   canCloseTransfer,
   canReceiveTransfer,
   transferPending,
@@ -28,6 +29,7 @@ interface TransfersTableProps {
   onReceive?: (transfer: Transfer) => void;
   onCloseTransfer?: (transfer: Transfer) => void;
   onCancel?: (transfer: Transfer) => void;
+  onEdit?: (transfer: Transfer) => void;
   onRowClick?: (transfer: Transfer) => void;
   /** The primary toolbar button, e.g. "New Transfer". */
   actionButton?: { label: string; onClick: () => void };
@@ -43,6 +45,7 @@ export function TransfersTable({
   onReceive,
   onCloseTransfer,
   onCancel,
+  onEdit,
   onRowClick,
 }: TransfersTableProps) {
   const [search, setSearch] = useState('');
@@ -178,6 +181,9 @@ export function TransfersTable({
         </div>
       }
       rowActions={(row) => [
+        ...(canEditTransfer(row) && onEdit
+          ? [{ label: 'Edit Transfer', onClick: () => onEdit(row) }]
+          : []),
         ...(canApproveTransfer(row) && onApprove
           ? [{ label: 'Approve', onClick: () => onApprove(row) }]
           : []),

@@ -16,7 +16,9 @@ import { useCanApprove } from '@/hooks/inventory/useApprovalAccess';
 import { useItemVariantsMap } from '@/hooks/inventory/useItemVariants';
 import { useInventoryWarehouses } from '@/hooks/inventory/useInventoryWarehouses';
 import { useStockPositions } from '@/hooks/inventory/useStockBalances';
-import { useTransfers } from '@/hooks/inventory/useTransfers';
+import { useTransfers, type Transfer } from '@/hooks/inventory/useTransfers';
+import { useVariantBalances } from '@/hooks/inventory/useItemVariants';
+import { variantStockAt } from '@/lib/inventoryVariants';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
 
@@ -59,24 +61,39 @@ const formatNumber = (n: number) => n.toLocaleString(undefined, { maximumFractio
 interface TransferOrderPanelProps {
   isOpen: boolean;
   onClose: () => void;
+  /** A transfer still waiting for approval, to change instead of placing a new one. */
+  transfer?: Transfer | null;
 }
 
 /**
- * Places a transfer order between two warehouses. It is saved for approval and moves no stock:
- * the stock leaves the source when the order is approved and reaches the destination when it
- * is received.
+ * Places a transfer order between two warehouses, or changes one still waiting for approval.
+ * It is saved for approval and moves no stock: the stock leaves the source when the order is
+ * approved and reaches the destination when it is received. Open it with a different `key` per
+ * transfer so the form starts from that transfer.
  */
-export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps) {
+export function TransferOrderPanel({ isOpen, onClose, transfer }: TransferOrderPanelProps) {
+  const editing = !!transfer;
   const { items } = useInventoryItems();
   const { warehouses } = useInventoryWarehouses();
   const variantsByItem = useItemVariantsMap();
   const { positions } = useStockPositions();
   const toast = useToast();
-  const { createTransfer, isCreating, approveTransfer, isApproving } = useTransfers();
+  const { balances: variantBalances } = useVariantBalances();
+  const { createTransfer, updateTransfer, isCreating, isUpdating, approveTransfer, isApproving } =
+    useTransfers();
   const canApprove = useCanApprove('TRANSFER');
   // The transfer just placed, while the person who can approve it decides whether to do so now.
   const [justPlaced, setJustPlaced] = useState<{ id: string; reference: string } | null>(null);
-  const [lines, setLines] = useState<LineRow[]>([newLine()]);
+  const [lines, setLines] = useState<LineRow[]>(() =>
+    transfer
+      ? transfer.lines.map((l) => ({
+          key: `trf-line-${++rowCounter}`,
+          itemId: l.itemId,
+          variant: l.variant ?? '',
+          quantity: l.requestedQuantity,
+        }))
+      : [newLine()],
+  );
   const [showLineErrors, setShowLineErrors] = useState(false);
 
   const {
@@ -85,7 +102,17 @@ export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps)
     reset,
     control,
     formState: { errors },
-  } = useForm<FormValues>({ defaultValues: blankForm() });
+  } = useForm<FormValues>({
+    defaultValues: transfer
+      ? {
+          reference: transfer.reference,
+          date: transfer.date,
+          sourceId: transfer.sourceId,
+          destinationId: transfer.destinationId,
+          notes: transfer.notes ?? '',
+        }
+      : blankForm(),
+  });
   const sourceId = useWatch({ control, name: 'sourceId' });
 
   const itemOptions = useMemo(
@@ -106,6 +133,34 @@ export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps)
   const updateLine = (key: string, patch: Partial<LineRow>) =>
     setLines((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const held = (itemId: string) => positions.get(itemId)?.get(sourceId) ?? 0;
+  // What a line can send from the source: its variant's stock (never more than the item holds),
+  // or, with no variant, the stock no variant accounts for. Lines of one item share the item's stock.
+  const itemVariantStock = (itemId: string) =>
+    variantBalances
+      .filter((b) => b.itemId === itemId && b.locationId === sourceId)
+      .reduce((n, b) => n + b.quantity, 0);
+  const availableFor = (l: LineRow) => {
+    const total = held(l.itemId);
+    if (l.variant)
+      return Math.max(
+        0,
+        Math.min(variantStockAt(variantBalances, l.itemId, sourceId, l.variant), total),
+      );
+    const tagged = itemVariantStock(l.itemId);
+    return tagged > 0 ? Math.max(0, total - tagged) : total;
+  };
+  const stockError = (l: LineRow) => {
+    if (!l.itemId || !sourceId || l.quantity <= 0) return undefined;
+    const available = availableFor(l);
+    if (l.quantity > available)
+      return l.variant
+        ? `Only ${formatNumber(available)} of this variant`
+        : itemVariantStock(l.itemId) > 0
+          ? `Only ${formatNumber(available)} with no variant: choose a variant`
+          : `Only ${formatNumber(available)} in stock`;
+    const asked = lines.filter((x) => x.itemId === l.itemId).reduce((n, x) => n + x.quantity, 0);
+    return asked > held(l.itemId) ? `Only ${formatNumber(held(l.itemId))} in stock` : undefined;
+  };
 
   const handleClose = () => {
     reset(blankForm());
@@ -117,13 +172,14 @@ export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps)
   const onSubmit = async (values: FormValues) => {
     setShowLineErrors(true);
     if (lines.some((l) => !l.itemId || l.quantity <= 0)) return;
+    if (lines.some((l) => stockError(l))) return;
     const keys = lines.map((l) => `${l.itemId}\u0000${l.variant.toLowerCase()}`);
     if (new Set(keys).size !== keys.length) {
       toast.error('An item and variant can only appear once on a transfer');
       return;
     }
     try {
-      const placed = await createTransfer({
+      const body = {
         reference: values.reference.trim() || null,
         date: values.date,
         sourceId: values.sourceId,
@@ -134,12 +190,24 @@ export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps)
           variant: l.variant.trim() || null,
           quantity: l.quantity,
         })),
-      });
+      };
+      if (transfer) {
+        await updateTransfer(transfer.id, body);
+        toast.success('Transfer updated');
+        handleClose();
+        return;
+      }
+      const placed = await createTransfer(body);
       handleClose();
       if (canApprove) setJustPlaced({ id: placed.id, reference: placed.reference });
       else toast.success('Transfer created and sent for approval');
     } catch (err) {
-      toast.error(extractError(err, 'Could not create the transfer'));
+      toast.error(
+        extractError(
+          err,
+          transfer ? 'Could not update the transfer' : 'Could not create the transfer',
+        ),
+      );
     }
   };
 
@@ -159,15 +227,19 @@ export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps)
       <SidePanel
         isOpen={isOpen}
         onClose={handleClose}
-        title="Transfer Stock"
+        title={editing ? `Edit ${transfer?.reference ?? 'Transfer'}` : 'Transfer Stock'}
         description="Send stock from one warehouse to another. Nothing moves until the transfer is approved; approving sends the stock, and it reaches the destination when it is received."
         footer={
           <div className="flex justify-end gap-3">
             <Button variant="outline" onClick={handleClose}>
               Cancel
             </Button>
-            <Button onClick={handleSubmit(onSubmit)} isLoading={isCreating} loadingText="Saving...">
-              Create Transfer
+            <Button
+              onClick={handleSubmit(onSubmit)}
+              isLoading={isCreating || isUpdating}
+              loadingText="Saving..."
+            >
+              {editing ? 'Save Changes' : 'Create Transfer'}
             </Button>
           </div>
         }
@@ -266,7 +338,8 @@ export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps)
               <div className="divide-y divide-gray-200">
                 {lines.map((line) => {
                   const variants = variantsByItem[line.itemId] ?? [];
-                  const available = line.itemId && sourceId ? held(line.itemId) : null;
+                  const available = line.itemId && sourceId ? availableFor(line) : null;
+                  const lineStockError = stockError(line);
                   return (
                     <div key={line.key} className={cn(LINE_GRID, 'items-start px-2.5 py-2')}>
                       <div className="flex flex-col gap-1">
@@ -284,7 +357,8 @@ export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps)
                               line.quantity > available ? 'text-amber-600' : 'text-gray-500',
                             )}
                           >
-                            {formatNumber(available)} at the source
+                            {formatNumber(available)}
+                            {line.variant ? ` of ${line.variant}` : ''} at the source
                           </span>
                         )}
                       </div>
@@ -310,7 +384,7 @@ export function TransferOrderPanel({ isOpen, onClose }: TransferOrderPanelProps)
                         value={line.quantity}
                         onChange={(v) => updateLine(line.key, { quantity: v })}
                         error={
-                          showLineErrors && line.quantity <= 0 ? 'Enter a quantity' : undefined
+                          showLineErrors && line.quantity <= 0 ? 'Enter a quantity' : lineStockError
                         }
                       />
                       <div className="flex h-9.5 items-center">
