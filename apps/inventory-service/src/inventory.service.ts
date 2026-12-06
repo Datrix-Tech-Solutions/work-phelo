@@ -2414,6 +2414,120 @@ export class InventoryService {
       }),
     );
   }
+  /**
+   * Cancels an approved transfer whose stock is all still in transit: everything goes back to
+   * the source, into the batches and variants it came from, and a return movement
+   * (`<reference>-RTN`) records it. Once any of it has been received the stock is split between
+   * two warehouses, so it can no longer be cancelled.
+   */
+  cancelInTransitTransfer(tenantId: string, userId: string, id: string) {
+    return this.write(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          const transfer = await this.lockTransfer(tx, tenantId, id);
+          if (transfer.status !== 'IN_TRANSIT')
+            throw new ConflictException(
+              transfer.status === 'PARTIALLY_RECEIVED'
+                ? 'Part of this transfer has been received, so it can no longer be cancelled'
+                : 'Only a transfer that is in transit can be cancelled this way',
+            );
+          if (
+            transfer.lines.some((l) =>
+              l.receivedQuantity.plus(l.damagedQuantity).plus(l.missingQuantity).gt(0),
+            )
+          )
+            throw new ConflictException(
+              'Part of this transfer has been received, so it can no longer be cancelled',
+            );
+          const date = new Date();
+          const batchId = randomUUID();
+          const lines = [...transfer.lines].sort((a, b) => a.itemId.localeCompare(b.itemId));
+          for (const line of lines) {
+            const quantity = line.dispatchedQuantity;
+            if (quantity.lte(0)) continue;
+            const item = await this.lockItem(tx, tenantId, line.itemId);
+            const variant = await this.resolveVariant(
+              tx,
+              tenantId,
+              item.id,
+              line.variantName,
+              false,
+            );
+            await this.addVariantStock(
+              tx,
+              tenantId,
+              item.id,
+              transfer.sourceLocationId,
+              variant?.id,
+              quantity,
+            );
+            await tx.stockBalance.upsert({
+              where: {
+                tenantId_itemId_locationId: {
+                  tenantId,
+                  itemId: item.id,
+                  locationId: transfer.sourceLocationId,
+                },
+              },
+              create: {
+                tenantId,
+                itemId: item.id,
+                locationId: transfer.sourceLocationId,
+                quantity,
+              },
+              update: { quantity: { increment: quantity } },
+            });
+            const parts = await tx.stockTransferPart.findMany({
+              where: { tenantId, lineId: line.id },
+              orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            });
+            for (const part of parts) {
+              // The batch it left comes back to; unbatched stock has no batch to restore.
+              if (part.lotId)
+                await tx.stockLot.update({
+                  where: { id: part.lotId },
+                  data: { remainingQuantity: { increment: part.quantity } },
+                });
+              await tx.stockMovement.create({
+                data: {
+                  tenantId,
+                  itemId: item.id,
+                  locationId: transfer.sourceLocationId,
+                  unitOfMeasureId: item.unitOfMeasureId,
+                  variantId: variant?.id,
+                  type: 'TRANSFER_IN',
+                  quantity: part.quantity,
+                  ...this.valued(item.costPrice, part.quantity),
+                  date,
+                  reference: `${transfer.reference}-RTN`,
+                  notes: `Transfer ${transfer.reference} cancelled in transit: stock returned`,
+                  lotId: part.lotId,
+                  stockTransferId: transfer.id,
+                  createdBy: userId,
+                  approvedBy: userId,
+                  batchId,
+                },
+              });
+              await tx.stockTransferPart.update({
+                where: { id: part.id },
+                data: { settledQuantity: part.quantity },
+              });
+            }
+            await tx.stockTransferLine.update({
+              where: { id: line.id },
+              data: { dispatchedQuantity: 0 },
+            });
+          }
+          return tx.stockTransfer.update({
+            where: { id: transfer.id },
+            data: { status: 'CANCELLED' },
+            include: this.transferInclude,
+          });
+        },
+        { timeout: 30_000, maxWait: 10_000 },
+      ),
+    );
+  }
   /** Closes a part-received transfer: whatever was not yet dispatched is no longer expected. */
   closeTransfer(tenantId: string, id: string) {
     return this.write(() =>
@@ -2543,7 +2657,8 @@ export class InventoryService {
             // Valued at the item's cost price when moved.
             ...this.valued(item.costPrice, part.quantity),
             date,
-            reference: transfer.reference,
+            // Each step carries the transfer's reference as a prefix, so the rows read as one move.
+            reference: `${transfer.reference}-OUT`,
             lotId: part.lot?.id ?? null,
             stockTransferId: transfer.id,
             createdBy: userId,
@@ -2600,6 +2715,13 @@ export class InventoryService {
           await this.requireLocations(tx, tenantId, [transfer.destinationLocationId]);
           const batchId = randomUUID();
           const date = new Date(dto.receiveDate);
+          // Receipts are numbered per transfer (the transfer is locked, so numbers cannot repeat).
+          const earlier = await tx.stockMovement.findMany({
+            where: { tenantId, stockTransferId: transfer.id, type: 'TRANSFER_IN' },
+            distinct: ['batchId'],
+            select: { batchId: true },
+          });
+          const receipt = earlier.length + 1;
           for (const { line, received, damaged, missing, total } of inputs) {
             const item = await this.lockItem(tx, tenantId, line.itemId);
             const variant = await this.resolveVariant(
@@ -2671,7 +2793,7 @@ export class InventoryService {
                   quantity: take,
                   ...this.valued(item.costPrice, take),
                   date,
-                  reference: transfer.reference,
+                  reference: `${transfer.reference}-IN-${receipt}`,
                   notes: dto.notes ?? undefined,
                   lotId: destinationLotId,
                   stockTransferId: transfer.id,
@@ -2701,7 +2823,7 @@ export class InventoryService {
                     variant: line.variantName ?? undefined,
                     lotId: destinationLotId ?? undefined,
                     date: dto.receiveDate,
-                    reference: transfer.reference,
+                    reference: `${transfer.reference}-${reason === 'DAMAGE' ? 'DMG' : 'LOSS'}-${receipt}`,
                     notes: `Transfer ${transfer.reference}: ${reason === 'DAMAGE' ? 'damaged' : 'missing'} on receipt`,
                   } as StockAdjustmentDto,
                   // Not grouped with the transfer rows: each write-off is an adjustment of its own.

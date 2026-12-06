@@ -7,13 +7,12 @@ import {
   CloseTransferModal,
   RejectTransferModal,
 } from '@/components/organisms/inventory/TransferActionModals';
+import { ApproveTransferModal } from '@/components/organisms/inventory/ApproveTransferModal';
 import { ReceiveTransferPanel } from '@/components/organisms/inventory/ReceiveTransferPanel';
 import { TransferOrderPanel } from '@/components/organisms/inventory/TransferOrderPanel';
 import { TransfersTable } from '@/components/organisms/inventory/TransfersTable';
 import { useCanApprove } from '@/hooks/inventory/useApprovalAccess';
-import { useTransfers, type Transfer } from '@/hooks/inventory/useTransfers';
-import { useToast } from '@/hooks/useToast';
-import { extractError } from '@/lib/extractError';
+import { type Transfer } from '@/hooks/inventory/useTransfers';
 
 interface TransfersManagerProps {
   transfers: Transfer[];
@@ -28,9 +27,8 @@ interface TransfersManagerProps {
 export function TransfersManager({ transfers, isLoading, actionButton }: TransfersManagerProps) {
   const router = useRouter();
   const { tenantSlug } = useParams<{ tenantSlug: string }>();
-  const toast = useToast();
   const canApprove = useCanApprove('TRANSFER');
-  const { approveTransfer } = useTransfers();
+  const [approveTarget, setApproveTarget] = useState<Transfer | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [receiveId, setReceiveId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Transfer | null>(null);
@@ -38,26 +36,18 @@ export function TransfersManager({ transfers, isLoading, actionButton }: Transfe
   const [rejectTarget, setRejectTarget] = useState<Transfer | null>(null);
   const receiveTarget = transfers.find((t) => t.id === receiveId) ?? null;
 
-  const approve = async (transfer: Transfer) => {
-    try {
-      await approveTransfer(transfer.id);
-      toast.success('Transfer approved');
-    } catch (err) {
-      toast.error(extractError(err, 'Could not approve the transfer'));
-    }
-  };
-
   return (
     <>
       <TransfersTable
         transfers={transfers}
         isLoading={isLoading}
         actionButton={actionButton}
-        onApprove={canApprove ? approve : undefined}
+        onApprove={canApprove ? setApproveTarget : undefined}
         onReject={canApprove ? setRejectTarget : undefined}
         onReceive={canApprove ? (t) => setReceiveId(t.id) : undefined}
         onCloseTransfer={canApprove ? setCloseTarget : undefined}
         onCancel={setCancelTarget}
+        onCancelInTransit={canApprove ? setCancelTarget : undefined}
         onEdit={(t) => setEditId(t.id)}
         onRowClick={(t) => router.push(`/${tenantSlug}/operations/inventory/transfers/${t.id}`)}
       />
@@ -67,6 +57,7 @@ export function TransfersManager({ transfers, isLoading, actionButton }: Transfe
         transfer={transfers.find((t) => t.id === editId) ?? null}
         onClose={() => setEditId(null)}
       />
+      <ApproveTransferModal transfer={approveTarget} onClose={() => setApproveTarget(null)} />
       <ReceiveTransferPanel
         key={`receive-${receiveTarget?.id ?? 'none'}`}
         transfer={receiveTarget}

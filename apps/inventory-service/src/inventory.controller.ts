@@ -609,6 +609,13 @@ export class TransfersController {
   cancel(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.cancelTransfer(req.user.tenantId, id);
   }
+  // Pulling back stock that is already on its way is as weighty as sending it: EDIT.
+  @Post(':id/cancel-in-transit')
+  @HttpCode(200)
+  @RequirePermissions('operations.inventory.transfers:EDIT')
+  cancelInTransit(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.cancelInTransitTransfer(req.user.tenantId, req.user.id, id);
+  }
   @Post(':id/close')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.transfers:EDIT')

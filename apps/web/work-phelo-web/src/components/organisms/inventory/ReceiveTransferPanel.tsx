@@ -111,6 +111,7 @@ export function ReceiveTransferPanel({ transfer, onClose }: ReceiveTransferPanel
     <SidePanel
       isOpen={transfer !== null}
       onClose={onClose}
+      width="sm:w-[480px]"
       title={transfer ? `Receive ${transfer.reference}` : 'Receive Transfer'}
       description="Enter what arrived, up to what is in transit. Damaged and missing units are written off at the destination with a stock adjustment."
       footer={
@@ -162,7 +163,7 @@ export function ReceiveTransferPanel({ transfer, onClose }: ReceiveTransferPanel
                   key={l.id}
                   className="flex flex-col gap-3 rounded-xl border border-gray-200 p-3"
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex flex-col gap-1">
                     <div className="min-w-0">
                       <span className="block truncate text-sm font-bold text-gray-900">
                         {itemOf(l.itemId)?.name ?? 'Item'}
@@ -171,7 +172,7 @@ export function ReceiveTransferPanel({ transfer, onClose }: ReceiveTransferPanel
                         <span className="block truncate text-xs text-gray-500">{l.variant}</span>
                       )}
                     </div>
-                    <span className="shrink-0 text-xs font-semibold text-gray-500">
+                    <span className="text-xs font-semibold text-gray-500">
                       Dispatched {qty(l, l.dispatchedQuantity)} · In transit{' '}
                       {qty(l, linePending(l))}
                     </span>

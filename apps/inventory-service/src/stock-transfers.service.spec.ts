@@ -286,6 +286,37 @@ describe('InventoryService transfer orders - cancel and close', () => {
   );
 });
 
+describe('InventoryService transfer orders - cancel in transit', () => {
+  it.each(['PENDING_APPROVAL', 'APPROVED', 'RECEIVED', 'CLOSED', 'CANCELLED', 'REJECTED'])(
+    'only a transfer in transit can be cancelled this way, not a %s one',
+    async (status) => {
+      const { service, update } = setup(status, [line({ dispatchedQuantity: D(100) })]);
+      await expect(service.cancelInTransitTransfer('t', 'u', 't1')).rejects.toThrow(
+        /in transit can be cancelled/,
+      );
+      expect(update).not.toHaveBeenCalled();
+    },
+  );
+
+  it('will not cancel once part has been received', async () => {
+    const part = setup('PARTIALLY_RECEIVED', [
+      line({ dispatchedQuantity: D(100), receivedQuantity: D(40) }),
+    ]);
+    await expect(part.service.cancelInTransitTransfer('t', 'u', 't1')).rejects.toThrow(
+      /can no longer be cancelled/,
+    );
+    // Even if the status were stale, received units on a line stop the cancel.
+    const stale = setup('IN_TRANSIT', [
+      line({ dispatchedQuantity: D(100), missingQuantity: D(1) }),
+    ]);
+    await expect(stale.service.cancelInTransitTransfer('t', 'u', 't1')).rejects.toThrow(
+      /can no longer be cancelled/,
+    );
+    expect(part.update).not.toHaveBeenCalled();
+    expect(stale.update).not.toHaveBeenCalled();
+  });
+});
+
 describe('InventoryService transfer orders - receive guards', () => {
   const receive = (service: InventoryService, body: object) =>
     service.receiveTransfer('t', 'u', 't1', {

@@ -8,11 +8,11 @@ import { formatDate } from '@/lib/formatters';
 import {
   TRANSFER_STATUS_BADGE,
   canApproveTransfer,
+  canCancelInTransit,
   canCancelTransfer,
   canEditTransfer,
   canCloseTransfer,
   canReceiveTransfer,
-  transferPending,
   transferRequested,
   type Transfer,
 } from '@/hooks/inventory/useTransfers';
@@ -29,6 +29,8 @@ interface TransfersTableProps {
   onReceive?: (transfer: Transfer) => void;
   onCloseTransfer?: (transfer: Transfer) => void;
   onCancel?: (transfer: Transfer) => void;
+  /** Cancels an approved transfer whose stock has not been received: the stock goes back. */
+  onCancelInTransit?: (transfer: Transfer) => void;
   onEdit?: (transfer: Transfer) => void;
   onRowClick?: (transfer: Transfer) => void;
   /** The primary toolbar button, e.g. "New Transfer". */
@@ -45,6 +47,7 @@ export function TransfersTable({
   onReceive,
   onCloseTransfer,
   onCancel,
+  onCancelInTransit,
   onEdit,
   onRowClick,
 }: TransfersTableProps) {
@@ -128,16 +131,6 @@ export function TransfersTable({
       ),
     },
     {
-      key: 'inTransit',
-      label: 'In Transit',
-      width: '90px',
-      render: (row) => (
-        <span className="text-sm font-semibold text-gray-500">
-          {formatNumber(transferPending(row))}
-        </span>
-      ),
-    },
-    {
       key: 'status',
       label: 'Status',
       width: '150px',
@@ -196,11 +189,15 @@ export function TransfersTable({
         ...(canCloseTransfer(row) && onCloseTransfer
           ? [{ label: 'Close Transfer', onClick: () => onCloseTransfer(row) }]
           : []),
+        ...(canCancelInTransit(row) && onCancelInTransit
+          ? [{ label: 'Cancel Transfer', danger: true, onClick: () => onCancelInTransit(row) }]
+          : []),
         ...(canCancelTransfer(row) && onCancel
           ? [{ label: 'Cancel Transfer', danger: true, onClick: () => onCancel(row) }]
           : []),
       ]}
       actionButton={actionButton}
+      singleActionAsButton={false}
       currentPage={page}
       totalPages={totalPages}
       onPageChange={setPage}

@@ -8,6 +8,7 @@ import { Button } from '@/components/atoms/Button';
 import { CollapsibleOverview } from '@/components/atoms/CollapsibleOverview';
 import { DetailField } from '@/components/atoms/DetailField';
 import { DataTable, type Column } from '@/components/organisms/shared/DataTable';
+import { ApproveTransferModal } from '@/components/organisms/inventory/ApproveTransferModal';
 import { ReceiveTransferPanel } from '@/components/organisms/inventory/ReceiveTransferPanel';
 import { TransferOrderPanel } from '@/components/organisms/inventory/TransferOrderPanel';
 import { TransferTimeline } from '@/components/organisms/inventory/TransferTimeline';
@@ -23,16 +24,14 @@ import { useUserNames } from '@/hooks/inventory/useUserNames';
 import {
   TRANSFER_STATUS_BADGE,
   canApproveTransfer,
+  canCancelInTransit,
   canCancelTransfer,
   canEditTransfer,
   canCloseTransfer,
   canReceiveTransfer,
-  linePending,
   useTransfers,
   type TransferLine,
 } from '@/hooks/inventory/useTransfers';
-import { useToast } from '@/hooks/useToast';
-import { extractError } from '@/lib/extractError';
 import { formatDate } from '@/lib/formatters';
 import { pageContent, pageHeader } from '@/lib/layout';
 
@@ -45,12 +44,12 @@ export default function TransferDetailsPage({
 }) {
   const { tenantSlug, id } = use(params);
   const base = `/${tenantSlug}/operations/inventory`;
-  const { transfers, isLoading, approveTransfer, isApproving } = useTransfers();
+  const { transfers, isLoading } = useTransfers();
   const { items } = useInventoryItems();
   const unitSymbol = useUnitSymbol();
-  const toast = useToast();
   const userName = useUserNames();
   const canApprove = useCanApprove('TRANSFER');
+  const [approveOpen, setApproveOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -58,16 +57,6 @@ export default function TransferDetailsPage({
   const [rejectOpen, setRejectOpen] = useState(false);
 
   const transfer = transfers.find((t) => t.id === id);
-
-  const approve = async () => {
-    if (!transfer) return;
-    try {
-      await approveTransfer(transfer.id);
-      toast.success('Transfer approved');
-    } catch (err) {
-      toast.error(extractError(err, 'Could not approve the transfer'));
-    }
-  };
 
   if (!isLoading && !transfer) {
     return (
@@ -122,12 +111,6 @@ export default function TransferDetailsPage({
       render: (l) => quantity(l.dispatchedQuantity, l.itemId),
     },
     {
-      key: 'inTransit',
-      label: 'In Transit',
-      width: '100px',
-      render: (l) => quantity(linePending(l), l.itemId),
-    },
-    {
       key: 'received',
       label: 'Received',
       width: '100px',
@@ -163,12 +146,7 @@ export default function TransferDetailsPage({
           <div className="flex items-center gap-3">
             {canApprove && canApproveTransfer(transfer) && (
               <>
-                <Button
-                  size="xs"
-                  onClick={approve}
-                  isLoading={isApproving}
-                  loadingText="Approving..."
-                >
+                <Button size="xs" onClick={() => setApproveOpen(true)}>
                   Approve
                 </Button>
                 <Button size="xs" variant="outline" onClick={() => setRejectOpen(true)}>
@@ -191,7 +169,7 @@ export default function TransferDetailsPage({
                 Edit Transfer
               </Button>
             )}
-            {canCancelTransfer(transfer) && (
+            {(canCancelTransfer(transfer) || (canApprove && canCancelInTransit(transfer))) && (
               <Button size="xs" variant="danger" onClick={() => setCancelOpen(true)}>
                 Cancel Transfer
               </Button>
@@ -242,6 +220,10 @@ export default function TransferDetailsPage({
         </div>
       </div>
 
+      <ApproveTransferModal
+        transfer={approveOpen ? transfer : null}
+        onClose={() => setApproveOpen(false)}
+      />
       <ReceiveTransferPanel
         key={`receive-${transfer.id}-${receiveOpen}`}
         transfer={receiveOpen ? transfer : null}
