@@ -103,12 +103,21 @@ describe('InventoryService transfer orders - payload', () => {
 });
 
 describe('InventoryService transfer orders - approval', () => {
-  it('approves and records who', async () => {
-    const { service, update } = setup('PENDING_APPROVAL', [line()]);
+  it('approving sends the stock: the transfer goes straight to in transit and records who', async () => {
+    // Every line already fully sent, so no stock is touched here: this checks the status and who.
+    const { service, update } = setup('PENDING_APPROVAL', [line({ dispatchedQuantity: D(100) })]);
     await service.approveTransfer('t', 'approver', 't1');
     expect(update.mock.calls[0][0]).toMatchObject({
-      data: { status: 'APPROVED', approvedBy: 'approver' },
+      data: { status: 'IN_TRANSIT', approvedBy: 'approver' },
     });
+  });
+
+  it('fails the approval, moving nothing, when the source cannot supply a line', async () => {
+    const { service, update, tx } = setup('PENDING_APPROVAL', [line()]);
+    // The item lock finds nothing, so the approval throws before any stock moves.
+    (tx as unknown as { $queryRaw: jest.Mock }).$queryRaw.mockResolvedValue([]);
+    await expect(service.approveTransfer('t', 'approver', 't1')).rejects.toThrow();
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('rejects with a reason', async () => {
@@ -119,7 +128,7 @@ describe('InventoryService transfer orders - approval', () => {
     });
   });
 
-  it.each(['APPROVED', 'IN_TRANSIT', 'REJECTED', 'CANCELLED'])(
+  it.each(['IN_TRANSIT', 'PARTIALLY_RECEIVED', 'REJECTED', 'CANCELLED'])(
     'cannot approve or reject a %s transfer',
     async (status) => {
       const { service, update } = setup(status, [line()]);
@@ -133,17 +142,17 @@ describe('InventoryService transfer orders - approval', () => {
 });
 
 describe('InventoryService transfer orders - cancel and close', () => {
-  it.each(['PENDING_APPROVAL', 'APPROVED'])('cancels a %s transfer', async (status) => {
-    const { service, update } = setup(status, [line()]);
+  it('cancels a transfer waiting for approval', async () => {
+    const { service, update } = setup('PENDING_APPROVAL', [line()]);
     await service.cancelTransfer('t', 't1');
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'CANCELLED' } }));
   });
 
-  it.each(['IN_TRANSIT', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED'])(
+  it.each(['APPROVED', 'IN_TRANSIT', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED'])(
     'cannot cancel a %s transfer',
     async (status) => {
       const { service, update } = setup(status, [line()]);
-      await expect(service.cancelTransfer('t', 't1')).rejects.toThrow(/not been dispatched/);
+      await expect(service.cancelTransfer('t', 't1')).rejects.toThrow(/waiting for approval/);
       expect(update).not.toHaveBeenCalled();
     },
   );
@@ -173,50 +182,7 @@ describe('InventoryService transfer orders - cancel and close', () => {
   );
 });
 
-describe('InventoryService transfer orders - dispatch and receive guards', () => {
-  const dispatch = (service: InventoryService, quantity = '10') =>
-    service.dispatchTransfer('t', 'u', 't1', {
-      dispatchDate: '2026-11-24',
-      lines: [{ lineId: 'l1', quantity }],
-    });
-
-  it('will not dispatch before approval', async () => {
-    const { service } = setup('PENDING_APPROVAL', [line()]);
-    await expect(dispatch(service)).rejects.toThrow(/must be approved/);
-  });
-
-  it.each(['REJECTED', 'CANCELLED', 'CLOSED', 'RECEIVED'])(
-    'will not dispatch a %s transfer',
-    async (status) => {
-      const { service } = setup(status, [line()]);
-      await expect(dispatch(service)).rejects.toThrow();
-    },
-  );
-
-  it('will not dispatch more than is requested and not yet dispatched', async () => {
-    const { service } = setup('APPROVED', [line({ dispatchedQuantity: D(95) })]);
-    await expect(dispatch(service, '6')).rejects.toThrow(/exceeds what is requested/);
-  });
-
-  it('refuses an unknown line and a repeated line', async () => {
-    const { service } = setup('APPROVED', [line()]);
-    await expect(
-      service.dispatchTransfer('t', 'u', 't1', {
-        dispatchDate: '2026-11-24',
-        lines: [{ lineId: 'nope', quantity: '1' }],
-      }),
-    ).rejects.toThrow(/line not found/);
-    expect(() =>
-      service.dispatchTransfer('t', 'u', 't1', {
-        dispatchDate: '2026-11-24',
-        lines: [
-          { lineId: 'l1', quantity: '1' },
-          { lineId: 'l1', quantity: '1' },
-        ],
-      }),
-    ).toThrow(/only appear once/);
-  });
-
+describe('InventoryService transfer orders - receive guards', () => {
   const receive = (service: InventoryService, body: object) =>
     service.receiveTransfer('t', 'u', 't1', {
       receiveDate: '2026-11-25',
@@ -228,14 +194,21 @@ describe('InventoryService transfer orders - dispatch and receive guards', () =>
     await expect(
       receive(service, { receivedQuantity: '50', damagedQuantity: '8', missingQuantity: '3' }),
     ).rejects.toThrow(/exceed what is in transit/);
-    const pending = setup('APPROVED', [line()]);
+    const pending = setup('IN_TRANSIT', [line()]);
     await expect(receive(pending.service, { receivedQuantity: '1' })).rejects.toThrow(
       /exceed what is in transit/,
     );
   });
 
   it('will not receive a transfer that is not under way', async () => {
-    for (const status of ['PENDING_APPROVAL', 'REJECTED', 'CANCELLED', 'CLOSED', 'RECEIVED']) {
+    for (const status of [
+      'PENDING_APPROVAL',
+      'APPROVED',
+      'REJECTED',
+      'CANCELLED',
+      'CLOSED',
+      'RECEIVED',
+    ]) {
       const { service } = setup(status, [line({ dispatchedQuantity: D(10) })]);
       await expect(receive(service, { receivedQuantity: '1' })).rejects.toThrow();
     }

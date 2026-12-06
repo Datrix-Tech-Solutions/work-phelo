@@ -7,7 +7,6 @@ import {
   CloseTransferModal,
   RejectTransferModal,
 } from '@/components/organisms/inventory/TransferActionModals';
-import { DispatchTransferPanel } from '@/components/organisms/inventory/DispatchTransferPanel';
 import { ReceiveTransferPanel } from '@/components/organisms/inventory/ReceiveTransferPanel';
 import { TransfersTable } from '@/components/organisms/inventory/TransfersTable';
 import { useCanApprove } from '@/hooks/inventory/useApprovalAccess';
@@ -22,7 +21,7 @@ interface TransfersManagerProps {
 }
 
 /**
- * A transfers table with its Dispatch and Receive forms and its Reject, Close and Cancel
+ * A transfers table with its Receive form and its Reject, Close and Cancel
  * confirmations. Selecting a row opens that transfer's details page.
  */
 export function TransfersManager({ transfers, isLoading, actionButton }: TransfersManagerProps) {
@@ -31,12 +30,10 @@ export function TransfersManager({ transfers, isLoading, actionButton }: Transfe
   const toast = useToast();
   const canApprove = useCanApprove('TRANSFER');
   const { approveTransfer } = useTransfers();
-  const [dispatchId, setDispatchId] = useState<string | null>(null);
   const [receiveId, setReceiveId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Transfer | null>(null);
   const [closeTarget, setCloseTarget] = useState<Transfer | null>(null);
   const [rejectTarget, setRejectTarget] = useState<Transfer | null>(null);
-  const dispatchTarget = transfers.find((t) => t.id === dispatchId) ?? null;
   const receiveTarget = transfers.find((t) => t.id === receiveId) ?? null;
 
   const approve = async (transfer: Transfer) => {
@@ -56,16 +53,10 @@ export function TransfersManager({ transfers, isLoading, actionButton }: Transfe
         actionButton={actionButton}
         onApprove={canApprove ? approve : undefined}
         onReject={canApprove ? setRejectTarget : undefined}
-        onDispatch={canApprove ? (t) => setDispatchId(t.id) : undefined}
         onReceive={canApprove ? (t) => setReceiveId(t.id) : undefined}
         onCloseTransfer={canApprove ? setCloseTarget : undefined}
         onCancel={setCancelTarget}
         onRowClick={(t) => router.push(`/${tenantSlug}/operations/inventory/transfers/${t.id}`)}
-      />
-      <DispatchTransferPanel
-        key={`dispatch-${dispatchTarget?.id ?? 'none'}`}
-        transfer={dispatchTarget}
-        onClose={() => setDispatchId(null)}
       />
       <ReceiveTransferPanel
         key={`receive-${receiveTarget?.id ?? 'none'}`}

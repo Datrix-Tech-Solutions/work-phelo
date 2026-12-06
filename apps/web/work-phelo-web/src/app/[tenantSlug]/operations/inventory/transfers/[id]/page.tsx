@@ -8,7 +8,6 @@ import { Button } from '@/components/atoms/Button';
 import { CollapsibleOverview } from '@/components/atoms/CollapsibleOverview';
 import { DetailField } from '@/components/atoms/DetailField';
 import { DataTable, type Column } from '@/components/organisms/shared/DataTable';
-import { DispatchTransferPanel } from '@/components/organisms/inventory/DispatchTransferPanel';
 import { ReceiveTransferPanel } from '@/components/organisms/inventory/ReceiveTransferPanel';
 import { TransferTimeline } from '@/components/organisms/inventory/TransferTimeline';
 import {
@@ -25,7 +24,6 @@ import {
   canApproveTransfer,
   canCancelTransfer,
   canCloseTransfer,
-  canDispatchTransfer,
   canReceiveTransfer,
   linePending,
   useTransfers,
@@ -51,7 +49,6 @@ export default function TransferDetailsPage({
   const toast = useToast();
   const userName = useUserNames();
   const canApprove = useCanApprove('TRANSFER');
-  const [dispatchOpen, setDispatchOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
@@ -176,11 +173,6 @@ export default function TransferDetailsPage({
                 </Button>
               </>
             )}
-            {canApprove && canDispatchTransfer(transfer) && (
-              <Button size="xs" variant="outline" onClick={() => setDispatchOpen(true)}>
-                Dispatch Items
-              </Button>
-            )}
             {canApprove && canReceiveTransfer(transfer) && (
               <Button size="xs" variant="outline" onClick={() => setReceiveOpen(true)}>
                 Receive Items
@@ -242,11 +234,6 @@ export default function TransferDetailsPage({
         </div>
       </div>
 
-      <DispatchTransferPanel
-        key={`dispatch-${transfer.id}-${dispatchOpen}`}
-        transfer={dispatchOpen ? transfer : null}
-        onClose={() => setDispatchOpen(false)}
-      />
       <ReceiveTransferPanel
         key={`receive-${transfer.id}-${receiveOpen}`}
         transfer={receiveOpen ? transfer : null}

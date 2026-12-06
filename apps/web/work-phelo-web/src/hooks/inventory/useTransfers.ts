@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { inventoryApi, inventoryKeys, toNumber } from '@/hooks/inventory/inventoryApi';
 
 export type TransferStatus =
-  /** Placed, waiting for someone to approve it; nothing can be dispatched yet. */
+  /** Placed, waiting for someone to approve it; approving sends the stock. */
   | 'PENDING_APPROVAL'
   /** Approved, nothing sent yet. */
   | 'APPROVED'
@@ -68,22 +68,15 @@ export const lineSettled = (l: TransferLine) =>
   l.receivedQuantity + l.damagedQuantity + l.missingQuantity;
 /** Sent but not yet accounted for: the stock still on its way. */
 export const linePending = (l: TransferLine) => Math.max(0, l.dispatchedQuantity - lineSettled(l));
-/** Requested but not yet sent. */
-export const lineToDispatch = (l: TransferLine) =>
-  Math.max(0, l.requestedQuantity - l.dispatchedQuantity);
 
 export const transferPending = (t: Transfer) => t.lines.reduce((s, l) => s + linePending(l), 0);
 export const transferRequested = (t: Transfer) =>
   t.lines.reduce((s, l) => s + l.requestedQuantity, 0);
 
 export const canApproveTransfer = (t: Transfer) => t.status === 'PENDING_APPROVAL';
-export const canDispatchTransfer = (t: Transfer) =>
-  ['APPROVED', 'IN_TRANSIT', 'PARTIALLY_RECEIVED'].includes(t.status) &&
-  t.lines.some((l) => lineToDispatch(l) > 0);
 export const canReceiveTransfer = (t: Transfer) =>
   ['IN_TRANSIT', 'PARTIALLY_RECEIVED'].includes(t.status) && transferPending(t) > 0;
-export const canCancelTransfer = (t: Transfer) =>
-  t.status === 'PENDING_APPROVAL' || t.status === 'APPROVED';
+export const canCancelTransfer = (t: Transfer) => t.status === 'PENDING_APPROVAL';
 export const canCloseTransfer = (t: Transfer) =>
   t.status === 'PARTIALLY_RECEIVED' && transferPending(t) === 0;
 
@@ -158,12 +151,6 @@ export interface NewTransfer {
   lines: { itemId: string; variant: string | null; quantity: number }[];
 }
 
-export interface TransferDispatch {
-  date: string;
-  notes: string | null;
-  lines: { lineId: string; quantity: number }[];
-}
-
 export interface TransferReceipt {
   date: string;
   notes: string | null;
@@ -185,7 +172,7 @@ export function useTransfers() {
   const transfers = useMemo(() => (data ?? []).map(fromApi), [data]);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: inventoryKeys.transfers });
-  // Dispatching and receiving move stock, so stock figures, batches and movements change too.
+  // Approving (which sends the stock) and receiving move stock, so stock figures, batches and movements change too.
   const refreshStock = () => {
     refresh();
     for (const key of [
@@ -215,21 +202,12 @@ export function useTransfers() {
   });
   const approve = useMutation({
     mutationFn: (id: string) => inventoryApi.post<ApiTransfer>(`/transfers/${id}/approve`, {}),
-    onSettled: refresh,
+    onSettled: refreshStock,
   });
   const reject = useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) =>
       inventoryApi.post<ApiTransfer>(`/transfers/${id}/reject`, { reason }),
     onSettled: refresh,
-  });
-  const dispatch = useMutation({
-    mutationFn: ({ id, dispatch }: { id: string; dispatch: TransferDispatch }) =>
-      inventoryApi.post<ApiTransfer>(`/transfers/${id}/dispatch`, {
-        dispatchDate: dispatch.date,
-        notes: dispatch.notes,
-        lines: dispatch.lines.map((l) => ({ lineId: l.lineId, quantity: String(l.quantity) })),
-      }),
-    onSettled: refreshStock,
   });
   const receive = useMutation({
     mutationFn: ({ id, receipt }: { id: string; receipt: TransferReceipt }) =>
@@ -263,9 +241,6 @@ export function useTransfers() {
     isApproving: approve.isPending,
     rejectTransfer: (id: string, reason: string) => reject.mutateAsync({ id, reason }),
     isRejecting: reject.isPending,
-    dispatchTransfer: (id: string, d: TransferDispatch) =>
-      dispatch.mutateAsync({ id, dispatch: d }),
-    isDispatching: dispatch.isPending,
     receiveTransfer: (id: string, receipt: TransferReceipt) => receive.mutateAsync({ id, receipt }),
     isReceiving: receive.isPending,
     cancelTransfer: cancel.mutateAsync,

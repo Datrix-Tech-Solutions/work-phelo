@@ -42,7 +42,6 @@ import {
   StockInDto,
   PurchaseOrderDto,
   TransferOrderDto,
-  DispatchTransferDto,
   ReceiveTransferDto,
   ReceivePurchaseOrderDto,
   AssignVariantDto,
@@ -566,7 +565,7 @@ export class TransfersController {
   create(@Req() req: UserRequest, @Body() dto: TransferOrderDto) {
     return this.service.createTransfer(req.user.tenantId, req.user.id, dto);
   }
-  // Approving, dispatching and receiving need the resource's EDIT permission, which keeps them
+  // Approving (which sends the stock), receiving and closing need the resource's EDIT permission, which keeps them
   // apart from placing a transfer.
   @Post(':id/approve')
   @HttpCode(200)
@@ -583,16 +582,6 @@ export class TransfersController {
     @Body() dto: RejectionDto,
   ) {
     return this.service.rejectTransfer(req.user.tenantId, req.user.id, id, dto.reason);
-  }
-  @Post(':id/dispatch')
-  @HttpCode(201)
-  @RequirePermissions('operations.inventory.transfers:EDIT')
-  dispatch(
-    @Req() req: UserRequest,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: DispatchTransferDto,
-  ) {
-    return this.service.dispatchTransfer(req.user.tenantId, req.user.id, id, dto);
   }
   @Post(':id/receive')
   @HttpCode(201)
