@@ -1,15 +1,33 @@
+import { OPENAI_RESPONSES_ENDPOINT } from '../openai-responses.adapter';
 import { sha256 } from './grant';
 
-const endpoint = 'https://api.openai.com/v1/responses';
+const admissions = new Set<symbol>();
 
-/** The relay must synchronously start the write on a prepared channel. */
+export function consumeProbeAdmission(admission: symbol): boolean {
+  return admissions.delete(admission);
+}
+
+export interface ProbeFrame {
+  readonly endpoint: string;
+  readonly project: string;
+  readonly model: string;
+  readonly body: string;
+  readonly digest: string;
+  readonly authorization: string;
+}
+
+/** A transport instance belongs to exactly one runner invocation. */
 export interface ProbeTransport {
   readonly project: string;
   readonly emergencyStop: AbortSignal;
-  initiate(input: string, request: RequestInit): Promise<Response>;
+  prepare?(frame: Readonly<ProbeFrame>, signal: AbortSignal): Promise<void>;
+  /** Synchronously admits the staged write, then returns a promise for the response. */
+  initiate(input: string, request: RequestInit, admission: symbol): Promise<Response>;
+  close?(): void;
 }
 
 export function createProbeEgress(transport: ProbeTransport, project: string, digest: string) {
+  const stop = transport.emergencyStop;
   let inFence = false;
   let initiated = false;
   let upstreamResponse = false;
@@ -18,9 +36,9 @@ export function createProbeEgress(transport: ProbeTransport, project: string, di
     if (
       !inFence ||
       initiated ||
-      transport.emergencyStop.aborted ||
+      stop.aborted ||
       transport.project !== project ||
-      input !== endpoint ||
+      input !== OPENAI_RESPONSES_ENDPOINT ||
       request?.method !== 'POST' ||
       request.redirect !== 'error' ||
       !request.signal ||
@@ -31,8 +49,16 @@ export function createProbeEgress(transport: ProbeTransport, project: string, di
       throw new Error('Probe egress denied');
 
     initiated = true;
-    const signal = AbortSignal.any([request.signal, transport.emergencyStop]);
-    const response = await transport.initiate(input, { ...request, signal });
+    const signal = AbortSignal.any([request.signal, stop]);
+    const admission = Symbol('single synchronous probe write');
+    admissions.add(admission);
+    let pending: Promise<Response>;
+    try {
+      pending = transport.initiate(input, { ...request, signal }, admission);
+    } finally {
+      admissions.delete(admission);
+    }
+    const response = await pending;
     upstreamResponse = !response.redirected;
     const candidate = upstreamResponse && response.headers.get('x-request-id');
     if (candidate && /^req_[A-Za-z0-9_-]{1,120}$/.test(candidate)) requestId = candidate;
@@ -41,7 +67,7 @@ export function createProbeEgress(transport: ProbeTransport, project: string, di
   return {
     http,
     withinFence(start: () => void) {
-      if (inFence || initiated || transport.emergencyStop.aborted) return;
+      if (inFence || initiated || stop.aborted) return;
       inFence = true;
       try {
         start();

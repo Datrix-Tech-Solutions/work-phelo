@@ -1,4 +1,5 @@
 import { createHash, verify, type KeyObject } from 'node:crypto';
+import { OPENAI_RESPONSES_ENDPOINT, OPENAI_RESPONSES_MODEL } from '../openai-responses.adapter';
 
 export interface OperatorProbeGrant {
   readonly issuer: string;
@@ -8,6 +9,7 @@ export interface OperatorProbeGrant {
   readonly contentSha256: string;
   readonly envelopeSha256: string;
   readonly model: string;
+  readonly destination: string;
   readonly project: string;
   readonly pricingRevision: string;
   readonly budgetMicros: number;
@@ -24,7 +26,7 @@ export function sha256(bytes: string) {
 
 export function grantMessage(grant: Readonly<OperatorProbeGrant>) {
   return JSON.stringify([
-    'workphelo.operator-probe.grant.v1',
+    'workphelo.operator-probe.grant.v2',
     'workphelo.operator-probe.relay',
     grant.issuer,
     grant.operatorId,
@@ -33,6 +35,7 @@ export function grantMessage(grant: Readonly<OperatorProbeGrant>) {
     grant.contentSha256,
     grant.envelopeSha256,
     grant.model,
+    ['POST', grant.destination],
     grant.project,
     grant.pricingRevision,
     'USD',
@@ -56,6 +59,8 @@ export function verifyOperatorGrant(
     issuer.publicKey.asymmetricKeyType !== 'ed25519' ||
     grant.issuer !== issuer.id ||
     grant.operatorId !== trustedOperatorId ||
+    grant.destination !== OPENAI_RESPONSES_ENDPOINT ||
+    grant.model !== OPENAI_RESPONSES_MODEL ||
     ![
       grant.issuer,
       grant.operatorId,

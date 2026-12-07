@@ -8,8 +8,10 @@ import type {
   InferenceTokenUsage,
 } from './external-inference-contract';
 
-const endpoint = 'https://api.openai.com/v1/responses';
-const model = 'gpt-6-luna';
+export const OPENAI_RESPONSES_ENDPOINT = 'https://api.openai.com/v1/responses';
+export const OPENAI_RESPONSES_MODEL = 'gpt-6-luna';
+const endpoint = OPENAI_RESPONSES_ENDPOINT;
+const model = OPENAI_RESPONSES_MODEL;
 const instructions = 'Return the supplied approved answer verbatim in the answer field.';
 const unknownAccounting = Object.freeze({ status: 'unknown' as const });
 const answerObject =
@@ -143,32 +145,11 @@ function normalizeUsage(
 }
 
 /** Construct only from server-owned policy and an independently approved request envelope. */
-export function createOpenAiResponsesAdapter(
-  options: OpenAiResponsesAdapterOptions,
-  http: typeof fetch = fetch,
-): ExternalInferenceAdapter {
-  const {
-    apiKey,
-    maxInputTokens,
-    maxOutputTokens,
-    maxRequestBytes,
-    maxResponseBytes,
-    recordIdentifiers,
-  } = options;
-  const { question, answer } = options.approvedInput;
-  if (
-    typeof apiKey !== 'string' ||
-    !/^[!-~]{1,512}$/.test(apiKey) ||
-    !boundedText(question, 256) ||
-    !boundedText(answer, 1_024) ||
-    !boundedInteger(maxInputTokens, 1, 2_048) ||
-    !boundedInteger(maxOutputTokens, 16, 256) ||
-    !boundedInteger(maxRequestBytes, 1, 8_192) ||
-    !boundedInteger(maxResponseBytes, 1, 65_536)
-  )
-    throw new TypeError('Invalid OpenAI adapter configuration');
-
-  const body = JSON.stringify({
+export function serializeOpenAiResponsesBody(
+  { question, answer }: ExternalInferenceRequest['input'],
+  maxOutputTokens: number,
+): string {
+  return JSON.stringify({
     model,
     instructions,
     input: JSON.stringify({ question, answer }),
@@ -193,6 +174,34 @@ export function createOpenAiResponsesAdapter(
       },
     },
   });
+}
+
+export function createOpenAiResponsesAdapter(
+  options: OpenAiResponsesAdapterOptions,
+  http: typeof fetch,
+): ExternalInferenceAdapter {
+  const {
+    apiKey,
+    maxInputTokens,
+    maxOutputTokens,
+    maxRequestBytes,
+    maxResponseBytes,
+    recordIdentifiers,
+  } = options;
+  const { question, answer } = options.approvedInput;
+  if (
+    typeof apiKey !== 'string' ||
+    !/^[!-~]{1,512}$/.test(apiKey) ||
+    !boundedText(question, 256) ||
+    !boundedText(answer, 1_024) ||
+    !boundedInteger(maxInputTokens, 1, 2_048) ||
+    !boundedInteger(maxOutputTokens, 16, 256) ||
+    !boundedInteger(maxRequestBytes, 1, 8_192) ||
+    !boundedInteger(maxResponseBytes, 1, 65_536)
+  )
+    throw new TypeError('Invalid OpenAI adapter configuration');
+
+  const body = serializeOpenAiResponsesBody({ question, answer }, maxOutputTokens);
   if (
     Buffer.byteLength(body, 'utf8') > maxRequestBytes ||
     createHash('sha256').update(body, 'utf8').digest('hex') !== options.approvedEnvelopeSha256

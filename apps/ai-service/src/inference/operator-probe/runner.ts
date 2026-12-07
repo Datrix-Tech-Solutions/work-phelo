@@ -1,6 +1,9 @@
 import { randomUUID, type KeyObject } from 'node:crypto';
 import { authorizeGuidance } from '../approved-guidance-input';
-import { createOpenAiResponsesAdapter } from '../openai-responses.adapter';
+import {
+  createOpenAiResponsesAdapter,
+  serializeOpenAiResponsesBody,
+} from '../openai-responses.adapter';
 import {
   createOperatorOutboundCoordinator,
   type ExecutionPolicy,
@@ -73,6 +76,7 @@ export async function runOperatorProbe(
   callerSignal: AbortSignal,
 ): Promise<RunResult> {
   let claimed = false;
+  let closeTransport: (() => void) | undefined;
   try {
     const grant = Object.freeze({ ...config.grant });
     const policy = Object.freeze({ ...config.policy });
@@ -114,6 +118,14 @@ export async function runOperatorProbe(
     let identifiers: Readonly<{ requestId?: string; responseId: string }> | undefined;
     let structuredOutput = false;
     let usage: ProbeOutcome['usage'] = unknownUsage;
+    const frame = Object.freeze({
+      endpoint: grant.destination,
+      project: grant.project,
+      model: grant.model,
+      body: serializeOpenAiResponsesBody(approved.input, policy.maxOutputTokens),
+      digest: grant.envelopeSha256,
+      authorization: `Bearer ${apiKey}`,
+    });
     const egress = createProbeEgress(transport, grant.project, grant.envelopeSha256);
     const adapter = createOpenAiResponsesAdapter(
       {
@@ -177,16 +189,32 @@ export async function runOperatorProbe(
               }
             : undefined,
         read: async () => ((await ledger.isActive(claim)) ? snapshot : undefined),
-        atSubmission: async (fenceSignal, start) =>
-          ledger.atSubmission(claim, fenceSignal, () => {
+        async atSubmission(fenceSignal, start) {
+          if (transport.prepare) {
+            const current = authorizeGuidance(question, Date.now());
+            if (
+              fenceSignal.aborted ||
+              !verifyOperatorGrant(signature, grant, issuer, operatorId, Date.now()) ||
+              current?.binding.contentSha256 !== grant.contentSha256 ||
+              !(await ledger.isActive(claim)) ||
+              fenceSignal.aborted
+            )
+              return;
+            closeTransport = () => transport.close?.();
+            await transport.prepare(frame, fenceSignal);
+          }
+          await ledger.atSubmission(claim, fenceSignal, () => {
             if (verifyOperatorGrant(signature, grant, issuer, operatorId, Date.now())) {
               egress.withinFence(() => start(snapshot, transport.emergencyStop));
             }
-          }),
+          });
+        },
       },
     });
 
     const result = await coordinator.execute(signature, signal);
+    closeTransport?.();
+    closeTransport = undefined;
     if (!claimed) return denied;
     const { initiated, upstreamResponse, requestId } = egress.evidence();
     const exactAnswer = result.status === 'completed';
@@ -210,5 +238,7 @@ export async function runOperatorProbe(
       : { status: 'audit_unavailable' };
   } catch {
     return claimed ? { status: 'audit_unavailable' } : denied;
+  } finally {
+    closeTransport?.();
   }
 }
