@@ -9,7 +9,6 @@ import { PurchaseOrdersTable } from '@/components/organisms/inventory/PurchaseOr
 import { RecordInvoicePanel } from '@/components/organisms/inventory/RecordInvoicePanel';
 import { ReceivePurchaseOrderPanel } from '@/components/organisms/inventory/ReceivePurchaseOrderPanel';
 import { RejectPurchaseOrderModal } from '@/components/organisms/inventory/RejectPurchaseOrderModal';
-import { useCanApprove } from '@/hooks/inventory/useApprovalAccess';
 import { usePurchaseOrders, type PurchaseOrder } from '@/hooks/inventory/usePurchaseOrders';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
@@ -44,7 +43,6 @@ export function PurchaseOrdersManager({
   const [closeTarget, setCloseTarget] = useState<PurchaseOrder | null>(null);
   const [rejectTarget, setRejectTarget] = useState<PurchaseOrder | null>(null);
   const toast = useToast();
-  const canApprove = useCanApprove('PURCHASE_ORDER');
   const { approvePurchaseOrder } = usePurchaseOrders();
   const approve = async (order: PurchaseOrder) => {
     try {
@@ -68,8 +66,8 @@ export function PurchaseOrdersManager({
         onRecordInvoice={(o) => setInvoiceId(o.id)}
         onCancel={setCancelTarget}
         onCloseOrder={setCloseTarget}
-        onApprove={canApprove ? approve : undefined}
-        onReject={canApprove ? setRejectTarget : undefined}
+        onApprove={approve}
+        onReject={setRejectTarget}
         onRowClick={(o) => {
           const href = `/${tenantSlug}/operations/inventory/purchase-orders/${o.id}`;
           router.push(sourceLabel ? link(href, sourceLabel) : href);

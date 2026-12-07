@@ -31,12 +31,12 @@ export function isModuleSet(set: PermissionSet, module: string): boolean {
 }
 
 /** Users who hold at least one permission of the module, through a role or a direct grant. */
-export function useModuleUsers(module: string) {
+export function useModuleUsers(module: string, resourcePrefix?: string) {
   const { data: rawUsers, isLoading: isLoadingUsers } = useQuery({
-    queryKey: ['permissions', 'module-users', module],
+    queryKey: ['permissions', 'module-users', module, resourcePrefix],
     queryFn: async () => {
       const res = await api.get<ModuleUserResponse[]>('/auth/permissions/module-users', {
-        params: { module },
+        params: { module, resourcePrefix },
       });
       return res.data;
     },

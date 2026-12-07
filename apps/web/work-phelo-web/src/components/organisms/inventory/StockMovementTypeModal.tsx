@@ -1,5 +1,6 @@
 'use client';
 
+import { PERMISSION_AREA, useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, SlidersHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Modal } from '@/components/organisms/shared/Modal';
@@ -50,6 +51,9 @@ interface StockMovementTypeModalProps {
 }
 
 export function StockMovementTypeModal({ isOpen, onClose, onSelect }: StockMovementTypeModalProps) {
+  const { canSomewhere } = useWarehouseAccess();
+  const options = OPTIONS.filter((o) => canSomewhere(`${PERMISSION_AREA[o.type]}:CREATE`));
+
   return (
     <Modal
       isOpen={isOpen}
@@ -59,7 +63,7 @@ export function StockMovementTypeModal({ isOpen, onClose, onSelect }: StockMovem
       width="max-w-xl"
     >
       <div className="grid grid-cols-1 gap-3 mt-4 sm:grid-cols-2">
-        {OPTIONS.map((o) => (
+        {options.map((o) => (
           <button
             key={o.type}
             type="button"

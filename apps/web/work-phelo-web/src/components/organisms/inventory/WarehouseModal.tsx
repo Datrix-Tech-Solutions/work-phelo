@@ -1,6 +1,7 @@
 'use client';
 
 import type { ChangeEvent } from 'react';
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useEffect } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { Modal } from '@/components/organisms/shared/Modal';
@@ -14,7 +15,11 @@ import {
   type InventoryLocationType,
   type InventoryWarehouse,
 } from '@/hooks/inventory/useInventoryWarehouses';
-import { useInventoryModuleUsers } from '@/hooks/inventory/useInventoryModuleUsers';
+import {
+  personName,
+  useWarehouseStaffActions,
+  useWarehouseStaffCandidates,
+} from '@/hooks/inventory/useWarehouseStaff';
 import { useBranchOptions } from '@/hooks/hr/useBranches';
 import { useMultiEntryPanel } from '@/hooks/useMultiEntryPanel';
 import { useToast } from '@/hooks/useToast';
@@ -40,9 +45,9 @@ interface WarehouseFormValues {
   name: string;
   code: string;
   type: FormLocationType;
-  /** Not saved yet: the service has no field for branch, manager or description. */
-  branchId: string;
   managerId: string;
+  /** Not saved yet: the service has no field for branch or description. */
+  branchId: string;
   description: string;
   status: 'ACTIVE' | 'INACTIVE';
 }
@@ -70,7 +75,9 @@ export function WarehouseModal({ isOpen, onClose, warehouse }: WarehouseModalPro
   const { createWarehouse, isPending } = useCreateInventoryWarehouse();
   const { updateWarehouse } = useUpdateInventoryWarehouse();
   const { data: branches = [] } = useBranchOptions(isOpen);
-  const { users: managers } = useInventoryModuleUsers();
+  const { isAdmin } = useWarehouseAccess();
+  const { candidates: managers } = useWarehouseStaffCandidates(isOpen && isAdmin);
+  const { setManager, isSettingManager } = useWarehouseStaffActions();
 
   const {
     register,
@@ -91,7 +98,7 @@ export function WarehouseModal({ isOpen, onClose, warehouse }: WarehouseModalPro
             code: warehouse.code,
             type: warehouse.type,
             branchId: '',
-            managerId: '',
+            managerId: warehouse.managerUserId ?? '',
             description: '',
             status: warehouse.status,
           }
@@ -120,13 +127,24 @@ export function WarehouseModal({ isOpen, onClose, warehouse }: WarehouseModalPro
       type: toApiType(data.type),
       status: data.status,
     };
+    // The manager is saved separately, since only admins may choose one.
+    const saveManager = async (warehouseId: string, current: string) => {
+      if (!isAdmin || data.managerId === current) return;
+      try {
+        await setManager({ warehouseId, userId: data.managerId || null });
+      } catch (err) {
+        toast.error(extractError(err, 'Warehouse saved, but the manager was not'));
+      }
+    };
     if (warehouse) {
       await updateWarehouse(warehouse.id, values);
+      await saveManager(warehouse.id, warehouse.managerUserId ?? '');
       toast.success('Warehouse updated successfully');
       handleClose();
       return;
     }
-    await createWarehouse(values);
+    const created = await createWarehouse(values);
+    await saveManager(created.id, '');
     toast.success('Warehouse created successfully');
     entry.finishSave(
       { title: 'Warehouse Added!', message: `${data.name.trim()} has been added.` },
@@ -160,7 +178,11 @@ export function WarehouseModal({ isOpen, onClose, warehouse }: WarehouseModalPro
           <Button variant="outline" onClick={handleClose} disabled={isPending}>
             Cancel
           </Button>
-          <Button isLoading={isPending} loadingText="Saving…" onClick={handleSubmit(onSubmit)}>
+          <Button
+            isLoading={isPending || isSettingManager}
+            loadingText="Saving…"
+            onClick={handleSubmit(onSubmit)}
+          >
             {isEditing ? 'Save Changes' : 'Save Warehouse'}
           </Button>
         </div>
@@ -232,19 +254,25 @@ export function WarehouseModal({ isOpen, onClose, warehouse }: WarehouseModalPro
           </div>
         </div>
 
-        <Controller
-          control={control}
-          name="managerId"
-          render={({ field }) => (
-            <SearchSelect
-              label="Warehouse Manager"
-              placeholder="Select manager"
-              options={managers.map((u) => ({ value: u.id, label: u.name, sublabel: u.email }))}
-              value={field.value}
-              onChange={field.onChange}
-            />
-          )}
-        />
+        {isAdmin && (
+          <Controller
+            control={control}
+            name="managerId"
+            render={({ field }) => (
+              <SearchSelect
+                label="Warehouse Manager"
+                placeholder="Select manager"
+                options={managers.map((u) => ({
+                  value: u.id,
+                  label: personName(u),
+                  sublabel: u.email,
+                }))}
+                value={field.value}
+                onChange={field.onChange}
+              />
+            )}
+          />
+        )}
 
         <FormField
           label="Description"

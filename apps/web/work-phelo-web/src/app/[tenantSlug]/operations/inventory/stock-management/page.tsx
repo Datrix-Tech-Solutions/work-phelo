@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { Suspense, useEffect, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { StockMovementsTable } from '@/components/organisms/inventory/StockMovementsTable';
@@ -19,6 +20,10 @@ const asMovementType = (value: string | null): StockMovementType | null =>
 
 function StockManagementInner() {
   const [typePickerOpen, setTypePickerOpen] = useState(false);
+  const { canSomewhere } = useWarehouseAccess();
+  const canRecord = ['stock-in', 'stock-out', 'transfers', 'adjustments'].some((area) =>
+    canSomewhere(`${area}:CREATE`),
+  );
   const router = useRouter();
   const { tenantSlug } = useParams<{ tenantSlug: string }>();
   // A new transfer is a transfer order (approve, dispatch, receive), made on the Transfers page.
@@ -48,6 +53,11 @@ function StockManagementInner() {
   const openDraft = (id: string) => {
     const draft = drafts.find((d) => d.id === id);
     if (!draft) return;
+    // A transfer draft saved before transfers became orders is started again as an order.
+    if (draft.type === 'TRANSFER') {
+      newTransfer();
+      return;
+    }
     setActiveDraft(draft);
     setMovementType(draft.type);
   };
@@ -65,7 +75,11 @@ function StockManagementInner() {
           onDraftClick={openDraft}
           typeFilter
           initialType={initialType}
-          actionButton={{ label: 'Record Movement', onClick: () => setTypePickerOpen(true) }}
+          actionButton={
+            canRecord
+              ? { label: 'Record Movement', onClick: () => setTypePickerOpen(true) }
+              : undefined
+          }
         />
       </div>
 
@@ -91,13 +105,6 @@ function StockManagementInner() {
         isOpen={movementType === 'STOCK_OUT'}
         onClose={closePanel}
         draft={activeDraft?.type === 'STOCK_OUT' ? activeDraft : null}
-      />
-      <StockMovementPanel
-        key={`TRANSFER-${activeDraft?.type === 'TRANSFER' ? activeDraft.id : 'new'}`}
-        type="TRANSFER"
-        isOpen={movementType === 'TRANSFER'}
-        onClose={closePanel}
-        draft={activeDraft?.type === 'TRANSFER' ? activeDraft : null}
       />
       <StockMovementPanel
         key={`ADJUSTMENT-${activeDraft?.type === 'ADJUSTMENT' ? activeDraft.id : 'new'}`}

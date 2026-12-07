@@ -1,13 +1,17 @@
 'use client';
 
-import { use } from 'react';
+import { use, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { ChevronRight } from 'lucide-react';
 import { Button } from '@/components/atoms/Button';
+import {
+  InventoryPermissionSections,
+  buildInventoryPermissionResources,
+} from '@/components/molecules/inventory/InventoryPermissionSections';
 import { RoleFormFields, RoleFormValues } from '@/components/molecules/roles/RoleFormFields';
-import { useCreatePermissionSet } from '@/hooks/hr/useRoles';
+import { useCreatePermissionSet, usePermissionResources } from '@/hooks/hr/useRoles';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
 
@@ -24,6 +28,10 @@ export default function NewInventoryRolePage({
 
   const { mutate: createSet, isPending } = useCreatePermissionSet();
 
+  const { data: resources = [] } = usePermissionResources();
+  const resourceIdMap = useMemo(() => new Map(resources.map((r) => [r.name, r.id])), [resources]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+
   const {
     register,
     handleSubmit,
@@ -31,11 +39,17 @@ export default function NewInventoryRolePage({
   } = useForm<RoleFormValues>({ defaultValues: { name: '', description: '' } });
 
   const onValid = (values: RoleFormValues) => {
+    const permissions = buildInventoryPermissionResources(selectedTags, resourceIdMap);
+    if (permissions.length === 0) {
+      toast.error('Select at least one permission');
+      return;
+    }
+
     createSet(
       {
         name: values.name,
         description: values.description || undefined,
-        resources: [],
+        resources: permissions,
       },
       {
         onSuccess: () => {
@@ -61,8 +75,7 @@ export default function NewInventoryRolePage({
         <div>
           <h2 className="text-lg font-bold text-gray-900">New Permission Set</h2>
           <p className="text-sm text-gray-400 mt-0.5">
-            Create a role that can be assigned to users. Permissions will be added once inventory
-            permissions are available.
+            Create a role that can be assigned to users.
           </p>
         </div>
         <div className="flex items-center gap-3 shrink-0">
@@ -78,6 +91,17 @@ export default function NewInventoryRolePage({
       <div className="flex flex-col gap-6 lg:flex-row lg:gap-8 lg:items-start">
         <div className="w-full lg:w-96 lg:shrink-0 flex flex-col gap-5">
           <RoleFormFields register={register} errors={errors} />
+        </div>
+
+        <div className="hidden lg:block w-px self-stretch bg-gray-100 shrink-0" />
+        <div className="lg:hidden h-px bg-gray-100" />
+
+        <div className="flex-1 min-w-0 flex flex-col gap-4">
+          <div>
+            <p className="text-sm font-semibold text-gray-900">Permissions</p>
+            <p className="text-sm text-gray-400 mt-0.5">Select what this permission set can do.</p>
+          </div>
+          <InventoryPermissionSections value={selectedTags} onChange={setSelectedTags} />
         </div>
       </div>
     </div>

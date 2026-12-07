@@ -16,7 +16,7 @@ import {
   usePermissionSets,
   useRemovePermissionSet,
 } from '@/hooks/hr/useRoles';
-import { isModuleSet } from '@/hooks/useModuleUsers';
+import { isInventoryResource } from '@/components/molecules/inventory/InventoryPermissionSections';
 import { useCurrentTenantUsers } from '@/hooks/useTenants';
 import { useToast } from '@/hooks/useToast';
 import { api } from '@/lib/api';
@@ -47,10 +47,13 @@ export default function InventoryRolesPermissionsPage() {
   const { mutateAsync: assignPermissionSet, isPending: isAssigning } = useAssignPermissionSet();
   const { mutate: removePermissionSet, isPending: isRemoving } = useRemovePermissionSet();
 
-  // No inventory permissions exist yet, so a role can't be tied to the module. Until they do,
-  // roles with no permissions at all are listed here too, so a role created on this page shows up.
+  // Roles with no permissions are listed too: earlier ones created on this page have none yet.
   const filtered = (Array.isArray(setsRaw) ? setsRaw : [])
-    .filter((set) => isModuleSet(set, 'INVENTORY') || set.resources.length === 0)
+    .filter(
+      (set) =>
+        set.resources.length === 0 ||
+        set.resources.some((r) => isInventoryResource(r.resource.name)),
+    )
     .filter((set) => (search ? set.name.toLowerCase().includes(search.toLowerCase()) : true));
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const rows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);

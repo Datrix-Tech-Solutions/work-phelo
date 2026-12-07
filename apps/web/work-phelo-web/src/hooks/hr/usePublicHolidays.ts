@@ -2,10 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { CreatePublicHolidayDto, PublicHoliday, UpdatePublicHolidayDto } from '@/types/hr';
 
-export function usePublicHolidays() {
+/** The server returns the current year's holidays unless another year is asked for. */
+export function usePublicHolidays(year?: number) {
   return useQuery({
-    queryKey: ['public-holidays'],
-    queryFn: () => api.get<PublicHoliday[]>('/hr/leave/public-holidays').then((r) => r.data),
+    queryKey: year ? ['public-holidays', { year }] : ['public-holidays'],
+    queryFn: () =>
+      api
+        .get<PublicHoliday[]>('/hr/leave/public-holidays', { params: year ? { year } : undefined })
+        .then((r) => r.data),
   });
 }
 

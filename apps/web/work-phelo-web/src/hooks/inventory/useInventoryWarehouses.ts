@@ -19,9 +19,12 @@ export interface InventoryWarehouse {
   code: string;
   type: InventoryLocationType;
   address: string | null;
+  managerUserId?: string | null;
   /** Items with a stock balance row here, including zero-quantity rows. */
   itemCount: number;
   status: 'ACTIVE' | 'INACTIVE';
+  /** False for a warehouse the user can only see the name of. */
+  accessible?: boolean;
 }
 
 /** What the service accepts when saving a location. */

@@ -1,5 +1,6 @@
 'use client';
 
+import { INVENTORY_ADMIN_PERMISSIONS } from '@/components/molecules/inventory/InventoryPermissionSections';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth.store';
 import { useProjectLabels } from '@/hooks/useModuleLabels';
@@ -106,6 +107,7 @@ export const PERMISSION_TAG_GROUPS: PermissionTagGroup[] = [
     group: 'Administrator',
     tags: [
       { key: 'operations_module_admin', label: 'Operations Admin', moduleKey: 'operations' },
+      { key: 'inventory_module_admin', label: 'Inventory Admin', moduleKey: 'operations' },
       { key: 'accounting_module_admin', label: 'Accounting Admin', moduleKey: 'accounting' },
       { key: 'marketing_module_admin', label: 'Marketing Admin', moduleKey: 'marketing' },
       { key: 'recruitment_module_admin', label: 'Recruitment Admin' },
@@ -328,6 +330,8 @@ export const PERMISSION_TAG_MAPPING: Record<
   marketing_module_admin: MARKETING_ADMIN_PERMISSIONS,
 
   accounting_module_admin: ACCOUNTING_ADMIN_PERMISSIONS,
+
+  inventory_module_admin: INVENTORY_ADMIN_PERMISSIONS,
 
   // Recruitment — manage pills include the matching view, since an action is no use on a page that cannot open.
   view_vacancies: [{ resource: 'recruitment.vacancies', action: 'VIEW' }],

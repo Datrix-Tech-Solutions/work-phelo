@@ -190,6 +190,8 @@ model StockLocation {
   address         String?
   status          InventoryConfigurationStatus @default(ACTIVE)
   type            StockLocationType
+  managerUserId   String?
+  staff           StockLocationStaff[]
   createdAt       DateTime                     @default(now())
   updatedAt       DateTime                     @updatedAt
   balances        StockBalance[]
@@ -203,6 +205,20 @@ model StockLocation {
   @@unique([tenantId, name])
   @@unique([tenantId, code])
   @@unique([tenantId, id])
+  @@index([tenantId, managerUserId])
+  @@schema("inventory")
+}
+
+/// An auth user working in a warehouse. Someone with no rows (and managing none) is not limited.
+model StockLocationStaff {
+  tenantId   String
+  locationId String
+  userId     String
+  createdAt  DateTime      @default(now())
+  location   StockLocation @relation(fields: [tenantId, locationId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, locationId, userId])
+  @@index([tenantId, userId])
   @@schema("inventory")
 }
 

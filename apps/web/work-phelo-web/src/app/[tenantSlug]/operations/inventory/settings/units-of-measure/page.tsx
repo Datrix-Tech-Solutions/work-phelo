@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useState } from 'react';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
 import { Badge } from '@/components/atoms/Badge';
@@ -18,6 +19,7 @@ import { extractError } from '@/lib/extractError';
 const PAGE_SIZE = 10;
 
 export default function InventoryUnitsOfMeasurePage() {
+  const { hasRole } = useWarehouseAccess();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [modalOpen, setModalOpen] = useState(false);
@@ -82,12 +84,16 @@ export default function InventoryUnitsOfMeasurePage() {
       width: 'minmax(160px, auto)',
       render: (row) => (
         <div className="flex items-center gap-3.5" onClick={(e) => e.stopPropagation()}>
-          <TableButton variant="blue" onClick={() => setEditTarget(row)}>
-            Edit
-          </TableButton>
-          <TableButton variant="red" onClick={() => setDeleteTarget(row)}>
-            Delete
-          </TableButton>
+          {hasRole('units:EDIT') && (
+            <TableButton variant="blue" onClick={() => setEditTarget(row)}>
+              Edit
+            </TableButton>
+          )}
+          {hasRole('units:DELETE') && (
+            <TableButton variant="red" onClick={() => setDeleteTarget(row)}>
+              Delete
+            </TableButton>
+          )}
         </div>
       ),
     },
@@ -122,7 +128,11 @@ export default function InventoryUnitsOfMeasurePage() {
           setSearch(q);
           setPage(1);
         }}
-        actionButton={{ label: 'Add Unit', onClick: () => setModalOpen(true) }}
+        actionButton={
+          hasRole('units:CREATE')
+            ? { label: 'Add Unit', onClick: () => setModalOpen(true) }
+            : undefined
+        }
         currentPage={page}
         totalPages={totalPages}
         onPageChange={setPage}

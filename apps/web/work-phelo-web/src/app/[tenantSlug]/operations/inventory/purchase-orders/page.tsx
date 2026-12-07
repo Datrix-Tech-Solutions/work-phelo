@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { Suspense, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { OrderPanel } from '@/components/organisms/inventory/OrderPanel';
@@ -11,6 +12,7 @@ function PurchaseOrdersInner() {
   const { purchaseOrders, isLoading } = usePurchaseOrders();
   // The dashboard's "New Purchase Order" shortcut arrives with ?new=1.
   const [formOpen, setFormOpen] = useState(useSearchParams().get('new') === '1');
+  const { canSomewhere } = useWarehouseAccess();
 
   return (
     <>
@@ -22,7 +24,11 @@ function PurchaseOrdersInner() {
         <PurchaseOrdersManager
           purchaseOrders={purchaseOrders}
           isLoading={isLoading}
-          actionButton={{ label: 'New Purchase Order', onClick: () => setFormOpen(true) }}
+          actionButton={
+            canSomewhere('stock-in:CREATE')
+              ? { label: 'New Purchase Order', onClick: () => setFormOpen(true) }
+              : undefined
+          }
         />
       </div>
 

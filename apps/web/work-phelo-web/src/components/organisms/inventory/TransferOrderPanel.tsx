@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { Trash2 } from 'lucide-react';
@@ -12,7 +13,6 @@ import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { FormField } from '@/components/molecules/shared/FormField';
 import { ApprovePromptModal } from '@/components/organisms/inventory/ApprovePromptModal';
 import { useInventoryItems, stockStatusTag } from '@/hooks/inventory/useInventoryItems';
-import { useCanApprove } from '@/hooks/inventory/useApprovalAccess';
 import { useItemVariantsMap } from '@/hooks/inventory/useItemVariants';
 import { useInventoryWarehouses } from '@/hooks/inventory/useInventoryWarehouses';
 import { useStockPositions } from '@/hooks/inventory/useStockBalances';
@@ -75,13 +75,13 @@ export function TransferOrderPanel({ isOpen, onClose, transfer }: TransferOrderP
   const editing = !!transfer;
   const { items } = useInventoryItems();
   const { warehouses } = useInventoryWarehouses();
+  const { canAt } = useWarehouseAccess();
   const variantsByItem = useItemVariantsMap();
   const { positions } = useStockPositions();
   const toast = useToast();
   const { balances: variantBalances } = useVariantBalances();
   const { createTransfer, updateTransfer, isCreating, isUpdating, approveTransfer, isApproving } =
     useTransfers();
-  const canApprove = useCanApprove('TRANSFER');
   // The transfer just placed, while the person who can approve it decides whether to do so now.
   const [justPlaced, setJustPlaced] = useState<{ id: string; reference: string } | null>(null);
   const [lines, setLines] = useState<LineRow[]>(() =>
@@ -129,6 +129,8 @@ export function TransferOrderPanel({ isOpen, onClose, transfer }: TransferOrderP
         .map((w) => ({ value: w.id, label: w.name, sublabel: w.code })),
     [warehouses],
   );
+  // Stock is sent from the user's own warehouses, to any warehouse.
+  const sourceOptions = warehouseOptions.filter((w) => canAt('transfers:CREATE', w.value));
 
   const updateLine = (key: string, patch: Partial<LineRow>) =>
     setLines((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -199,7 +201,8 @@ export function TransferOrderPanel({ isOpen, onClose, transfer }: TransferOrderP
       }
       const placed = await createTransfer(body);
       handleClose();
-      if (canApprove) setJustPlaced({ id: placed.id, reference: placed.reference });
+      if (canAt('transfers:EDIT', placed.sourceLocationId))
+        setJustPlaced({ id: placed.id, reference: placed.reference });
       else toast.success('Transfer created and sent for approval');
     } catch (err) {
       toast.error(
@@ -283,7 +286,7 @@ export function TransferOrderPanel({ isOpen, onClose, transfer }: TransferOrderP
                   <SearchSelect
                     label="From"
                     placeholder="Select warehouse"
-                    options={warehouseOptions}
+                    options={sourceOptions}
                     value={field.value}
                     onChange={field.onChange}
                     error={fieldState.error?.message}

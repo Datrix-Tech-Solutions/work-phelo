@@ -29,12 +29,7 @@ import {
   useStockMovements,
   type StockMovementLine,
 } from '@/hooks/inventory/useStockMovements';
-import {
-  canCancel,
-  canDelete,
-  canReverse,
-  useMovementActions,
-} from '@/hooks/inventory/useMovementActions';
+import { useMovementActions } from '@/hooks/inventory/useMovementActions';
 import { Button } from '@/components/atoms/Button';
 import { useMovementReview } from '@/hooks/inventory/useMovementReview';
 import { useUserNames } from '@/hooks/inventory/useUserNames';
@@ -82,10 +77,18 @@ export default function StockMovementDetailsPage({
 
   const router = useRouter();
   const { reasons } = useAdjustmentReasons();
-  const { exportMovement, requestReverse, requestDelete, requestCancel, modals } =
-    useMovementActions({
-      onDeleted: () => router.push(base),
-    });
+  const {
+    canReverse,
+    canCancel,
+    canDelete,
+    exportMovement,
+    requestReverse,
+    requestDelete,
+    requestCancel,
+    modals,
+  } = useMovementActions({
+    onDeleted: () => router.push(base),
+  });
 
   const movement = movements.find((m) => m.id === id);
   const userName = useUserNames();
@@ -250,14 +253,16 @@ export default function StockMovementDetailsPage({
           <div className="flex items-center gap-3">
             {review.canReview(movement) && (
               <>
-                <Button
-                  size="xs"
-                  onClick={() => review.approve(movement)}
-                  isLoading={review.isApproving}
-                  loadingText="Approving..."
-                >
-                  Approve
-                </Button>
+                {review.canApprove(movement) && (
+                  <Button
+                    size="xs"
+                    onClick={() => review.approve(movement)}
+                    isLoading={review.isApproving}
+                    loadingText="Approving..."
+                  >
+                    Approve
+                  </Button>
+                )}
                 <Button size="xs" variant="outline" onClick={() => review.requestReject(movement)}>
                   Reject
                 </Button>

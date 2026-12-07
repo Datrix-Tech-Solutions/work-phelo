@@ -468,6 +468,11 @@ export const RESOURCES = [
     description: 'Inventory stock adjustments and adjustment history',
   },
   {
+    name: 'operations.inventory.admin',
+    module: 'OPERATIONS',
+    description: 'Inventory administration across every warehouse',
+  },
+  {
     name: 'operations.reinsurance.dashboard',
     module: 'OPERATIONS',
     description: 'Reinsurance operations dashboard',

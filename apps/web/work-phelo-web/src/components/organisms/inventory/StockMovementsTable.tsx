@@ -20,12 +20,7 @@ import {
   type StockMovement,
   type StockMovementType,
 } from '@/hooks/inventory/useStockMovements';
-import {
-  canCancel,
-  canDelete,
-  canReverse,
-  useMovementActions,
-} from '@/hooks/inventory/useMovementActions';
+import { useMovementActions } from '@/hooks/inventory/useMovementActions';
 import { useMovementReview } from '@/hooks/inventory/useMovementReview';
 import { useUserNames } from '@/hooks/inventory/useUserNames';
 import { useInventoryItems } from '@/hooks/inventory/useInventoryItems';
@@ -70,6 +65,9 @@ export function StockMovementsTable({
   const { link } = useCrumbs();
   const { tenantSlug } = useParams<{ tenantSlug: string }>();
   const {
+    canReverse,
+    canCancel,
+    canDelete,
     exportMovement,
     requestReverse,
     requestDelete,
@@ -77,7 +75,13 @@ export function StockMovementsTable({
     requestDeleteDraft,
     modals,
   } = useMovementActions();
-  const { canReview, approve, requestReject, modals: reviewModals } = useMovementReview();
+  const {
+    canReview,
+    canApprove,
+    approve,
+    requestReject,
+    modals: reviewModals,
+  } = useMovementReview();
   const userName = useUserNames();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -310,7 +314,9 @@ export function StockMovementsTable({
             : [
                 ...(canReview(row)
                   ? [
-                      { label: 'Approve', onClick: () => approve(row) },
+                      ...(canApprove(row)
+                        ? [{ label: 'Approve', onClick: () => approve(row) }]
+                        : []),
                       { label: 'Reject', danger: true, onClick: () => requestReject(row) },
                     ]
                   : []),

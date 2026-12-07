@@ -3,6 +3,10 @@ import { AuthModule } from './auth/auth.module';
 import { PrismaService } from './prisma/prisma.service';
 import { InventoryService } from './inventory.service';
 import { AccountingModule } from './accounting/accounting.module';
+import { WarehouseAccessGuard } from './warehouse-access/warehouse-access.guard';
+import { AuthDirectoryClient } from './warehouse-staff/auth-directory.client';
+import { WarehouseStaffController } from './warehouse-staff/warehouse-staff.controller';
+import { WarehouseStaffService } from './warehouse-staff/warehouse-staff.service';
 import { InternalAccountingEventsController } from './internal-accounting-events.controller';
 import {
   CategoriesController,
@@ -23,7 +27,13 @@ import {
 
 @Module({
   imports: [AuthModule, AccountingModule],
-  providers: [PrismaService, InventoryService],
+  providers: [
+    PrismaService,
+    InventoryService,
+    AuthDirectoryClient,
+    WarehouseStaffService,
+    WarehouseAccessGuard,
+  ],
   controllers: [
     InternalAccountingEventsController,
     CategoriesController,
@@ -40,6 +50,7 @@ import {
     SubcategoriesController,
     VariantsController,
     AdjustmentReasonsController,
+    WarehouseStaffController,
   ],
 })
 export class InventoryModule {}

@@ -4,6 +4,7 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  GoneException,
   HttpCode,
   Param,
   ParseUUIDPipe,
@@ -22,6 +23,8 @@ import { RequireModule } from './auth/decorators/module.decorator';
 import { RequireAnyPermission, RequirePermissions } from './auth/decorators/permissions.decorator';
 import { StockMovementRequestKind, StockMovementType } from '../prisma/generated/client';
 import { InventoryService } from './inventory.service';
+import { assertAt, assertRole, canAt, WarehouseAccess } from './warehouse-access/warehouse-access';
+import { WarehouseAccessGuard, WarehouseRequest } from './warehouse-access/warehouse-access.guard';
 import {
   CategoryDto,
   UpdateCategoryDto,
@@ -36,7 +39,6 @@ import {
   PurchaseInvoiceDto,
   StockInCorrectionDto,
   StockOutCorrectionDto,
-  StockTransferCorrectionDto,
   StockAdjustmentCorrectionDto,
   UpdateItemDto,
   StockInDto,
@@ -47,10 +49,8 @@ import {
   AssignVariantDto,
   StockInBatchDto,
   StockOutBatchDto,
-  StockTransferBatchDto,
   StockAdjustmentBatchDto,
   StockOutDto,
-  StockTransferDto,
   StockAdjustmentDto,
   StockBalanceQueryDto,
   StockLotQueryDto,
@@ -69,10 +69,25 @@ import {
 
 type UserRequest = { user: RequestUser };
 
+const STOCK = 'operations.inventory';
+const TRANSFER_PROCESS =
+  'Stock moves between warehouses through a transfer order: create it, approve it, then receive it.';
+const instantTransferRemoved = (): never => {
+  throw new GoneException(TRANSFER_PROCESS);
+};
+/** Warehouse names are visible to everyone; what a warehouse holds is not. */
+const forViewer = <T extends { id: string; itemCount: number }>(
+  access: WarehouseAccess,
+  location: T,
+) => {
+  const accessible = canAt(access, [`${STOCK}.locations:VIEW`], location.id);
+  return { ...location, itemCount: accessible ? location.itemCount : 0, accessible };
+};
+
 @ApiTags('Inventory - Categories')
 @ApiBearerAuth('access-token')
 @Controller('categories')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class CategoriesController {
   constructor(private readonly service: InventoryService) {}
@@ -111,7 +126,7 @@ export class CategoriesController {
 @ApiTags('Inventory - Units')
 @ApiBearerAuth('access-token')
 @Controller('units')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class UnitsController {
   constructor(private readonly service: InventoryService) {}
@@ -150,14 +165,15 @@ export class UnitsController {
 @ApiTags('Inventory - Locations')
 @ApiBearerAuth('access-token')
 @Controller('locations')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class LocationsController {
   constructor(private readonly service: InventoryService) {}
   @Get()
   @RequirePermissions('operations.inventory.locations:VIEW')
-  list(@Req() req: UserRequest) {
-    return this.service.listLocation(req.user.tenantId);
+  async list(@Req() req: WarehouseRequest) {
+    const rows = await this.service.listLocation(req.user.tenantId);
+    return rows.map((row) => forViewer(req.warehouse, row));
   }
   @Post()
   @RequirePermissions('operations.inventory.locations:CREATE')
@@ -166,22 +182,24 @@ export class LocationsController {
   }
   @Get(':id')
   @RequirePermissions('operations.inventory.locations:VIEW')
-  get(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
-    return this.service.getLocation(req.user.tenantId, id);
+  async get(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return forViewer(req.warehouse, await this.service.getLocation(req.user.tenantId, id));
   }
   @Patch(':id')
   @RequirePermissions('operations.inventory.locations:EDIT')
   update(
-    @Req() req: UserRequest,
+    @Req() req: WarehouseRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateLocationDto,
   ) {
+    assertAt(req.warehouse, [`${STOCK}.locations:EDIT`], id);
     return this.service.updateLocation(req.user.tenantId, id, dto);
   }
   @Delete(':id')
   @HttpCode(204)
   @RequirePermissions('operations.inventory.locations:DELETE')
-  delete(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+  delete(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    assertAt(req.warehouse, [`${STOCK}.locations:DELETE`], id);
     return this.service.deleteLocation(req.user.tenantId, id);
   }
 }
@@ -189,7 +207,7 @@ export class LocationsController {
 @ApiTags('Inventory - Items')
 @ApiBearerAuth('access-token')
 @Controller('items')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class ItemsController {
   constructor(private readonly service: InventoryService) {}
@@ -231,63 +249,72 @@ export class ItemsController {
 @ApiTags('Inventory - Stock')
 @ApiBearerAuth('access-token')
 @Controller()
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class StockController {
   constructor(private readonly service: InventoryService) {}
   @Post('stock-in')
   @RequirePermissions('operations.inventory.stock-in:CREATE')
-  receive(@Req() req: UserRequest, @Body() dto: StockInDto) {
+  receive(@Req() req: WarehouseRequest, @Body() dto: StockInDto) {
+    assertAt(req.warehouse, [`${STOCK}.stock-in:CREATE`], dto.locationId);
     return this.service.stockIn(req.user.tenantId, req.user.id, dto);
   }
   @Post('stock-in-batches')
   @RequirePermissions('operations.inventory.stock-in:CREATE')
-  receiveBatch(@Req() req: UserRequest, @Body() dto: StockInBatchDto) {
+  receiveBatch(@Req() req: WarehouseRequest, @Body() dto: StockInBatchDto) {
+    assertAt(req.warehouse, [`${STOCK}.stock-in:CREATE`], dto.locationId);
     return this.service.stockInBatch(req.user.tenantId, req.user.id, dto);
   }
   @Post('stock-out')
   @RequirePermissions('operations.inventory.stock-out:CREATE')
-  issue(@Req() req: UserRequest, @Body() dto: StockOutDto) {
+  issue(@Req() req: WarehouseRequest, @Body() dto: StockOutDto) {
+    assertAt(req.warehouse, [`${STOCK}.stock-out:CREATE`], dto.locationId);
     return this.service.stockOut(req.user.tenantId, req.user.id, dto);
   }
   @Post('stock-out-batches')
   @RequirePermissions('operations.inventory.stock-out:CREATE')
-  issueBatch(@Req() req: UserRequest, @Body() dto: StockOutBatchDto) {
+  issueBatch(@Req() req: WarehouseRequest, @Body() dto: StockOutBatchDto) {
+    assertAt(req.warehouse, [`${STOCK}.stock-out:CREATE`], dto.locationId);
     return this.service.stockOutBatch(req.user.tenantId, req.user.id, dto);
   }
   @Post('stock-transfers')
   @RequirePermissions('operations.inventory.transfers:CREATE')
-  transfer(@Req() req: UserRequest, @Body() dto: StockTransferDto) {
-    return this.service.transfer(req.user.tenantId, req.user.id, dto);
+  transfer() {
+    return instantTransferRemoved();
   }
   @Post('stock-transfer-batches')
   @RequirePermissions('operations.inventory.transfers:CREATE')
-  transferBatch(@Req() req: UserRequest, @Body() dto: StockTransferBatchDto) {
-    return this.service.transferBatch(req.user.tenantId, req.user.id, dto);
+  transferBatch() {
+    return instantTransferRemoved();
   }
   @Get('variant-balances')
   @RequirePermissions('operations.inventory.items:VIEW')
-  variantBalances(@Req() req: UserRequest) {
-    return this.service.variantBalances(req.user.tenantId);
+  async variantBalances(@Req() req: WarehouseRequest) {
+    const rows = await this.service.variantBalances(req.user.tenantId);
+    return rows.filter((row) => canAt(req.warehouse, [`${STOCK}.items:VIEW`], row.locationId));
   }
   @Post('variant-balances/assign')
   @RequirePermissions('operations.inventory.adjustments:CREATE')
-  assignVariant(@Req() req: UserRequest, @Body() dto: AssignVariantDto) {
+  assignVariant(@Req() req: WarehouseRequest, @Body() dto: AssignVariantDto) {
+    assertAt(req.warehouse, [`${STOCK}.adjustments:CREATE`], dto.locationId);
     return this.service.assignVariant(req.user.tenantId, req.user.id, dto);
   }
   @Get('stock-balances')
   @RequirePermissions('operations.inventory.items:VIEW')
-  balances(@Req() req: UserRequest, @Query() query: StockBalanceQueryDto) {
-    return this.service.balances(req.user.tenantId, query.status);
+  async balances(@Req() req: WarehouseRequest, @Query() query: StockBalanceQueryDto) {
+    const rows = await this.service.balances(req.user.tenantId, query.status);
+    return rows.filter((row) => canAt(req.warehouse, [`${STOCK}.items:VIEW`], row.locationId));
   }
   @Post('stock-adjustments')
   @RequirePermissions('operations.inventory.adjustments:CREATE')
-  adjust(@Req() req: UserRequest, @Body() dto: StockAdjustmentDto) {
+  adjust(@Req() req: WarehouseRequest, @Body() dto: StockAdjustmentDto) {
+    assertAt(req.warehouse, [`${STOCK}.adjustments:CREATE`], dto.locationId);
     return this.service.adjust(req.user.tenantId, req.user.id, dto);
   }
   @Post('stock-adjustment-batches')
   @RequirePermissions('operations.inventory.adjustments:CREATE')
-  adjustBatch(@Req() req: UserRequest, @Body() dto: StockAdjustmentBatchDto) {
+  adjustBatch(@Req() req: WarehouseRequest, @Body() dto: StockAdjustmentBatchDto) {
+    assertAt(req.warehouse, [`${STOCK}.adjustments:CREATE`], dto.locationId);
     return this.service.adjustBatch(req.user.tenantId, req.user.id, dto);
   }
   @Get('stock-lots')
@@ -296,8 +323,10 @@ export class StockController {
     'operations.inventory.stock-in:VIEW',
     'operations.inventory.stock-out:VIEW',
   )
-  lots(@Req() req: UserRequest, @Query() query: StockLotQueryDto) {
-    return this.service.lots(req.user.tenantId, query.itemId);
+  async lots(@Req() req: WarehouseRequest, @Query() query: StockLotQueryDto) {
+    const rows = await this.service.lots(req.user.tenantId, query.itemId);
+    const view = ['items', 'stock-in', 'stock-out'].map((area) => `${STOCK}.${area}:VIEW`);
+    return rows.filter((row) => canAt(req.warehouse, view, row.locationId));
   }
   @Get('stock-movements')
   @RequireAnyPermission(
@@ -306,26 +335,26 @@ export class StockController {
     'operations.inventory.transfers:VIEW',
     'operations.inventory.adjustments:VIEW',
   )
-  movements(@Req() req: UserRequest) {
-    if (req.user.role === 'SUPER_ADMIN' || req.user.role === 'TENANT_ADMIN') {
-      return this.service.movements(req.user.tenantId);
-    }
-    const permissions = new Set(req.user.permissions);
-    const types: StockMovementType[] = [];
-    if (permissions.has('operations.inventory.stock-in:VIEW')) types.push('STOCK_IN');
-    if (permissions.has('operations.inventory.stock-out:VIEW')) types.push('STOCK_OUT');
-    if (permissions.has('operations.inventory.transfers:VIEW'))
-      types.push('TRANSFER_OUT', 'TRANSFER_IN');
-    if (permissions.has('operations.inventory.adjustments:VIEW'))
-      types.push('ADJUSTMENT_INCREASE', 'ADJUSTMENT_DECREASE');
-    return this.service.movements(req.user.tenantId, types);
+  async movements(@Req() req: WarehouseRequest) {
+    const types = (Object.keys(MOVEMENT_AREA) as StockMovementType[]).filter((type) =>
+      can(req.user, `${STOCK}.${MOVEMENT_AREA[type]}:VIEW`),
+    );
+    const rows = await (isAdmin(req.user)
+      ? this.service.movements(req.user.tenantId)
+      : this.service.movements(req.user.tenantId, types));
+    const visible = (row: (typeof rows)[number]) =>
+      canAt(req.warehouse, [`${STOCK}.${MOVEMENT_AREA[row.type]}:VIEW`], row.locationId);
+    // A transfer is two rows, and shows whole when either end is one of the user's warehouses.
+    const pair = (row: (typeof rows)[number]) => row.transferId ?? row.stockTransferId;
+    const transfers = new Set(rows.filter(visible).map(pair).filter(Boolean));
+    return rows.filter((row) => visible(row) || (!!pair(row) && transfers.has(pair(row))));
   }
 }
 
 @ApiTags('Inventory - Customers and suppliers')
 @ApiBearerAuth('access-token')
 @Controller('parties')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class PartiesController {
   constructor(private readonly service: InventoryService) {}
@@ -368,7 +397,7 @@ export class PartiesController {
 @ApiTags('Inventory - Subcategories')
 @ApiBearerAuth('access-token')
 @Controller('subcategories')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class SubcategoriesController {
   constructor(private readonly service: InventoryService) {}
@@ -402,7 +431,7 @@ export class SubcategoriesController {
 @ApiTags('Inventory - Item variants')
 @ApiBearerAuth('access-token')
 @Controller('variants')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class VariantsController {
   constructor(private readonly service: InventoryService) {}
@@ -436,7 +465,7 @@ export class VariantsController {
 @ApiTags('Inventory - Adjustment reasons')
 @ApiBearerAuth('access-token')
 @Controller('adjustment-reasons')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class AdjustmentReasonsController {
   constructor(private readonly service: InventoryService) {}
@@ -450,22 +479,25 @@ export class AdjustmentReasonsController {
   }
   @Post()
   @RequirePermissions('operations.inventory.adjustments:CREATE')
-  create(@Req() req: UserRequest, @Body() dto: AdjustmentReasonDto) {
+  create(@Req() req: WarehouseRequest, @Body() dto: AdjustmentReasonDto) {
+    assertRole(req.warehouse, `${STOCK}.adjustments:CREATE`);
     return this.service.createReason(req.user.tenantId, dto);
   }
   @Patch(':id')
   @RequirePermissions('operations.inventory.adjustments:EDIT')
   update(
-    @Req() req: UserRequest,
+    @Req() req: WarehouseRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateAdjustmentReasonDto,
   ) {
+    assertRole(req.warehouse, `${STOCK}.adjustments:EDIT`);
     return this.service.updateReason(req.user.tenantId, id, dto);
   }
   @Delete(':id')
   @HttpCode(204)
   @RequirePermissions('operations.inventory.adjustments:DELETE')
-  delete(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+  delete(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    assertRole(req.warehouse, `${STOCK}.adjustments:DELETE`);
     return this.service.deleteReason(req.user.tenantId, id);
   }
 }
@@ -473,72 +505,87 @@ export class AdjustmentReasonsController {
 @ApiTags('Inventory - Purchase orders')
 @ApiBearerAuth('access-token')
 @Controller('purchase-orders')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class PurchaseOrdersController {
   constructor(private readonly service: InventoryService) {}
+  /** An order belongs to the warehouse that receives it. */
+  private async requireWarehouse(req: WarehouseRequest, id: string, action: 'CREATE' | 'EDIT') {
+    const order = await this.service.getPurchaseOrder(req.user.tenantId, id);
+    assertAt(req.warehouse, [`${STOCK}.stock-in:${action}`], order.locationId);
+  }
   @Get()
   @RequirePermissions('operations.inventory.stock-in:VIEW')
-  list(@Req() req: UserRequest) {
-    return this.service.listPurchaseOrders(req.user.tenantId);
+  async list(@Req() req: WarehouseRequest) {
+    const rows = await this.service.listPurchaseOrders(req.user.tenantId);
+    return rows.filter((row) => canAt(req.warehouse, [`${STOCK}.stock-in:VIEW`], row.locationId));
   }
   @Get(':id')
   @RequirePermissions('operations.inventory.stock-in:VIEW')
-  get(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
-    return this.service.getPurchaseOrder(req.user.tenantId, id);
+  async get(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    const order = await this.service.getPurchaseOrder(req.user.tenantId, id);
+    assertAt(req.warehouse, [`${STOCK}.stock-in:VIEW`], order.locationId);
+    return order;
   }
   @Post()
   @RequirePermissions('operations.inventory.stock-in:CREATE')
-  create(@Req() req: UserRequest, @Body() dto: PurchaseOrderDto) {
+  create(@Req() req: WarehouseRequest, @Body() dto: PurchaseOrderDto) {
+    assertAt(req.warehouse, [`${STOCK}.stock-in:CREATE`], dto.locationId);
     return this.service.createPurchaseOrder(req.user.tenantId, req.user.id, dto);
   }
   @Post(':id/invoices')
   @HttpCode(201)
   @RequirePermissions('operations.inventory.stock-in:CREATE')
-  invoice(
-    @Req() req: UserRequest,
+  async invoice(
+    @Req() req: WarehouseRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PurchaseInvoiceDto,
   ) {
+    await this.requireWarehouse(req, id, 'CREATE');
     return this.service.recordPurchaseInvoice(req.user.tenantId, req.user.id, id, dto);
   }
   @Post(':id/receive')
   @HttpCode(201)
   @RequirePermissions('operations.inventory.stock-in:CREATE')
-  receive(
-    @Req() req: UserRequest,
+  async receive(
+    @Req() req: WarehouseRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ReceivePurchaseOrderDto,
   ) {
+    await this.requireWarehouse(req, id, 'CREATE');
     return this.service.receivePurchaseOrder(req.user.tenantId, req.user.id, id, dto);
   }
   // Approving needs the resource's EDIT permission, which keeps it apart from placing an order.
   @Post(':id/approve')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.stock-in:EDIT')
-  approve(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+  async approve(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    await this.requireWarehouse(req, id, 'EDIT');
     return this.service.approvePurchaseOrder(req.user.tenantId, req.user.id, id);
   }
   @Post(':id/reject')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.stock-in:EDIT')
-  reject(
-    @Req() req: UserRequest,
+  async reject(
+    @Req() req: WarehouseRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: RejectionDto,
   ) {
+    await this.requireWarehouse(req, id, 'EDIT');
     return this.service.rejectPurchaseOrder(req.user.tenantId, req.user.id, id, dto.reason);
   }
   @Post(':id/cancel')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.stock-in:CREATE')
-  cancel(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+  async cancel(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    await this.requireWarehouse(req, id, 'CREATE');
     return this.service.cancelPurchaseOrder(req.user.tenantId, id);
   }
   @Post(':id/close')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.stock-in:CREATE')
-  close(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+  async close(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    await this.requireWarehouse(req, id, 'CREATE');
     return this.service.closePurchaseOrder(req.user.tenantId, id);
   }
 }
@@ -546,33 +593,58 @@ export class PurchaseOrdersController {
 @ApiTags('Inventory - Transfers')
 @ApiBearerAuth('access-token')
 @Controller('transfers')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class TransfersController {
   constructor(private readonly service: InventoryService) {}
+  private canView(
+    req: WarehouseRequest,
+    transfer: { sourceLocationId: string; destinationLocationId: string },
+  ) {
+    return [transfer.sourceLocationId, transfer.destinationLocationId].some((id) =>
+      canAt(req.warehouse, [`${STOCK}.transfers:VIEW`], id),
+    );
+  }
+  /** The sending warehouse approves and withdraws; the receiving one receives and closes. */
+  private async requireEnd(
+    req: WarehouseRequest,
+    id: string,
+    end: 'source' | 'destination',
+    action: 'CREATE' | 'EDIT',
+  ) {
+    const transfer = await this.service.getTransfer(req.user.tenantId, id);
+    assertAt(req.warehouse, [`${STOCK}.transfers:${action}`], transfer[`${end}LocationId`]);
+  }
   @Get()
   @RequirePermissions('operations.inventory.transfers:VIEW')
-  list(@Req() req: UserRequest) {
-    return this.service.listTransfers(req.user.tenantId);
+  async list(@Req() req: WarehouseRequest) {
+    const rows = await this.service.listTransfers(req.user.tenantId);
+    return rows.filter((row) => this.canView(req, row));
   }
   @Get(':id')
   @RequirePermissions('operations.inventory.transfers:VIEW')
-  get(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
-    return this.service.getTransfer(req.user.tenantId, id);
+  async get(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    const transfer = await this.service.getTransfer(req.user.tenantId, id);
+    if (!this.canView(req, transfer))
+      throw new ForbiddenException("You don't have access to this warehouse.");
+    return transfer;
   }
   @Post()
   @RequirePermissions('operations.inventory.transfers:CREATE')
-  create(@Req() req: UserRequest, @Body() dto: TransferOrderDto) {
+  create(@Req() req: WarehouseRequest, @Body() dto: TransferOrderDto) {
+    assertAt(req.warehouse, [`${STOCK}.transfers:CREATE`], dto.sourceLocationId);
     return this.service.createTransfer(req.user.tenantId, req.user.id, dto);
   }
   // A transfer still waiting for approval can be changed by whoever can place one.
   @Patch(':id')
   @RequirePermissions('operations.inventory.transfers:CREATE')
-  update(
-    @Req() req: UserRequest,
+  async update(
+    @Req() req: WarehouseRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: TransferOrderDto,
   ) {
+    await this.requireEnd(req, id, 'source', 'CREATE');
+    assertAt(req.warehouse, [`${STOCK}.transfers:CREATE`], dto.sourceLocationId);
     return this.service.updateTransfer(req.user.tenantId, id, dto);
   }
   // Approving (which sends the stock), receiving and closing need the resource's EDIT permission, which keeps them
@@ -580,46 +652,52 @@ export class TransfersController {
   @Post(':id/approve')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.transfers:EDIT')
-  approve(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+  async approve(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    await this.requireEnd(req, id, 'source', 'EDIT');
     return this.service.approveTransfer(req.user.tenantId, req.user.id, id);
   }
   @Post(':id/reject')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.transfers:EDIT')
-  reject(
-    @Req() req: UserRequest,
+  async reject(
+    @Req() req: WarehouseRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: RejectionDto,
   ) {
+    await this.requireEnd(req, id, 'source', 'EDIT');
     return this.service.rejectTransfer(req.user.tenantId, req.user.id, id, dto.reason);
   }
   @Post(':id/receive')
   @HttpCode(201)
   @RequirePermissions('operations.inventory.transfers:EDIT')
-  receive(
-    @Req() req: UserRequest,
+  async receive(
+    @Req() req: WarehouseRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ReceiveTransferDto,
   ) {
+    await this.requireEnd(req, id, 'destination', 'EDIT');
     return this.service.receiveTransfer(req.user.tenantId, req.user.id, id, dto);
   }
   @Post(':id/cancel')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.transfers:CREATE')
-  cancel(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+  async cancel(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    await this.requireEnd(req, id, 'source', 'CREATE');
     return this.service.cancelTransfer(req.user.tenantId, id);
   }
   // Pulling back stock that is already on its way is as weighty as sending it: EDIT.
   @Post(':id/cancel-in-transit')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.transfers:EDIT')
-  cancelInTransit(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+  async cancelInTransit(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    await this.requireEnd(req, id, 'source', 'EDIT');
     return this.service.cancelInTransitTransfer(req.user.tenantId, req.user.id, id);
   }
   @Post(':id/close')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.transfers:EDIT')
-  close(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+  async close(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    await this.requireEnd(req, id, 'destination', 'EDIT');
     return this.service.closeTransfer(req.user.tenantId, id);
   }
 }
@@ -627,7 +705,7 @@ export class TransfersController {
 @ApiTags('Inventory - Purchase orders')
 @ApiBearerAuth('access-token')
 @Controller('supplier-payments')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class SupplierPaymentsController {
   constructor(private readonly service: InventoryService) {}
@@ -643,7 +721,11 @@ export class SupplierPaymentsController {
   }
   @Post()
   @RequirePermissions('operations.inventory.stock-in:CREATE')
-  create(@Req() req: UserRequest, @Body() dto: SupplierPaymentDto) {
+  async create(@Req() req: WarehouseRequest, @Body() dto: SupplierPaymentDto) {
+    for (const { purchaseOrderId } of dto.allocations) {
+      const order = await this.service.getPurchaseOrder(req.user.tenantId, purchaseOrderId);
+      assertAt(req.warehouse, [`${STOCK}.stock-in:CREATE`], order.locationId);
+    }
     return this.service.createSupplierPayment(req.user.tenantId, req.user.id, dto);
   }
 }
@@ -655,6 +737,26 @@ const REQUEST_RESOURCE: Record<StockMovementRequestKind, string> = {
   ADJUSTMENT: 'operations.inventory.adjustments',
 };
 
+const MOVEMENT_AREA: Record<StockMovementType, string> = {
+  STOCK_IN: 'stock-in',
+  STOCK_OUT: 'stock-out',
+  TRANSFER_OUT: 'transfers',
+  TRANSFER_IN: 'transfers',
+  ADJUSTMENT_INCREASE: 'adjustments',
+  ADJUSTMENT_DECREASE: 'adjustments',
+};
+
+/** The warehouses a movement waiting for approval names. */
+const requestLocations = (payload: unknown): string[] => {
+  const { locationId, sourceLocationId, destinationLocationId } = (payload ?? {}) as Record<
+    string,
+    unknown
+  >;
+  return [locationId, sourceLocationId, destinationLocationId].filter(
+    (id): id is string => typeof id === 'string',
+  );
+};
+
 const isAdmin = (user: RequestUser) => user.role === 'SUPER_ADMIN' || user.role === 'TENANT_ADMIN';
 const can = (user: RequestUser, permission: string) =>
   isAdmin(user) || new Set(user.permissions).has(permission);
@@ -662,7 +764,7 @@ const can = (user: RequestUser, permission: string) =>
 @ApiTags('Inventory - Stock movement approvals')
 @ApiBearerAuth('access-token')
 @Controller('stock-movement-requests')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class StockMovementRequestsController {
   constructor(private readonly service: InventoryService) {}
@@ -673,40 +775,52 @@ export class StockMovementRequestsController {
     'operations.inventory.transfers:VIEW',
     'operations.inventory.adjustments:VIEW',
   )
-  list(@Req() req: UserRequest) {
+  async list(@Req() req: WarehouseRequest) {
     const kinds = (Object.keys(REQUEST_RESOURCE) as StockMovementRequestKind[]).filter((k) =>
       can(req.user, `${REQUEST_RESOURCE[k]}:VIEW`),
     );
-    return this.service.listMovementRequests(
+    const rows = await this.service.listMovementRequests(
       req.user.tenantId,
       isAdmin(req.user) ? undefined : kinds,
+    );
+    return rows.filter((row) =>
+      requestLocations(row.payload).some((id) =>
+        canAt(req.warehouse, [`${REQUEST_RESOURCE[row.kind]}:VIEW`], id),
+      ),
     );
   }
   @Post('stock-in')
   @RequirePermissions('operations.inventory.stock-in:CREATE')
-  stockIn(@Req() req: UserRequest, @Body() dto: StockInBatchDto) {
+  stockIn(@Req() req: WarehouseRequest, @Body() dto: StockInBatchDto) {
+    assertAt(req.warehouse, [`${REQUEST_RESOURCE.STOCK_IN}:CREATE`], dto.locationId);
     return this.service.submitMovementRequest(req.user.tenantId, req.user.id, 'STOCK_IN', dto);
   }
   @Post('stock-out')
   @RequirePermissions('operations.inventory.stock-out:CREATE')
-  stockOut(@Req() req: UserRequest, @Body() dto: StockOutBatchDto) {
+  stockOut(@Req() req: WarehouseRequest, @Body() dto: StockOutBatchDto) {
+    assertAt(req.warehouse, [`${REQUEST_RESOURCE.STOCK_OUT}:CREATE`], dto.locationId);
     return this.service.submitMovementRequest(req.user.tenantId, req.user.id, 'STOCK_OUT', dto);
   }
   @Post('transfer')
   @RequirePermissions('operations.inventory.transfers:CREATE')
-  transfer(@Req() req: UserRequest, @Body() dto: StockTransferBatchDto) {
-    return this.service.submitMovementRequest(req.user.tenantId, req.user.id, 'TRANSFER', dto);
+  transfer() {
+    return instantTransferRemoved();
   }
   @Post('adjustment')
   @RequirePermissions('operations.inventory.adjustments:CREATE')
-  adjustment(@Req() req: UserRequest, @Body() dto: StockAdjustmentBatchDto) {
+  adjustment(@Req() req: WarehouseRequest, @Body() dto: StockAdjustmentBatchDto) {
+    assertAt(req.warehouse, [`${REQUEST_RESOURCE.ADJUSTMENT}:CREATE`], dto.locationId);
     return this.service.submitMovementRequest(req.user.tenantId, req.user.id, 'ADJUSTMENT', dto);
   }
   // Approving needs the EDIT permission of the kind of movement, apart from creating one.
-  private async requireApprover(req: UserRequest, id: string) {
+  private async requireApprover(req: WarehouseRequest, id: string) {
     const request = await this.service.getMovementRequest(req.user.tenantId, id);
-    if (!can(req.user, `${REQUEST_RESOURCE[request.kind]}:EDIT`))
+    const permission = `${REQUEST_RESOURCE[request.kind]}:EDIT`;
+    if (!can(req.user, permission))
       throw new ForbiddenException('You do not have permission to approve this');
+    // For a transfer asked for the old way, the first location is the sending warehouse.
+    assertAt(req.warehouse, [permission], ...requestLocations(request.payload).slice(0, 1));
+    return request;
   }
   @Post(':id/approve')
   @HttpCode(200)
@@ -716,8 +830,9 @@ export class StockMovementRequestsController {
     'operations.inventory.transfers:EDIT',
     'operations.inventory.adjustments:EDIT',
   )
-  async approve(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
-    await this.requireApprover(req, id);
+  async approve(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    const request = await this.requireApprover(req, id);
+    if (request.kind === 'TRANSFER') instantTransferRemoved();
     return this.service.approveMovementRequest(req.user.tenantId, req.user.id, id);
   }
   @Post(':id/reject')
@@ -729,7 +844,7 @@ export class StockMovementRequestsController {
     'operations.inventory.adjustments:EDIT',
   )
   async reject(
-    @Req() req: UserRequest,
+    @Req() req: WarehouseRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: RejectionDto,
   ) {
@@ -746,29 +861,35 @@ const CHANGE_PERMISSIONS = Object.values(REQUEST_RESOURCE).flatMap((r) => [
 @ApiTags('Inventory - Stock movement corrections')
 @ApiBearerAuth('access-token')
 @Controller('stock-corrections')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class StockCorrectionsController {
   constructor(private readonly service: InventoryService) {}
-  // Changing a posted movement needs EDIT on its kind (cancel, reverse) or DELETE (delete).
-  private async require(req: UserRequest, key: string, action: 'EDIT' | 'DELETE') {
-    const type = await this.service.movementType(req.user.tenantId, key);
-    const kind: StockMovementRequestKind =
-      type === 'STOCK_IN' || type === 'STOCK_OUT'
-        ? type
-        : type === 'TRANSFER_IN' || type === 'TRANSFER_OUT'
-          ? 'TRANSFER'
-          : 'ADJUSTMENT';
-    if (!can(req.user, `${REQUEST_RESOURCE[kind]}:${action}`))
+  // Changing a posted movement needs EDIT on its kind (cancel, reverse) or DELETE (delete), in
+  // every warehouse the movement and its correction touch.
+  private async require(
+    req: WarehouseRequest,
+    key: string,
+    action: 'EDIT' | 'DELETE',
+    ...locationIds: string[]
+  ) {
+    const rows = await this.service.movementRows(req.user.tenantId, key);
+    const permission = `${STOCK}.${MOVEMENT_AREA[rows[0].type]}:${action}`;
+    if (!can(req.user, permission))
       throw new ForbiddenException('You do not have permission to change this movement');
+    assertAt(req.warehouse, [permission], ...rows.map((row) => row.locationId), ...locationIds);
+    return rows;
   }
   private async correct(
-    req: UserRequest,
+    req: WarehouseRequest,
     dto: { movementId: string; state: 'CANCELLED' | 'DELETED' },
-    kind: StockMovementRequestKind,
-    body: Parameters<InventoryService['correctMovement']>[5],
+    kind: Exclude<StockMovementRequestKind, 'TRANSFER'>,
+    body: StockInBatchDto | StockOutBatchDto | StockAdjustmentBatchDto,
   ) {
-    await this.require(req, dto.movementId, dto.state === 'DELETED' ? 'DELETE' : 'EDIT');
+    const action = dto.state === 'DELETED' ? 'DELETE' : 'EDIT';
+    const rows = await this.require(req, dto.movementId, action, body.locationId);
+    // Putting a transfer back would move stock between warehouses without the process.
+    if (rows.some((row) => MOVEMENT_AREA[row.type] === 'transfers')) instantTransferRemoved();
     return this.service.correctMovement(
       req.user.tenantId,
       req.user.id,
@@ -781,29 +902,29 @@ export class StockCorrectionsController {
   @Post(':id/reverse')
   @HttpCode(200)
   @RequireAnyPermission(...CHANGE_PERMISSIONS)
-  async reverse(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+  async reverse(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
     await this.require(req, id, 'EDIT');
     return this.service.reverseMovement(req.user.tenantId, req.user.id, id);
   }
   // The counter movement for a stock in is a stock out, and so on; each route takes its body.
   @Post('stock-in')
   @RequireAnyPermission(...CHANGE_PERMISSIONS)
-  stockIn(@Req() req: UserRequest, @Body() dto: StockInCorrectionDto) {
+  stockIn(@Req() req: WarehouseRequest, @Body() dto: StockInCorrectionDto) {
     return this.correct(req, dto, 'STOCK_IN', dto.body);
   }
   @Post('stock-out')
   @RequireAnyPermission(...CHANGE_PERMISSIONS)
-  stockOut(@Req() req: UserRequest, @Body() dto: StockOutCorrectionDto) {
+  stockOut(@Req() req: WarehouseRequest, @Body() dto: StockOutCorrectionDto) {
     return this.correct(req, dto, 'STOCK_OUT', dto.body);
   }
   @Post('transfer')
   @RequireAnyPermission(...CHANGE_PERMISSIONS)
-  transfer(@Req() req: UserRequest, @Body() dto: StockTransferCorrectionDto) {
-    return this.correct(req, dto, 'TRANSFER', dto.body);
+  transfer() {
+    return instantTransferRemoved();
   }
   @Post('adjustment')
   @RequireAnyPermission(...CHANGE_PERMISSIONS)
-  adjustment(@Req() req: UserRequest, @Body() dto: StockAdjustmentCorrectionDto) {
+  adjustment(@Req() req: WarehouseRequest, @Body() dto: StockAdjustmentCorrectionDto) {
     return this.correct(req, dto, 'ADJUSTMENT', dto.body);
   }
 }

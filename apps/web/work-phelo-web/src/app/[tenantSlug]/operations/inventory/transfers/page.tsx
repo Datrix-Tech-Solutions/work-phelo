@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { Suspense, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { TransferOrderPanel } from '@/components/organisms/inventory/TransferOrderPanel';
@@ -11,6 +12,7 @@ function TransfersInner() {
   const { transfers, isLoading } = useTransfers();
   // The dashboard's "Transfer Stock" shortcut arrives with ?new=1.
   const [formOpen, setFormOpen] = useState(useSearchParams().get('new') === '1');
+  const { canSomewhere } = useWarehouseAccess();
 
   return (
     <>
@@ -22,7 +24,11 @@ function TransfersInner() {
         <TransfersManager
           transfers={transfers}
           isLoading={isLoading}
-          actionButton={{ label: 'New Transfer', onClick: () => setFormOpen(true) }}
+          actionButton={
+            canSomewhere('transfers:CREATE')
+              ? { label: 'New Transfer', onClick: () => setFormOpen(true) }
+              : undefined
+          }
         />
       </div>
 

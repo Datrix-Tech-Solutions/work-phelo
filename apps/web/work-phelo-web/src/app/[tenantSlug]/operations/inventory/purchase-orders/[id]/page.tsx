@@ -1,5 +1,6 @@
 'use client';
 
+import { useOrderRights } from '@/hooks/inventory/useWarehouseAccess';
 import { useUnitSymbol } from '@/hooks/inventory/useUnitSymbol';
 import { useCrumbs } from '@/hooks/inventory/useCrumbs';
 import { InventoryBreadcrumb } from '@/components/molecules/inventory/InventoryBreadcrumb';
@@ -19,7 +20,6 @@ import { RecordInvoicePanel } from '@/components/organisms/inventory/RecordInvoi
 import { RejectPurchaseOrderModal } from '@/components/organisms/inventory/RejectPurchaseOrderModal';
 import { ClosePurchaseOrderModal } from '@/components/organisms/inventory/ClosePurchaseOrderModal';
 import { ReceivePurchaseOrderPanel } from '@/components/organisms/inventory/ReceivePurchaseOrderPanel';
-import { useCanApprove } from '@/hooks/inventory/useApprovalAccess';
 import { useUserNames } from '@/hooks/inventory/useUserNames';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
@@ -69,7 +69,7 @@ export default function PurchaseOrderDetailsPage({
   const [rejectOpen, setRejectOpen] = useState(false);
   const toast = useToast();
   const userName = useUserNames();
-  const canApprove = useCanApprove('PURCHASE_ORDER');
+  const rightsFor = useOrderRights();
   const [tab, setTab] = useState('items');
   const { movements } = useStockMovements();
 
@@ -315,6 +315,8 @@ export default function PurchaseOrderDetailsPage({
     },
   ];
 
+  const rights = rightsFor(order);
+
   return (
     <>
       <div className={`${pageHeader} shrink-0 flex flex-col gap-3`}>
@@ -330,7 +332,7 @@ export default function PurchaseOrderDetailsPage({
             <Badge variant={variant} label={label} />
           </div>
           <div className="flex items-center gap-3">
-            {canApprove && canApproveOrder(order) && (
+            {rights.approve && canApproveOrder(order) && (
               <>
                 <Button
                   size="xs"
@@ -345,27 +347,27 @@ export default function PurchaseOrderDetailsPage({
                 </Button>
               </>
             )}
-            {canRecordInvoice(order) && (
+            {rights.create && canRecordInvoice(order) && (
               <Button size="xs" variant="outline" onClick={() => setInvoiceOpen(true)}>
                 Record Invoice
               </Button>
             )}
-            {canReceive(order) && (
+            {rights.create && canReceive(order) && (
               <Button size="xs" variant="outline" onClick={() => setReceiveOpen(true)}>
                 Receive Items
               </Button>
             )}
-            {canPay(order) && (
+            {rights.create && canPay(order) && (
               <Button size="xs" onClick={() => setPayOpen(true)}>
                 Make Payment
               </Button>
             )}
-            {canCloseOrder(order) && (
+            {rights.create && canCloseOrder(order) && (
               <Button size="xs" variant="outline" onClick={() => setCloseOpen(true)}>
                 Close Order
               </Button>
             )}
-            {canCancelOrder(order) && (
+            {rights.create && canCancelOrder(order) && (
               <Button size="xs" variant="danger" onClick={() => setCancelOpen(true)}>
                 Cancel Order
               </Button>

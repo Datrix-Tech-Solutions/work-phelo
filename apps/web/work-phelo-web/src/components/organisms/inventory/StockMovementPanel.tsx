@@ -1,5 +1,6 @@
 'use client';
 
+import { PERMISSION_AREA, useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { ArrowDown, ArrowUp, Tag, Trash2 } from 'lucide-react';
@@ -19,7 +20,6 @@ import { useInventoryParties } from '@/hooks/inventory/useInventoryParties';
 import { useStockPositions } from '@/hooks/inventory/useStockBalances';
 import { useInventoryWarehouses } from '@/hooks/inventory/useInventoryWarehouses';
 import { useCreateStockMovement, useMovementApproval } from '@/hooks/inventory/useStockMovements';
-import { useCanApprove } from '@/hooks/inventory/useApprovalAccess';
 import { ApprovePromptModal } from '@/components/organisms/inventory/ApprovePromptModal';
 import { variantStockAt } from '@/lib/inventoryVariants';
 import { useMultiEntryPanel } from '@/hooks/useMultiEntryPanel';
@@ -191,6 +191,8 @@ export function StockMovementPanel({ type, isOpen, onClose, draft }: StockMoveme
   const variantsByItem = useItemVariantsMap();
   const { balances: variantBalances } = useVariantBalances();
   const { warehouses } = useInventoryWarehouses();
+  const { canAt, hasRole } = useWarehouseAccess();
+  const area = PERMISSION_AREA[type];
   const { positions } = useStockPositions();
   // Stock in is received from a supplier and stock out is issued to a customer: suggest the ones
   // set up in Settings, though a name that isn't there yet can still be typed.
@@ -209,7 +211,6 @@ export function StockMovementPanel({ type, isOpen, onClose, draft }: StockMoveme
     [reasons],
   );
   const { createMovement, isPending } = useCreateStockMovement();
-  const canApprove = useCanApprove(type);
   const { approveMovement, isApproving } = useMovementApproval();
   // The request just saved, while someone who can approve it chooses to do so now or later.
   const [awaitingApproval, setAwaitingApproval] = useState<string | null>(null);
@@ -280,6 +281,7 @@ export function StockMovementPanel({ type, isOpen, onClose, draft }: StockMoveme
         .map((w) => ({ value: w.id, label: w.name, sublabel: w.code })),
     [warehouses],
   );
+  const ownWarehouseOptions = warehouseOptions.filter((w) => canAt(`${area}:CREATE`, w.value));
 
   // A revaluation covers all the stock on hand; other movements use the quantity entered.
   const qtyOf = (l: LineRow) => (isRevaluation ? stockAt(l.itemId, sourceWarehouseId) : l.quantity);
@@ -495,7 +497,7 @@ export function StockMovementPanel({ type, isOpen, onClose, draft }: StockMoveme
       }
     }
     if (draft) deleteDraft(draft.id);
-    if (canApprove) setAwaitingApproval(requestId);
+    if (canAt(`${area}:EDIT`, data.warehouseId)) setAwaitingApproval(requestId);
     else finishSubmit(false);
   };
 
@@ -643,7 +645,7 @@ export function StockMovementPanel({ type, isOpen, onClose, draft }: StockMoveme
                       <SearchSelect
                         label="Warehouse"
                         placeholder="Select warehouse"
-                        options={warehouseOptions}
+                        options={ownWarehouseOptions}
                         value={field.value}
                         onChange={(v) => {
                           field.onChange(v);
@@ -660,16 +662,27 @@ export function StockMovementPanel({ type, isOpen, onClose, draft }: StockMoveme
                       control={control}
                       name="reason"
                       rules={{ required: 'Select a reason' }}
-                      render={({ field, fieldState }) => (
-                        <CreatableSearchSelect
-                          label="Reason"
-                          placeholder="Select or add reason"
-                          options={reasonOptions}
-                          value={field.value}
-                          onChange={field.onChange}
-                          error={fieldState.error?.message}
-                        />
-                      )}
+                      render={({ field, fieldState }) =>
+                        hasRole('adjustments:CREATE') ? (
+                          <CreatableSearchSelect
+                            label="Reason"
+                            placeholder="Select or add reason"
+                            options={reasonOptions}
+                            value={field.value}
+                            onChange={field.onChange}
+                            error={fieldState.error?.message}
+                          />
+                        ) : (
+                          <SearchSelect
+                            label="Reason"
+                            placeholder="Select reason"
+                            options={reasonOptions}
+                            value={field.value}
+                            onChange={field.onChange}
+                            error={fieldState.error?.message}
+                          />
+                        )
+                      }
                     />
                   </div>
                 )}
@@ -716,7 +729,7 @@ export function StockMovementPanel({ type, isOpen, onClose, draft }: StockMoveme
                     <SearchSelect
                       label="Source Warehouse"
                       placeholder="Select source warehouse"
-                      options={warehouseOptions}
+                      options={ownWarehouseOptions}
                       value={field.value}
                       onChange={(v) => {
                         field.onChange(v);
@@ -779,7 +792,7 @@ export function StockMovementPanel({ type, isOpen, onClose, draft }: StockMoveme
                     <SearchSelect
                       label="Warehouse"
                       placeholder="Select warehouse"
-                      options={warehouseOptions}
+                      options={ownWarehouseOptions}
                       value={field.value}
                       onChange={(v) => {
                         field.onChange(v);
