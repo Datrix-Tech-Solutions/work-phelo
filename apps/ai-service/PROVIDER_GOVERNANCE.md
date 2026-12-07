@@ -204,3 +204,7 @@ future infrastructure.
    that older code and policy cannot restore outbound access. A new activation
    requires a fresh authorization decision and verification. Reverting this
    unwired Phase 4 patch requires no data rollback.
+
+## Operator-only probe foundation
+
+The unwired operator probe reuses the outbound coordinator with a separate signed operator grant and a single-use PostgreSQL ledger. It requires the same independently approved external Product content and exact answer as conversation execution. See [operator probe database and dispatch procedure](ops/operator-probe/README.md) for the isolated SQL setup, grant issuance, ordering guarantee, audit and accounting rules, and prerequisites for any live egress. The verified handoff uses simulated transport. The adapter, Gateway, conversation runtime and existing deployment do not call this runner.
