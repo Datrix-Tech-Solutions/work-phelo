@@ -4,6 +4,7 @@ import type {
 } from './external-inference-contract';
 import {
   createOpenAiResponsesAdapter,
+  serializeOpenAiResponsesBody,
   type OpenAiResponsesAdapterOptions,
 } from './openai-responses.adapter';
 
@@ -62,6 +63,14 @@ function transport() {
 function failure(code: ExternalInferenceErrorCode) {
   return { status: 'failed', code };
 }
+
+it('uses identical complete UTF-8 bytes for staging and adapter submission', async () => {
+  const fixture = transport().mockResolvedValue(json(envelope()));
+  await createOpenAiResponsesAdapter(options, fixture).submit(request());
+  expect(fixture.mock.calls[0][1]?.body).toBe(
+    serializeOpenAiResponsesBody(approvedInput, options.maxOutputTokens),
+  );
+});
 
 describe('OpenAI Responses adapter with simulated HTTP', () => {
   it('sends exactly one fixed, tool-free foreground request to the pinned endpoint', async () => {

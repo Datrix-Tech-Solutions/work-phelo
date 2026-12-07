@@ -34,6 +34,7 @@ function configuration(): ProbeConfiguration {
       contentSha256: binding.contentSha256,
       envelopeSha256: '025b88b9f8669233154a3687147ac505a43f10a5f06f5002eb71bdc609fe4be3',
       model: 'gpt-6-luna',
+      destination: 'https://api.openai.com/v1/responses',
       project: 'proj_fixture',
       pricingRevision: 'fixture-pricing',
       budgetMicros: 4_000,
@@ -98,6 +99,10 @@ describe('operator probe grant and transport boundary', () => {
     expect(
       verify({}, signature(config, grantMessage(grant).replace('probe.relay', 'probe.other'))),
     ).toBe(false);
+    expect(verify({}, signature(config, grantMessage(grant).replace('grant.v2', 'grant.v1')))).toBe(
+      false,
+    );
+    expect(verify({ destination: 'https://api.openai.com:8443/v1/responses' })).toBe(false);
     expect(verify({}, token, 'wrong-operator')).toBe(false);
     expect(verify({}, token, operatorId, { ...issuer, id: 'wrong-issuer' })).toBe(false);
     expect(
