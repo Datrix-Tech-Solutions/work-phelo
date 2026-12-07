@@ -20,7 +20,7 @@ interface VerifiedAppend {
   readonly deadlineAtMs: number;
 }
 
-interface ExecutionPolicy extends Binding {
+export interface ExecutionPolicy extends Binding {
   readonly enabled: boolean;
   readonly revision: number;
   readonly validFromMs: number;
@@ -39,14 +39,19 @@ interface ExecutionPolicy extends Binding {
   readonly maxCostMicros: number;
 }
 
-interface PolicySnapshot {
+export interface PolicySnapshot {
   readonly minimumRevision: number;
   readonly policy: Readonly<ExecutionPolicy> | undefined;
 }
 
-interface ExecutionAuthority {
-  // A future implementation must verify the append, receipt miss, and stable logical operation.
-  verifyAppend(grant: ConversationGrant<'append'>): Readonly<VerifiedAppend> | undefined;
+interface VerifiedOperator {
+  readonly operatorId: string;
+  readonly operationId: string;
+  readonly question: string;
+  readonly deadlineAtMs: number;
+}
+
+interface SubmissionAuthority {
   read(signal: AbortSignal): Promise<PolicySnapshot | undefined>;
   // Invoke start synchronously within the authoritative submission fence. The callback must
   // not be retained. Revocation and inhibition share the same ordering as this fence.
@@ -57,8 +62,6 @@ interface ExecutionAuthority {
 }
 
 interface Reservation {
-  readonly tenantId: string;
-  readonly ownerUserId: string;
   readonly operationId: string;
   readonly policyRevision: number;
   readonly provider: string;
@@ -72,17 +75,39 @@ interface Reservation {
   readonly costMicros: number;
 }
 
-interface OutboundDependencies {
-  readonly authority: ExecutionAuthority;
+type ConversationReservation = Reservation & Pick<VerifiedAppend, 'tenantId' | 'ownerUserId'>;
+export type OperatorReservation = Reservation & Pick<VerifiedOperator, 'operatorId'>;
+
+interface ExecutionDependencies<Grant, Principal extends Record<string, string>> {
+  readonly authority: SubmissionAuthority & {
+    verify(
+      grant: Grant,
+    ):
+      | Readonly<Pick<VerifiedAppend, 'operationId' | 'question' | 'deadlineAtMs'> & Principal>
+      | undefined;
+  };
   readonly ledger: {
     // True means an atomic, durably acknowledged operation claim, budget and concurrency hold.
-    reserve(reservation: Readonly<Reservation>, signal: AbortSignal): Promise<boolean>;
+    reserve(reservation: Readonly<Reservation & Principal>, signal: AbortSignal): Promise<boolean>;
   };
   readonly adapters: readonly ExternalInferenceAdapter[];
   readonly now: () => number;
 }
 
-type Result =
+type OutboundDependencies = Omit<
+  ExecutionDependencies<
+    ConversationGrant<'append'>,
+    Pick<ConversationReservation, 'tenantId' | 'ownerUserId'>
+  >,
+  'authority'
+> & {
+  readonly authority: SubmissionAuthority & {
+    // Verify the append, receipt miss, and stable logical operation independently.
+    verifyAppend(grant: ConversationGrant<'append'>): Readonly<VerifiedAppend> | undefined;
+  };
+};
+
+export type OutboundResult =
   | Readonly<{
       status: 'completed';
       answer: string;
@@ -175,7 +200,7 @@ async function bounded<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T
 
 type ValidatedPolicy = NonNullable<ReturnType<typeof policyFor>>;
 
-function selectAdapter(adapters: OutboundDependencies['adapters'], policy: ValidatedPolicy) {
+function selectAdapter(adapters: readonly ExternalInferenceAdapter[], policy: ValidatedPolicy) {
   const matches = adapters.filter(
     (adapter) => adapter.provider === policy.provider && adapter.model === policy.model,
   );
@@ -279,8 +304,34 @@ type Submission = {
 
 /** Unwired. There is no production authority, ledger, or external adapter. */
 export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
+  return createCoordinator(
+    dependencies && {
+      ...dependencies,
+      authority: {
+        read: (signal: AbortSignal) => dependencies.authority.read(signal),
+        atSubmission: (signal, start) => dependencies.authority.atSubmission(signal, start),
+        verify: (grant: ConversationGrant<'append'>) => dependencies.authority.verifyAppend(grant),
+      },
+    },
+    ({ tenantId, ownerUserId }: VerifiedAppend) => ({ tenantId, ownerUserId }),
+  );
+}
+
+/** Separate operator authority. No conversation grant or tenant identity is accepted. */
+export function createOperatorOutboundCoordinator(
+  dependencies: ExecutionDependencies<string, Pick<VerifiedOperator, 'operatorId'>>,
+) {
+  return createCoordinator(dependencies, ({ operatorId }) => ({ operatorId }));
+}
+
+function createCoordinator<Grant, Principal extends Record<string, string>>(
+  dependencies: ExecutionDependencies<Grant, Principal> | undefined,
+  principalFor: (
+    verified: Pick<VerifiedAppend, 'operationId' | 'question' | 'deadlineAtMs'> & Principal,
+  ) => Principal,
+) {
   return {
-    async execute(grant: ConversationGrant<'append'>, callerSignal: AbortSignal): Promise<Result> {
+    async execute(grant: Grant, callerSignal: AbortSignal): Promise<OutboundResult> {
       if (callerSignal.aborted) return denied('CANCELLED');
       if (!dependencies) return denied('UNAVAILABLE');
 
@@ -302,17 +353,18 @@ export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
         return 'UNAVAILABLE';
       };
       try {
-        const verified = authority.verifyAppend(grant);
+        const verified = authority.verify(grant);
         const start = now();
+        if (!verified) return denied('UNAVAILABLE');
+        const principal = principalFor(verified);
         if (
-          !verified ||
-          ![verified.tenantId, verified.ownerUserId, verified.operationId].every(identifier) ||
+          ![...Object.values<string>(principal), verified.operationId].every(identifier) ||
           !positiveInt(start) ||
           !positiveInt(verified.deadlineAtMs)
         )
           return denied('UNAVAILABLE');
 
-        const { tenantId, ownerUserId, operationId, question, deadlineAtMs } = verified;
+        const { operationId, question, deadlineAtMs } = verified;
         if (deadlineAtMs <= start) return denied('DEADLINE_EXCEEDED');
         const guidance = authorizeGuidance(question, start);
         if (!guidance) return denied('UNAVAILABLE');
@@ -342,8 +394,7 @@ export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
         const reserved = await bounded(signal, () =>
           ledger.reserve(
             Object.freeze({
-              tenantId,
-              ownerUserId,
+              ...principal,
               operationId,
               policyRevision: policy.revision,
               provider: policy.provider,
