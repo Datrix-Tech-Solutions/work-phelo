@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { InventoryBreadcrumb } from '@/components/molecules/inventory/InventoryBreadcrumb';
 import { use, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -42,6 +43,8 @@ export default function InventoryPartyDetailsPage({
   const { purchaseOrders, isLoading: ordersLoading } = usePurchaseOrders();
   const [tab, setTab] = useState('orders');
   const [orderOpen, setOrderOpen] = useState(false);
+  const { canSomewhere, hasRole } = useWarehouseAccess();
+  const canOrder = canSomewhere('stock-in:CREATE');
   const [payOpen, setPayOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -107,10 +110,12 @@ export default function InventoryPartyDetailsPage({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-xl font-semibold text-gray-900">{party.name}</h1>
           <div className="flex items-center gap-3">
-            <Button size="xs" variant="outline" onClick={() => setOrderOpen(true)}>
-              {kind === 'SUPPLIER' ? 'Make Purchase Order' : 'Make Sales Order'}
-            </Button>
-            {kind === 'SUPPLIER' && (
+            {(kind !== 'SUPPLIER' || canOrder) && (
+              <Button size="xs" variant="outline" onClick={() => setOrderOpen(true)}>
+                {kind === 'SUPPLIER' ? 'Make Purchase Order' : 'Make Sales Order'}
+              </Button>
+            )}
+            {kind === 'SUPPLIER' && canOrder && (
               <Button
                 size="xs"
                 variant="outline"
@@ -121,12 +126,16 @@ export default function InventoryPartyDetailsPage({
                 Make Payment
               </Button>
             )}
-            <Button size="xs" variant="outline" onClick={() => setEditOpen(true)}>
-              Edit
-            </Button>
-            <Button size="xs" variant="danger" onClick={() => setDeleteOpen(true)}>
-              Delete
-            </Button>
+            {hasRole('parties:EDIT') && (
+              <Button size="xs" variant="outline" onClick={() => setEditOpen(true)}>
+                Edit
+              </Button>
+            )}
+            {hasRole('parties:DELETE') && (
+              <Button size="xs" variant="danger" onClick={() => setDeleteOpen(true)}>
+                Delete
+              </Button>
+            )}
           </div>
         </div>
       </div>

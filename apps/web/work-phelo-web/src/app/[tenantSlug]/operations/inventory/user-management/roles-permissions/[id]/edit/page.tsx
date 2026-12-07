@@ -1,13 +1,23 @@
 'use client';
 
-import { use, useEffect } from 'react';
+import { use, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { ChevronRight } from 'lucide-react';
 import { Button } from '@/components/atoms/Button';
+import {
+  InventoryPermissionSections,
+  buildInventoryPermissionResources,
+  inferInventoryTagsFromResources,
+  preservedOnInventoryEdit,
+} from '@/components/molecules/inventory/InventoryPermissionSections';
 import { RoleFormFields, RoleFormValues } from '@/components/molecules/roles/RoleFormFields';
-import { usePermissionSets, useUpdatePermissionSet } from '@/hooks/hr/useRoles';
+import {
+  usePermissionResources,
+  usePermissionSets,
+  useUpdatePermissionSet,
+} from '@/hooks/hr/useRoles';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
 
@@ -25,6 +35,17 @@ export default function EditInventoryRolePage({
   const set = sets.find((s) => s.id === id);
   const { mutate: updateSet, isPending } = useUpdatePermissionSet();
 
+  const { data: resources = [] } = usePermissionResources();
+  const resourceIdMap = useMemo(() => new Map(resources.map((r) => [r.name, r.id])), [resources]);
+
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [tagsInitialised, setTagsInitialised] = useState(false);
+
+  if (set && !tagsInitialised) {
+    setSelectedTags(inferInventoryTagsFromResources(set.resources));
+    setTagsInitialised(true);
+  }
+
   const {
     register,
     handleSubmit,
@@ -39,15 +60,23 @@ export default function EditInventoryRolePage({
   const onValid = (values: RoleFormValues) => {
     if (!set) return;
 
-    // Keep whatever the role already holds; inventory has no permissions to change yet.
-    const preserved = set.resources.map((r) => ({ resourceId: r.resourceId, action: r.action }));
+    const preserved = preservedOnInventoryEdit(set.resources, selectedTags).map((r) => ({
+      resourceId: r.resourceId,
+      action: r.action,
+    }));
+    const inventory = buildInventoryPermissionResources(selectedTags, resourceIdMap);
+
+    if (inventory.length + preserved.length === 0) {
+      toast.error('Select at least one permission');
+      return;
+    }
 
     updateSet(
       {
         id,
         name: values.name,
         description: values.description || undefined,
-        resources: preserved,
+        resources: [...preserved, ...inventory],
       },
       {
         onSuccess: () => {
@@ -87,7 +116,7 @@ export default function EditInventoryRolePage({
         <div>
           <h2 className="text-lg font-bold text-gray-900">Edit Permission Set</h2>
           <p className="text-sm text-gray-400 mt-0.5">
-            Update the name and description of this role.
+            Update the name, description, and permissions for this set.
           </p>
         </div>
         <div className="flex items-center gap-3 shrink-0">
@@ -103,6 +132,17 @@ export default function EditInventoryRolePage({
       <div className="flex flex-col gap-6 lg:flex-row lg:gap-8 lg:items-start">
         <div className="w-full lg:w-96 lg:shrink-0 flex flex-col gap-5">
           <RoleFormFields register={register} errors={errors} />
+        </div>
+
+        <div className="hidden lg:block w-px self-stretch bg-gray-100 shrink-0" />
+        <div className="lg:hidden h-px bg-gray-100" />
+
+        <div className="flex-1 min-w-0 flex flex-col gap-4">
+          <div>
+            <p className="text-sm font-semibold text-gray-900">Permissions</p>
+            <p className="text-sm text-gray-400 mt-0.5">Select what this permission set can do.</p>
+          </div>
+          <InventoryPermissionSections value={selectedTags} onChange={setSelectedTags} />
         </div>
       </div>
     </div>

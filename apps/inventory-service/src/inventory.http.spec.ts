@@ -94,7 +94,11 @@ describe('Inventory HTTP authorization and validation', () => {
     process.env.JWT_SECRET = secret;
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
-      .useValue({})
+      // Nobody is assigned to a warehouse here, so nothing is limited.
+      .useValue({
+        stockLocation: { findMany: () => Promise.resolve([]) },
+        stockLocationStaff: { findMany: () => Promise.resolve([]) },
+      })
       .overrideProvider(InventoryService)
       .useValue(service)
       .compile();
@@ -484,18 +488,18 @@ describe('Inventory HTTP authorization and validation', () => {
       .expect(400);
     expect(service.stockOut).not.toHaveBeenCalled();
   });
-  it('accepts authorized transfer with only trusted tenant/creator', async () => {
-    await request(app.getHttpServer())
-      .post('/api/stock-transfers')
-      .set(headers('operations.inventory.transfers:CREATE', 'tenant-b'))
-      .send(transfer)
-      .expect(201);
-    expect(service.transfer).toHaveBeenCalledWith(
-      'tenant-b',
-      'user-a',
-      expect.objectContaining(transfer),
-    );
-  });
+  it.each(['stock-transfers', 'stock-transfer-batches', 'stock-movement-requests/transfer'])(
+    'no longer moves stock between warehouses in one step through %s',
+    async (route) => {
+      await request(app.getHttpServer())
+        .post('/api/' + route)
+        .set(headers('operations.inventory.transfers:CREATE'))
+        .send(transfer)
+        .expect(410);
+      expect(service.transfer).not.toHaveBeenCalled();
+      expect(service.transferBatch).not.toHaveBeenCalled();
+    },
+  );
   it.each(['stock-out', 'stock-transfers'])('denies disabled Operations on %s', async (route) => {
     const resource = route === 'stock-out' ? 'stock-out' : 'transfers';
     await request(app.getHttpServer())
@@ -504,21 +508,13 @@ describe('Inventory HTTP authorization and validation', () => {
       .send(route === 'stock-out' ? issue : transfer)
       .expect(403);
   });
-  it.each(['0', '-1', '1.00001'])(
-    'rejects invalid issue/transfer quantity %s',
-    async (quantity) => {
-      await request(app.getHttpServer())
-        .post('/api/stock-out')
-        .set(headers('operations.inventory.stock-out:CREATE'))
-        .send({ ...issue, quantity })
-        .expect(400);
-      await request(app.getHttpServer())
-        .post('/api/stock-transfers')
-        .set(headers('operations.inventory.transfers:CREATE'))
-        .send({ ...transfer, quantity })
-        .expect(400);
-    },
-  );
+  it.each(['0', '-1', '1.00001'])('rejects invalid issue quantity %s', async (quantity) => {
+    await request(app.getHttpServer())
+      .post('/api/stock-out')
+      .set(headers('operations.inventory.stock-out:CREATE'))
+      .send({ ...issue, quantity })
+      .expect(400);
+  });
   it.each([
     { date: undefined },
     { date: '2026-02-30' },
@@ -526,16 +522,11 @@ describe('Inventory HTTP authorization and validation', () => {
     { tenantId: 'spoofed' },
     { createdBy: 'spoofed' },
     { unitCost: '2' },
-  ])('rejects invalid or caller-owned issue/transfer fields %j', async (extra) => {
+  ])('rejects invalid or caller-owned issue fields %j', async (extra) => {
     await request(app.getHttpServer())
       .post('/api/stock-out')
       .set(headers('operations.inventory.stock-out:CREATE'))
       .send({ ...issue, ...extra })
-      .expect(400);
-    await request(app.getHttpServer())
-      .post('/api/stock-transfers')
-      .set(headers('operations.inventory.transfers:CREATE'))
-      .send({ ...transfer, ...extra })
       .expect(400);
   });
   it.each([
@@ -595,17 +586,6 @@ describe('Inventory HTTP authorization and validation', () => {
         permission: 'operations.inventory.stock-out:CREATE',
         method: 'stockOutBatch' as const,
         body: { locationId: id, date: '2026-11-04', purpose: StockOutPurpose.SALE, lines },
-      },
-      {
-        route: 'stock-transfer-batches',
-        permission: 'operations.inventory.transfers:CREATE',
-        method: 'transferBatch' as const,
-        body: {
-          sourceLocationId: id,
-          destinationLocationId: '4f1d0d3c-8f6e-4a43-9d57-1f8a0d3a6b11',
-          date: '2026-11-04',
-          lines,
-        },
       },
       {
         route: 'stock-adjustment-batches',

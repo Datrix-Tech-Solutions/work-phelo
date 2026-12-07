@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { Trash2 } from 'lucide-react';
@@ -13,7 +14,6 @@ import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { FormField } from '@/components/molecules/shared/FormField';
 import { useInventoryItems, stockStatusTag } from '@/hooks/inventory/useInventoryItems';
 import { ApprovePromptModal } from '@/components/organisms/inventory/ApprovePromptModal';
-import { useCanApprove } from '@/hooks/inventory/useApprovalAccess';
 import { usePurchaseOrders } from '@/hooks/inventory/usePurchaseOrders';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
@@ -122,11 +122,11 @@ export function OrderPanel({ kind, isOpen, onClose, partyName, partyId }: OrderP
   const copy = COPY[kind];
   const { items } = useInventoryItems();
   const { warehouses } = useInventoryWarehouses();
+  const { canAt } = useWarehouseAccess();
   const variantsByItem = useItemVariantsMap();
   const toast = useToast();
   const { createPurchaseOrder, isCreating, approvePurchaseOrder, isApproving } =
     usePurchaseOrders();
-  const canApprove = useCanApprove('PURCHASE_ORDER');
   // The order just placed, while the person who can approve it decides whether to do so now.
   const [justPlaced, setJustPlaced] = useState<{ id: string; reference: string } | null>(null);
   const { parties } = useInventoryParties(kind === 'SALES' ? 'CUSTOMER' : 'SUPPLIER');
@@ -155,9 +155,9 @@ export function OrderPanel({ kind, isOpen, onClose, partyName, partyId }: OrderP
   const warehouseOptions = useMemo(
     () =>
       warehouses
-        .filter((w) => w.status === 'ACTIVE')
+        .filter((w) => w.status === 'ACTIVE' && canAt('stock-in:CREATE', w.id))
         .map((w) => ({ value: w.id, label: w.name, sublabel: w.code })),
-    [warehouses],
+    [warehouses, canAt],
   );
 
   const grandTotal = lines.reduce((sum, l) => sum + lineTotal(l), 0);
@@ -203,7 +203,7 @@ export function OrderPanel({ kind, isOpen, onClose, partyName, partyId }: OrderP
         })),
       });
       handleClose();
-      if (canApprove) {
+      if (canAt('stock-in:EDIT', values.warehouseId)) {
         setJustPlaced({ id: placed.id, reference: placed.reference });
       } else {
         toast.success('Purchase order created and sent for approval');

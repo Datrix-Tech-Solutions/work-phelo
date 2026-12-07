@@ -1,5 +1,6 @@
 'use client';
 
+import { useTransferRights } from '@/hooks/inventory/useWarehouseAccess';
 import { useState } from 'react';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
@@ -51,6 +52,7 @@ export function TransfersTable({
   onEdit,
   onRowClick,
 }: TransfersTableProps) {
+  const rights = useTransferRights();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [statusValue, setStatusValue] = useState('');
@@ -174,25 +176,25 @@ export function TransfersTable({
         </div>
       }
       rowActions={(row) => [
-        ...(canEditTransfer(row) && onEdit
+        ...(canEditTransfer(row) && rights(row).send && onEdit
           ? [{ label: 'Edit Transfer', onClick: () => onEdit(row) }]
           : []),
-        ...(canApproveTransfer(row) && onApprove
+        ...(canApproveTransfer(row) && rights(row).approve && onApprove
           ? [{ label: 'Approve', onClick: () => onApprove(row) }]
           : []),
-        ...(canApproveTransfer(row) && onReject
+        ...(canApproveTransfer(row) && rights(row).approve && onReject
           ? [{ label: 'Reject', danger: true, onClick: () => onReject(row) }]
           : []),
-        ...(canReceiveTransfer(row) && onReceive
+        ...(canReceiveTransfer(row) && rights(row).receive && onReceive
           ? [{ label: 'Receive Items', onClick: () => onReceive(row) }]
           : []),
-        ...(canCloseTransfer(row) && onCloseTransfer
+        ...(canCloseTransfer(row) && rights(row).receive && onCloseTransfer
           ? [{ label: 'Close Transfer', onClick: () => onCloseTransfer(row) }]
           : []),
-        ...(canCancelInTransit(row) && onCancelInTransit
+        ...(canCancelInTransit(row) && rights(row).approve && onCancelInTransit
           ? [{ label: 'Cancel Transfer', danger: true, onClick: () => onCancelInTransit(row) }]
           : []),
-        ...(canCancelTransfer(row) && onCancel
+        ...(canCancelTransfer(row) && rights(row).send && onCancel
           ? [{ label: 'Cancel Transfer', danger: true, onClick: () => onCancel(row) }]
           : []),
       ]}

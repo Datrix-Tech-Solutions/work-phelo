@@ -6,6 +6,7 @@ const BASE = '/operations/inventory';
 export const inventoryApi = {
   get: async <T>(path: string) => (await api.get<T>(`${BASE}${path}`)).data,
   post: async <T>(path: string, body: unknown) => (await api.post<T>(`${BASE}${path}`, body)).data,
+  put: async <T>(path: string, body: unknown) => (await api.put<T>(`${BASE}${path}`, body)).data,
   patch: async <T>(path: string, body: unknown) =>
     (await api.patch<T>(`${BASE}${path}`, body)).data,
   delete: async (path: string) => {

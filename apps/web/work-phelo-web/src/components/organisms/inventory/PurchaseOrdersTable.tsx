@@ -1,5 +1,6 @@
 'use client';
 
+import { useOrderRights } from '@/hooks/inventory/useWarehouseAccess';
 import { useState } from 'react';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
@@ -55,6 +56,7 @@ export function PurchaseOrdersTable({
   onRowClick,
   hideSupplier,
 }: PurchaseOrdersTableProps) {
+  const rights = useOrderRights();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [statusValue, setStatusValue] = useState('');
@@ -211,22 +213,22 @@ export function PurchaseOrdersTable({
         </div>
       }
       rowActions={(row) => [
-        ...(canApproveOrder(row) && onApprove
+        ...(canApproveOrder(row) && rights(row).approve && onApprove
           ? [{ label: 'Approve', onClick: () => onApprove(row) }]
           : []),
-        ...(canApproveOrder(row) && onReject
+        ...(canApproveOrder(row) && rights(row).approve && onReject
           ? [{ label: 'Reject', danger: true, onClick: () => onReject(row) }]
           : []),
-        ...(canRecordInvoice(row) && onRecordInvoice
+        ...(canRecordInvoice(row) && rights(row).create && onRecordInvoice
           ? [{ label: 'Record Invoice', onClick: () => onRecordInvoice(row) }]
           : []),
-        ...(canReceive(row) && onReceive
+        ...(canReceive(row) && rights(row).create && onReceive
           ? [{ label: 'Receive Items', onClick: () => onReceive(row) }]
           : []),
-        ...(canCloseOrder(row) && onCloseOrder
+        ...(canCloseOrder(row) && rights(row).create && onCloseOrder
           ? [{ label: 'Close Order', onClick: () => onCloseOrder(row) }]
           : []),
-        ...(canCancelOrder(row) && onCancel
+        ...(canCancelOrder(row) && rights(row).create && onCancel
           ? [{ label: 'Cancel Order', danger: true, onClick: () => onCancel(row) }]
           : []),
       ]}

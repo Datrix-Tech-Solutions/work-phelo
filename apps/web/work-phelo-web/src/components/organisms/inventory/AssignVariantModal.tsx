@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useMemo, useState } from 'react';
 import { Modal } from '@/components/organisms/shared/Modal';
 import { Button } from '@/components/atoms/Button';
@@ -28,6 +29,7 @@ interface AssignVariantModalProps {
 export function AssignVariantModal({ itemId, isOpen, onClose }: AssignVariantModalProps) {
   const toast = useToast();
   const { warehouses } = useInventoryWarehouses();
+  const { canAt } = useWarehouseAccess();
   const { variants } = useItemVariants();
   const { balances } = useVariantBalances();
   const { positions } = useStockPositions();
@@ -58,7 +60,7 @@ export function AssignVariantModal({ itemId, isOpen, onClose }: AssignVariantMod
   }, [positions, balances, itemId]);
 
   const warehouseOptions = warehouses
-    .filter((w) => unassigned.has(w.id))
+    .filter((w) => unassigned.has(w.id) && canAt('adjustments:CREATE', w.id))
     .map((w) => ({
       value: w.id,
       label: w.name,

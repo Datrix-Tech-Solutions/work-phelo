@@ -101,6 +101,7 @@ export class PermissionsController {
     return this.permissionsService.getModuleUsers(
       req.user.tenantId,
       query.module,
+      query.resourcePrefix,
     );
   }
 

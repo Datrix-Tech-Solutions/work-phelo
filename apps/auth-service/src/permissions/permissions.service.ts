@@ -538,9 +538,17 @@ export class PermissionsService {
   // Users who effectively hold at least one permission in a module — through a
   // role (permission set) or a direct grant. Unlike the role list, this is not
   // narrowed by the caller's delegated scope: it only reports who has access.
-  async getModuleUsers(tenantId: string, module: string) {
+  async getModuleUsers(
+    tenantId: string,
+    module: string,
+    resourcePrefix?: string,
+  ) {
     const now = new Date();
-    const moduleResource = { module, isActive: true };
+    const moduleResource = {
+      module,
+      isActive: true,
+      ...(resourcePrefix ? { name: { startsWith: resourcePrefix } } : {}),
+    };
 
     const users = await this.prisma.user.findMany({
       where: {

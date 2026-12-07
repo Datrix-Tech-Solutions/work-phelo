@@ -6,6 +6,7 @@ import { LeaveYearView } from '@/components/organisms/hr/leave/LeaveYearView';
 import { TodayButton } from '@/components/molecules/hr/timesheet/TodayButton';
 import { addDays, getSundayOf, WEEKDAYS } from '@/components/molecules/hr/scheduling/WeekSelector';
 import { MonthSelector } from '@/components/molecules/hr/leave/MonthSelector';
+import { usePublicHolidays } from '@/hooks/hr/usePublicHolidays';
 import { toDateKey } from '@/lib/timesheetTime';
 import { cardClass, cn } from '@/lib/utils';
 import type { LeaveRequest } from '@/types/hr';
@@ -18,6 +19,9 @@ const CHIP_CLASS: Partial<Record<LeaveRequest['status'], string>> = {
   APPROVED: 'bg-green-50 border-green-200 text-green-700 hover:bg-green-100',
   PENDING: 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100',
 };
+
+/** The year view's pale weekend shade, solid so the grey grid behind can't deepen it. */
+const WEEKEND_BG = 'bg-[color-mix(in_oklab,var(--color-slate-100)_70%,white)]';
 
 type CalendarView = 'monthly' | 'yearly';
 
@@ -62,6 +66,19 @@ export function LeaveCalendar({ requests, onOpenRequest }: Props) {
 
   const shown = useMemo(() => requests.filter((r) => CHIP_CLASS[r.status]), [requests]);
   const today = toDateKey(new Date());
+
+  const { data: holidays } = usePublicHolidays(month.getFullYear());
+  /** Holiday names by the day they are observed, as that is the day taken off. */
+  const holidayNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const holiday of holidays ?? []) {
+      const key = (holiday.observedDate ?? holiday.date).slice(0, 10);
+      const existing = names.get(key);
+      names.set(key, existing ? `${existing}, ${holiday.name}` : holiday.name);
+    }
+    return names;
+  }, [holidays]);
+
   return (
     <div className={cardClass('flex flex-col overflow-hidden')}>
       <div className="flex items-center justify-between gap-3 flex-wrap px-4 py-2.5">
@@ -86,6 +103,9 @@ export function LeaveCalendar({ requests, onOpenRequest }: Props) {
           <span className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-sm bg-amber-400" /> Pending
           </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm bg-purple-400" /> Holiday
+          </span>
         </div>
       </div>
 
@@ -94,6 +114,7 @@ export function LeaveCalendar({ requests, onOpenRequest }: Props) {
           year={month.getFullYear()}
           requests={shown}
           chipClass={CHIP_CLASS}
+          holidayNames={holidayNames}
           onOpenRequest={onOpenRequest}
           onOpenMonth={(opened) => {
             setMonth(opened);
@@ -104,10 +125,15 @@ export function LeaveCalendar({ requests, onOpenRequest }: Props) {
         <div className="overflow-x-auto">
           <div className="min-w-140">
             <div className="grid grid-cols-7 bg-gray-50 border-y border-gray-200">
-              {WEEKDAYS.map(({ label }) => (
+              {WEEKDAYS.map(({ label }, i) => (
                 <div
                   key={label}
-                  className="py-3 text-center text-xs font-semibold tracking-wider text-gray-500 border-l border-gray-200 first:border-l-0"
+                  className={cn(
+                    'py-3 text-center text-xs font-semibold tracking-wider text-gray-500 border-l border-gray-200 first:border-l-0',
+                    // Sunday is the first column and Saturday the last.
+                    (i === 0 || i === DAYS_IN_WEEK - 1) &&
+                      'border-x border-slate-200 bg-slate-100/70',
+                  )}
                 >
                   {label}
                 </div>
@@ -124,6 +150,8 @@ export function LeaveCalendar({ requests, onOpenRequest }: Props) {
                       (r) => r.startDate.slice(0, 10) <= key && key <= r.endDate.slice(0, 10),
                     )
                   : [];
+                const holiday = inMonth ? holidayNames.get(key) : undefined;
+                const isWeekend = day.getDay() === 0 || day.getDay() === 6;
                 const expanded = expandedDay === key;
                 const visible = expanded ? onLeave : onLeave.slice(0, MAX_SHOWN);
 
@@ -132,7 +160,16 @@ export function LeaveCalendar({ requests, onOpenRequest }: Props) {
                     key={key}
                     className={cn(
                       'flex min-w-0 flex-col gap-1 p-1.5',
-                      !inMonth ? 'bg-gray-50' : key === today ? 'bg-blue-100' : 'bg-white',
+                      isWeekend && 'border-x border-slate-200',
+                      !inMonth
+                        ? 'bg-gray-50'
+                        : key === today
+                          ? 'bg-blue-100'
+                          : holiday
+                            ? 'bg-purple-50'
+                            : isWeekend
+                              ? WEEKEND_BG
+                              : 'bg-white',
                     )}
                   >
                     <span
@@ -143,6 +180,14 @@ export function LeaveCalendar({ requests, onOpenRequest }: Props) {
                     >
                       {day.getDate()}
                     </span>
+                    {holiday && (
+                      <span
+                        title={holiday}
+                        className="w-full truncate rounded bg-purple-100 px-1.5 py-0.5 text-xs font-semibold text-purple-700"
+                      >
+                        {holiday}
+                      </span>
+                    )}
                     {visible.map((r) => (
                       <button
                         key={r.id}

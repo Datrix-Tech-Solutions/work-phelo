@@ -1,8 +1,8 @@
 'use client';
 
+import { PERMISSION_AREA, useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useState } from 'react';
 import { RejectModal } from '@/components/organisms/inventory/RejectModal';
-import { useCanApprove } from '@/hooks/inventory/useApprovalAccess';
 import { useMovementApproval, type StockMovement } from '@/hooks/inventory/useStockMovements';
 import { extractError } from '@/lib/extractError';
 import { useToast } from '@/hooks/useToast';
@@ -16,21 +16,16 @@ export const isAwaitingApproval = (m: StockMovement) => m.status === 'PENDING';
  */
 export function useMovementReview({ onDone }: { onDone?: () => void } = {}) {
   const toast = useToast();
-  const canApproveIn = useCanApprove('STOCK_IN');
-  const canApproveOut = useCanApprove('STOCK_OUT');
-  const canApproveTransfer = useCanApprove('TRANSFER');
-  const canApproveAdjustment = useCanApprove('ADJUSTMENT');
+  const { canAt } = useWarehouseAccess();
   const { approveMovement, rejectMovement, isApproving, isRejecting } = useMovementApproval();
   const [rejectTarget, setRejectTarget] = useState<StockMovement | null>(null);
 
+  // Whoever may approve may reject. The warehouse stock leaves from decides, when there is one.
   const canReview = (m: StockMovement) =>
     isAwaitingApproval(m) &&
-    {
-      STOCK_IN: canApproveIn,
-      STOCK_OUT: canApproveOut,
-      TRANSFER: canApproveTransfer,
-      ADJUSTMENT: canApproveAdjustment,
-    }[m.type];
+    canAt(`${PERMISSION_AREA[m.type]}:EDIT`, m.fromWarehouseId ?? m.toWarehouseId);
+  // A transfer saved the old way can only be rejected; stock now moves by transfer order.
+  const canApprove = (m: StockMovement) => canReview(m) && m.type !== 'TRANSFER';
 
   const approve = async (m: StockMovement) => {
     try {
@@ -64,5 +59,5 @@ export function useMovementReview({ onDone }: { onDone?: () => void } = {}) {
     />
   );
 
-  return { canReview, approve, isApproving, requestReject: setRejectTarget, modals };
+  return { canReview, canApprove, approve, isApproving, requestReject: setRejectTarget, modals };
 }

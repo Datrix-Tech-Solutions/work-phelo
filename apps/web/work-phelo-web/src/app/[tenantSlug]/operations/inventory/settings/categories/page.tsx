@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useState } from 'react';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
 import { Badge } from '@/components/atoms/Badge';
@@ -19,6 +20,7 @@ import { extractError } from '@/lib/extractError';
 const PAGE_SIZE = 10;
 
 export default function InventoryCategoriesPage() {
+  const { hasRole } = useWarehouseAccess();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [modalOpen, setModalOpen] = useState(false);
@@ -86,12 +88,16 @@ export default function InventoryCategoriesPage() {
       width: 'minmax(160px, auto)',
       render: (row) => (
         <div className="flex items-center gap-3.5" onClick={(e) => e.stopPropagation()}>
-          <TableButton variant="blue" onClick={() => setEditTarget(row)}>
-            Edit
-          </TableButton>
-          <TableButton variant="red" onClick={() => setDeleteTarget(row)}>
-            Delete
-          </TableButton>
+          {hasRole('categories:EDIT') && (
+            <TableButton variant="blue" onClick={() => setEditTarget(row)}>
+              Edit
+            </TableButton>
+          )}
+          {hasRole('categories:DELETE') && (
+            <TableButton variant="red" onClick={() => setDeleteTarget(row)}>
+              Delete
+            </TableButton>
+          )}
         </div>
       ),
     },
@@ -126,7 +132,11 @@ export default function InventoryCategoriesPage() {
           setSearch(q);
           setPage(1);
         }}
-        actionButton={{ label: 'Add Category', onClick: () => setModalOpen(true) }}
+        actionButton={
+          hasRole('categories:CREATE')
+            ? { label: 'Add Category', onClick: () => setModalOpen(true) }
+            : undefined
+        }
         currentPage={page}
         totalPages={totalPages}
         onPageChange={setPage}

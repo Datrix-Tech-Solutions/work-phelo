@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { pageContent, pageHeader } from '@/lib/layout';
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -43,6 +44,7 @@ export default function InventoryWarehousesPage() {
   const { deleteWarehouse } = useDeleteInventoryWarehouse();
 
   const { warehouses, isLoading } = useInventoryWarehouses();
+  const { canAt, hasRole } = useWarehouseAccess();
 
   const term = search.trim().toLowerCase();
   const filtered = warehouses.filter(
@@ -79,7 +81,11 @@ export default function InventoryWarehousesPage() {
       key: 'itemCount',
       label: 'No. of Items',
       width: '120px',
-      render: (row) => <span className="text-sm font-bold text-gray-900">{row.itemCount}</span>,
+      render: (row) => (
+        <span className="text-sm font-bold text-gray-900">
+          {row.accessible === false ? '—' : row.itemCount}
+        </span>
+      ),
     },
     {
       key: 'status',
@@ -98,15 +104,21 @@ export default function InventoryWarehousesPage() {
       width: 'minmax(230px, auto)',
       render: (row) => (
         <div className="flex items-center gap-2.5" onClick={(e) => e.stopPropagation()}>
-          <TableButton variant="green" onClick={() => setManageTarget(row)}>
-            Manage
-          </TableButton>
-          <TableButton variant="blue" onClick={() => setEditTarget(row)}>
-            Edit
-          </TableButton>
-          <TableButton variant="red" onClick={() => setDeleteTarget(row)}>
-            Delete
-          </TableButton>
+          {row.accessible !== false && (
+            <TableButton variant="green" onClick={() => setManageTarget(row)}>
+              Manage
+            </TableButton>
+          )}
+          {canAt('locations:EDIT', row.id) && (
+            <TableButton variant="blue" onClick={() => setEditTarget(row)}>
+              Edit
+            </TableButton>
+          )}
+          {canAt('locations:DELETE', row.id) && (
+            <TableButton variant="red" onClick={() => setDeleteTarget(row)}>
+              Delete
+            </TableButton>
+          )}
         </div>
       ),
     },
@@ -145,7 +157,11 @@ export default function InventoryWarehousesPage() {
           onRowClick={(row) =>
             router.push(`/${tenantSlug}/operations/inventory/warehouses/${row.id}`)
           }
-          actionButton={{ label: 'Add Warehouse', onClick: () => setModalOpen(true) }}
+          actionButton={
+            hasRole('locations:CREATE')
+              ? { label: 'Add Warehouse', onClick: () => setModalOpen(true) }
+              : undefined
+          }
           currentPage={page}
           totalPages={totalPages}
           onPageChange={setPage}

@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { suggestTransactionTypeCode } from '@/lib/accounting/transactionTypeCode';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form';
@@ -81,6 +82,7 @@ export function ItemPanel({ isOpen, onClose, item }: ItemPanelProps) {
   const toast = useToast();
   const isEditing = !!item;
   const { createItem, isPending } = useCreateInventoryItem();
+  const { hasRole } = useWarehouseAccess();
   const { updateItem } = useUpdateInventoryItem();
   const { categories } = useInventoryCategories();
   const { units } = useInventoryUnits();
@@ -342,18 +344,29 @@ export function ItemPanel({ isOpen, onClose, item }: ItemPanelProps) {
                 <Controller
                   control={control}
                   name="subcategory"
-                  render={({ field }) => (
-                    <CreatableSearchSelect
-                      label="Subcategory"
-                      placeholder={
-                        categoryId ? 'Select or add subcategory' : 'Select a category first'
-                      }
-                      options={subcategoryOptions}
-                      disabled={!categoryId}
-                      value={field.value}
-                      onChange={field.onChange}
-                    />
-                  )}
+                  render={({ field }) =>
+                    hasRole('categories:CREATE') ? (
+                      <CreatableSearchSelect
+                        label="Subcategory"
+                        placeholder={
+                          categoryId ? 'Select or add subcategory' : 'Select a category first'
+                        }
+                        options={subcategoryOptions}
+                        disabled={!categoryId}
+                        value={field.value}
+                        onChange={field.onChange}
+                      />
+                    ) : (
+                      <SearchSelect
+                        label="Subcategory"
+                        placeholder={categoryId ? 'Select subcategory' : 'Select a category first'}
+                        options={subcategoryOptions}
+                        disabled={!categoryId}
+                        value={field.value}
+                        onChange={field.onChange}
+                      />
+                    )
+                  }
                 />
               </div>
               <div className="w-full sm:w-40 shrink-0">

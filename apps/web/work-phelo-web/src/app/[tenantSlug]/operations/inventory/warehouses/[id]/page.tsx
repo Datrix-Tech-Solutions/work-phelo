@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { InventoryBreadcrumb } from '@/components/molecules/inventory/InventoryBreadcrumb';
 import { use, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -35,6 +36,7 @@ export default function InventoryWarehouseDetailsPage({
   const base = `/${tenantSlug}/operations/inventory/warehouses`;
 
   const { warehouses, isLoading } = useInventoryWarehouses();
+  const { canAt } = useWarehouseAccess();
   const { items } = useInventoryItems();
   const { movements } = useStockMovements();
 
@@ -86,6 +88,15 @@ export default function InventoryWarehouseDetailsPage({
     );
   }
 
+  if (warehouse.accessible === false) {
+    return (
+      <div className={`${pageHeader} flex flex-col gap-3 text-sm text-gray-500`}>
+        <InventoryBreadcrumb root={{ label: 'Warehouses', href: base }} current={warehouse.name} />
+        <span>You don&apos;t have access to this warehouse.</span>
+      </div>
+    );
+  }
+
   return (
     <>
       <div className={`${pageHeader} shrink-0 flex flex-col gap-3`}>
@@ -97,12 +108,16 @@ export default function InventoryWarehouseDetailsPage({
             <Button size="xs" variant="outline" onClick={() => setManageOpen(true)}>
               Manage
             </Button>
-            <Button size="xs" variant="outline" onClick={() => setEditOpen(true)}>
-              Edit
-            </Button>
-            <Button size="xs" variant="danger" onClick={() => setDeleteOpen(true)}>
-              Delete
-            </Button>
+            {canAt('locations:EDIT', id) && (
+              <Button size="xs" variant="outline" onClick={() => setEditOpen(true)}>
+                Edit
+              </Button>
+            )}
+            {canAt('locations:DELETE', id) && (
+              <Button size="xs" variant="danger" onClick={() => setDeleteOpen(true)}>
+                Delete
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -143,7 +158,7 @@ export default function InventoryWarehouseDetailsPage({
           {tab === 'items' ? (
             <WarehouseItemsTable warehouseId={id} items={items} sourceLabel={warehouse.name} />
           ) : tab === 'staff' ? (
-            <WarehouseStaffTable />
+            <WarehouseStaffTable warehouseId={id} />
           ) : (
             <StockMovementsTable
               movements={warehouseMovements}

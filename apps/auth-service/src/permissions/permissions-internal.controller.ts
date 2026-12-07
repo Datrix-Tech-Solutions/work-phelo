@@ -28,7 +28,11 @@ export class PermissionsInternalController {
     @Param('tenantId', ParseUUIDPipe) tenantId: string,
     @Query() query: QueryModuleUsersDto,
   ) {
-    const users = await this.permissions.getModuleUsers(tenantId, query.module);
+    const users = await this.permissions.getModuleUsers(
+      tenantId,
+      query.module,
+      query.resourcePrefix,
+    );
     return users.map((u) => ({
       id: u.id,
       firstName: u.firstName,

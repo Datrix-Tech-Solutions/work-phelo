@@ -1,5 +1,6 @@
 'use client';
 
+import { PERMISSION_AREA, useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useState } from 'react';
 import { Modal } from '@/components/organisms/shared/Modal';
 import { Button } from '@/components/atoms/Button';
@@ -17,13 +18,6 @@ import { useMovementCorrection, type StockMovement } from '@/hooks/inventory/use
 import { extractError } from '@/lib/extractError';
 import { useToast } from '@/hooks/useToast';
 
-/** Only a posted movement can be reversed — not a draft, and not one already reversed. */
-export const canReverse = (m: StockMovement) => m.status === 'COMPLETED' && !m.kind;
-
-/** Only a completed movement can be deleted or cancelled; a draft has its own delete. */
-export const canDelete = (m: StockMovement) => m.status === 'COMPLETED';
-export const canCancel = canDelete;
-
 /**
  * Reverse, cancel, delete, export and delete-draft for a stock movement, shared by the table and
  * details page. Render `modals` once alongside whatever triggers these. What happens to a posted
@@ -31,6 +25,20 @@ export const canCancel = canDelete;
  * drafts are kept in this browser only.
  */
 export function useMovementActions({ onDeleted }: { onDeleted?: () => void } = {}) {
+  const { canAt } = useWarehouseAccess();
+  // Changing a movement takes the permission in every warehouse it touched.
+  const allowed = (m: StockMovement, action: 'EDIT' | 'DELETE') =>
+    [m.fromWarehouseId, m.toWarehouseId]
+      .filter(Boolean)
+      .every((id) => canAt(`${PERMISSION_AREA[m.type]}:${action}`, id));
+  // Only a posted movement can be reversed — not a draft, and not one already reversed.
+  const canReverse = (m: StockMovement) =>
+    m.status === 'COMPLETED' && !m.kind && allowed(m, 'EDIT');
+  // Cancelling or deleting puts the stock back, which a transfer may only do as a new order.
+  const canPutBack = (m: StockMovement, action: 'EDIT' | 'DELETE') =>
+    m.status === 'COMPLETED' && m.type !== 'TRANSFER' && allowed(m, action);
+  const canCancel = (m: StockMovement) => canPutBack(m, 'EDIT');
+  const canDelete = (m: StockMovement) => canPutBack(m, 'DELETE');
   const toast = useToast();
   const { items } = useInventoryItems();
   const { units } = useInventoryUnits();
@@ -207,6 +215,9 @@ export function useMovementActions({ onDeleted }: { onDeleted?: () => void } = {
   );
 
   return {
+    canReverse,
+    canCancel,
+    canDelete,
     exportMovement,
     requestReverse: setReverseTarget,
     requestDelete: setDeleteMovementTarget,

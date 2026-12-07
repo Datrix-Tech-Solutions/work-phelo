@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
@@ -27,6 +28,7 @@ const dash = <span className="text-gray-400">—</span>;
 /** The Customers and Suppliers tabs: the same list and form, for one kind of party. */
 export function PartiesPage({ kind }: { kind: PartyKind }) {
   const { plural, noun } = TITLE[kind];
+  const { hasRole } = useWarehouseAccess();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   // The dashboard's "Add Supplier / Customer" shortcuts arrive with ?new=1.
@@ -98,12 +100,16 @@ export function PartiesPage({ kind }: { kind: PartyKind }) {
       width: 'minmax(160px, auto)',
       render: (row) => (
         <div className="flex items-center gap-3.5" onClick={(e) => e.stopPropagation()}>
-          <TableButton variant="blue" onClick={() => setEditTarget(row)}>
-            Edit
-          </TableButton>
-          <TableButton variant="red" onClick={() => setDeleteTarget(row)}>
-            Delete
-          </TableButton>
+          {hasRole('parties:EDIT') && (
+            <TableButton variant="blue" onClick={() => setEditTarget(row)}>
+              Edit
+            </TableButton>
+          )}
+          {hasRole('parties:DELETE') && (
+            <TableButton variant="red" onClick={() => setDeleteTarget(row)}>
+              Delete
+            </TableButton>
+          )}
         </div>
       ),
     },
@@ -134,7 +140,11 @@ export function PartiesPage({ kind }: { kind: PartyKind }) {
           setSearch(q);
           setPage(1);
         }}
-        actionButton={{ label: `Add ${noun}`, onClick: () => setModalOpen(true) }}
+        actionButton={
+          hasRole('parties:CREATE')
+            ? { label: `Add ${noun}`, onClick: () => setModalOpen(true) }
+            : undefined
+        }
         currentPage={page}
         totalPages={totalPages}
         onPageChange={setPage}

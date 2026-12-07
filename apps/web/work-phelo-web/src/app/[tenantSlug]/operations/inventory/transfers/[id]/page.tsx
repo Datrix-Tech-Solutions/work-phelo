@@ -1,5 +1,6 @@
 'use client';
 
+import { useTransferRights } from '@/hooks/inventory/useWarehouseAccess';
 import { use, useState } from 'react';
 import Link from 'next/link';
 import { InventoryBreadcrumb } from '@/components/molecules/inventory/InventoryBreadcrumb';
@@ -17,7 +18,6 @@ import {
   CloseTransferModal,
   RejectTransferModal,
 } from '@/components/organisms/inventory/TransferActionModals';
-import { useCanApprove } from '@/hooks/inventory/useApprovalAccess';
 import { useInventoryItems } from '@/hooks/inventory/useInventoryItems';
 import { useUnitSymbol } from '@/hooks/inventory/useUnitSymbol';
 import { useUserNames } from '@/hooks/inventory/useUserNames';
@@ -48,7 +48,7 @@ export default function TransferDetailsPage({
   const { items } = useInventoryItems();
   const unitSymbol = useUnitSymbol();
   const userName = useUserNames();
-  const canApprove = useCanApprove('TRANSFER');
+  const rightsFor = useTransferRights();
   const [approveOpen, setApproveOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
@@ -130,6 +130,8 @@ export default function TransferDetailsPage({
     },
   ];
 
+  const rights = rightsFor(transfer);
+
   return (
     <>
       <div className={`${pageHeader} flex shrink-0 flex-col gap-3`}>
@@ -144,7 +146,7 @@ export default function TransferDetailsPage({
             <Badge variant={variant} label={label} />
           </div>
           <div className="flex items-center gap-3">
-            {canApprove && canApproveTransfer(transfer) && (
+            {rights.approve && canApproveTransfer(transfer) && (
               <>
                 <Button size="xs" onClick={() => setApproveOpen(true)}>
                   Approve
@@ -154,22 +156,23 @@ export default function TransferDetailsPage({
                 </Button>
               </>
             )}
-            {canApprove && canReceiveTransfer(transfer) && (
+            {rights.receive && canReceiveTransfer(transfer) && (
               <Button size="xs" variant="outline" onClick={() => setReceiveOpen(true)}>
                 Receive Items
               </Button>
             )}
-            {canApprove && canCloseTransfer(transfer) && (
+            {rights.receive && canCloseTransfer(transfer) && (
               <Button size="xs" variant="outline" onClick={() => setCloseOpen(true)}>
                 Close Transfer
               </Button>
             )}
-            {canEditTransfer(transfer) && (
+            {rights.send && canEditTransfer(transfer) && (
               <Button size="xs" variant="outline" onClick={() => setEditOpen(true)}>
                 Edit Transfer
               </Button>
             )}
-            {(canCancelTransfer(transfer) || (canApprove && canCancelInTransit(transfer))) && (
+            {((rights.send && canCancelTransfer(transfer)) ||
+              (rights.approve && canCancelInTransit(transfer))) && (
               <Button size="xs" variant="danger" onClick={() => setCancelOpen(true)}>
                 Cancel Transfer
               </Button>

@@ -2956,14 +2956,14 @@ export class InventoryService {
   private movementWhere(tenantId: string, key: string) {
     return { tenantId, OR: [{ id: key }, { batchId: key }, { transferId: key }] };
   }
-  /** The type of a posted movement, which says what permission is needed to change it. */
-  async movementType(tenantId: string, key: string) {
-    const row = await this.prisma.stockMovement.findFirst({
+  /** What a posted movement is and where, which says who may change it. */
+  async movementRows(tenantId: string, key: string) {
+    const rows = await this.prisma.stockMovement.findMany({
       where: this.movementWhere(tenantId, key),
-      select: { type: true },
+      select: { type: true, locationId: true },
     });
-    if (!row) throw new NotFoundException('Stock movement not found');
-    return row.type;
+    if (!rows.length) throw new NotFoundException('Stock movement not found');
+    return rows;
   }
   private async activeMovementRows(tenantId: string, key: string) {
     const rows = await this.prisma.stockMovement.findMany({

@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useUnitSymbol } from '@/hooks/inventory/useUnitSymbol';
 import { InventoryBreadcrumb } from '@/components/molecules/inventory/InventoryBreadcrumb';
 import { use, useMemo, useState } from 'react';
@@ -59,6 +60,7 @@ export default function InventoryItemDetailsPage({
   const { balances } = useVariantBalances();
   const [tab, setTab] = useState('movements');
   const [assignOpen, setAssignOpen] = useState(false);
+  const { canSomewhere, hasRole } = useWarehouseAccess();
   const [editOpen, setEditOpen] = useState(false);
   const [valueOpen, setValueOpen] = useState(false);
   const [reorderOpen, setReorderOpen] = useState(false);
@@ -122,23 +124,28 @@ export default function InventoryItemDetailsPage({
             <h2 className="text-lg font-bold text-gray-900">{item.name}</h2>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            {variantRows.some((r) => r.name === 'No variant' && r.stock > 0) && (
-              <Button size="xs" variant="outline" onClick={() => setAssignOpen(true)}>
-                Assign to Variant
-              </Button>
+            {canSomewhere('adjustments:CREATE') &&
+              variantRows.some((r) => r.name === 'No variant' && r.stock > 0) && (
+                <Button size="xs" variant="outline" onClick={() => setAssignOpen(true)}>
+                  Assign to Variant
+                </Button>
+              )}
+            {hasRole('items:EDIT') && (
+              <>
+                <Button size="xs" variant="outline" onClick={() => setEditOpen(true)}>
+                  Edit
+                </Button>
+                <Button size="xs" variant="outline" onClick={() => setValueOpen(true)}>
+                  Edit Value
+                </Button>
+                <Button size="xs" variant="outline" onClick={() => setReorderOpen(true)}>
+                  Edit Reorder Level
+                </Button>
+                <Button size="xs" variant="danger" onClick={() => setDeleteOpen(true)}>
+                  Delete
+                </Button>
+              </>
             )}
-            <Button size="xs" variant="outline" onClick={() => setEditOpen(true)}>
-              Edit
-            </Button>
-            <Button size="xs" variant="outline" onClick={() => setValueOpen(true)}>
-              Edit Value
-            </Button>
-            <Button size="xs" variant="outline" onClick={() => setReorderOpen(true)}>
-              Edit Reorder Level
-            </Button>
-            <Button size="xs" variant="danger" onClick={() => setDeleteOpen(true)}>
-              Delete
-            </Button>
           </div>
         </div>
       </div>

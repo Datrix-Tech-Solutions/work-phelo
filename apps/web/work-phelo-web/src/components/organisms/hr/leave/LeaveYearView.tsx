@@ -18,6 +18,8 @@ interface Props {
   chipClass: Partial<Record<LeaveRequest['status'], string>>;
   onOpenRequest: (request: LeaveRequest) => void;
   onOpenMonth: (month: Date) => void;
+  /** Holiday names by date (YYYY-MM-DD) */
+  holidayNames: Map<string, string>;
 }
 
 interface Bar {
@@ -48,7 +50,14 @@ function getBars(requests: LeaveRequest[], monthKey: string, dayCount: number): 
 }
 
 /** A year as a planner: a row per month, days lined up by weekday, leave drawn as bars. */
-export function LeaveYearView({ year, requests, chipClass, onOpenRequest, onOpenMonth }: Props) {
+export function LeaveYearView({
+  year,
+  requests,
+  chipClass,
+  onOpenRequest,
+  onOpenMonth,
+  holidayNames,
+}: Props) {
   const [expandedMonth, setExpandedMonth] = useState<string | null>(null);
   const today = toDateKey(new Date());
 
@@ -61,7 +70,13 @@ export function LeaveYearView({ year, requests, chipClass, onOpenRequest, onOpen
         >
           <span />
           {Array.from({ length: COLUMNS }, (_, i) => (
-            <span key={i} className="py-2 text-center text-xs font-semibold text-gray-500">
+            <span
+              key={i}
+              className={cn(
+                'py-2 text-center text-xs font-semibold text-gray-500',
+                (i % 7 === 0 || i % 7 === 6) && 'border-x border-slate-200 bg-slate-100/70',
+              )}
+            >
               {WEEKDAY_LETTERS[i % 7]}
             </span>
           ))}
@@ -116,7 +131,9 @@ export function LeaveYearView({ year, requests, chipClass, onOpenRequest, onOpen
               {Array.from({ length: COLUMNS }, (_, i) => {
                 const day = i - offset + 1;
                 const inMonth = day >= 1 && day <= dayCount;
-                const isToday = inMonth && `${monthKey}-${String(day).padStart(2, '0')}` === today;
+                const dateKey = `${monthKey}-${String(day).padStart(2, '0')}`;
+                const isToday = inMonth && dateKey === today;
+                const holiday = inMonth ? holidayNames.get(dateKey) : undefined;
                 const isWeekend = i % 7 === 0 || i % 7 === 6;
                 return (
                   <div
@@ -124,16 +141,33 @@ export function LeaveYearView({ year, requests, chipClass, onOpenRequest, onOpen
                     style={{ gridColumn: i + 2, gridRow: `1 / span ${rows + 2}` }}
                     className={cn(
                       'border-l border-gray-100 pt-1 text-center text-xs',
+                      // Outlines the weekend, whatever the day's own shading.
+                      isWeekend && 'border-x border-x-slate-200',
+                      holiday && 'group relative',
                       !inMonth
                         ? 'bg-gray-100'
                         : isToday
                           ? 'bg-blue-100 font-semibold text-brand'
-                          : isWeekend
-                            ? 'bg-blue-50/50 text-gray-500'
-                            : 'text-gray-600',
+                          : holiday
+                            ? 'bg-purple-100 font-semibold text-purple-700'
+                            : isWeekend
+                              ? 'bg-slate-100/70 text-slate-500'
+                              : 'text-gray-600',
                     )}
                   >
                     {inMonth && day}
+                    {holiday && (
+                      <span
+                        role="tooltip"
+                        className={cn(
+                          'pointer-events-none absolute top-6 z-10 hidden whitespace-nowrap rounded-md bg-purple-700 px-2 py-1 text-xs font-medium text-white shadow-lg group-hover:block',
+                          // Near the right edge it opens leftwards, so it isn't cut off.
+                          i > COLUMNS - 8 ? 'right-0' : 'left-1/2 -translate-x-1/2',
+                        )}
+                      >
+                        {holiday}
+                      </span>
+                    )}
                   </div>
                 );
               })}

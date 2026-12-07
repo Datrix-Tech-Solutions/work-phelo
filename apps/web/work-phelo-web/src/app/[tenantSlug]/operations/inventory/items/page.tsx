@@ -1,5 +1,6 @@
 'use client';
 
+import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useUnitSymbol } from '@/hooks/inventory/useUnitSymbol';
 import { Suspense, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -33,6 +34,7 @@ const PAGE_SIZE = 10;
 const formatNumber = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 4 });
 
 function InventoryItemsInner() {
+  const { hasRole } = useWarehouseAccess();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -182,12 +184,16 @@ function InventoryItemsInner() {
       <div className={`${pageContent} flex flex-col`}>
         <DataTable
           columns={columns}
-          rowActions={(row) => [
-            { label: 'Edit', onClick: () => setEditTarget(row) },
-            { label: 'Edit Value', onClick: () => setValueTarget(row) },
-            { label: 'Edit Reorder Level', onClick: () => setReorderTarget(row) },
-            { label: 'Delete', danger: true, onClick: () => setDeleteTarget(row) },
-          ]}
+          rowActions={
+            hasRole('items:EDIT')
+              ? (row) => [
+                  { label: 'Edit', onClick: () => setEditTarget(row) },
+                  { label: 'Edit Value', onClick: () => setValueTarget(row) },
+                  { label: 'Edit Reorder Level', onClick: () => setReorderTarget(row) },
+                  { label: 'Delete', danger: true, onClick: () => setDeleteTarget(row) },
+                ]
+              : undefined
+          }
           data={rows}
           onRowClick={(row) => router.push(`/${tenantSlug}/operations/inventory/items/${row.id}`)}
           isLoading={isLoading}
@@ -246,10 +252,16 @@ function InventoryItemsInner() {
             </div>
           }
           secondaryButtons={[
-            { label: 'Import', onClick: () => setImportOpen(true) },
+            ...(hasRole('items:CREATE')
+              ? [{ label: 'Import', onClick: () => setImportOpen(true) }]
+              : []),
             { label: 'Export', onClick: () => setExportOpen(true) },
           ]}
-          actionButton={{ label: 'Add Item', onClick: () => setModalOpen(true) }}
+          actionButton={
+            hasRole('items:CREATE')
+              ? { label: 'Add Item', onClick: () => setModalOpen(true) }
+              : undefined
+          }
           currentPage={page}
           totalPages={totalPages}
           onPageChange={setPage}

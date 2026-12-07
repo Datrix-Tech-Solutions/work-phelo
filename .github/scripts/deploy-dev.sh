@@ -258,6 +258,7 @@ write_env_file "${DEPLOY_PATH}/apps/inventory-service/.env.dev" \
   "ENABLE_SWAGGER=true" \
   "JWT_SECRET=${JWT_SECRET}" \
   "ACCOUNTING_SERVICE_URL=http://accounting-service:4008" \
+  "AUTH_SERVICE_URL=http://auth-service:4001" \
   "INTERNAL_SERVICE_AUTH_SECRET=${INTERNAL_SERVICE_AUTH_SECRET}" \
   "INTERNAL_SERVICE_AUTH_ALLOWED_SERVICES=${INTERNAL_SERVICE_AUTH_ALLOWED_SERVICES}"
 log "✓ Service env files written"
