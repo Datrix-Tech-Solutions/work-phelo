@@ -9,6 +9,7 @@ import {
 } from '@nestjs/swagger';
 import {
   Controller,
+  ForbiddenException,
   Get,
   Post,
   Patch,
@@ -73,6 +74,19 @@ export class UsersController {
     @Body() dto: InviteUserDto,
     @Req() req: Request & { user: RequestUser },
   ) {
+    // users:CREATE comes with employee onboarding, so it must not be enough to
+    // hand out access: only administrators choose a role or permission sets.
+    const choosesAccess =
+      (dto.role !== undefined && dto.role !== UserSystemRole.EMPLOYEE) ||
+      (dto.permissionSetIds?.length ?? 0) > 0;
+    if (
+      choosesAccess &&
+      !['SUPER_ADMIN', 'TENANT_ADMIN'].includes(req.user.role)
+    ) {
+      throw new ForbiddenException(
+        'Only administrators may choose a role or permission sets.',
+      );
+    }
     return this.usersService.invite(req.user.tenantId, dto, req.user.id);
   }
 

@@ -5,14 +5,28 @@ interface LeaveBalanceBarProps {
   balance: LeaveBalance;
   /** Highlight that the requested days exceed the remaining balance */
   overBy?: number;
+  /** Working days being applied for — drawn on the bar and summarised below it */
+  requested?: number;
+  /** What the summary line calls it: "This request covers…" / "This leave covers…" */
+  requestedNoun?: 'request' | 'leave';
   className?: string;
 }
 
-export function LeaveBalanceBar({ balance, overBy, className }: LeaveBalanceBarProps) {
+export function LeaveBalanceBar({
+  balance,
+  overBy,
+  requested = 0,
+  requestedNoun = 'request',
+  className,
+}: LeaveBalanceBarProps) {
   const { entitled, used, remaining, pending, leaveTypeName } = balance;
 
   const usedPct = entitled > 0 ? Math.min(100, (used / entitled) * 100) : 0;
   const pendingPct = entitled > 0 ? Math.min(100 - usedPct, (pending / entitled) * 100) : 0;
+  const requestedPct =
+    entitled > 0
+      ? Math.max(0, Math.min(100 - usedPct - pendingPct, (requested / entitled) * 100))
+      : 0;
   const isOver = (overBy ?? 0) > 0;
 
   return (
@@ -31,23 +45,17 @@ export function LeaveBalanceBar({ balance, overBy, className }: LeaveBalanceBarP
         </span>
       </div>
 
-      {/* Bar */}
+      {/* Bar — the track clips the segments, so they need no rounding of their own */}
       <div className="h-2 w-full rounded-full bg-gray-100 overflow-hidden flex">
         {/* Used */}
-        <div
-          className={cn(
-            'h-full bg-brand rounded-l-full transition-all',
-            pendingPct === 0 && 'rounded-r-full',
-          )}
-          style={{ width: `${usedPct}%` }}
-        />
+        <div className="h-full bg-brand transition-all" style={{ width: `${usedPct}%` }} />
         {/* Pending */}
-        {pendingPct > 0 && (
-          <div
-            className="h-full bg-amber-400 rounded-r-full transition-all"
-            style={{ width: `${pendingPct}%` }}
-          />
-        )}
+        <div className="h-full bg-amber-400 transition-all" style={{ width: `${pendingPct}%` }} />
+        {/* Applying for */}
+        <div
+          className={cn('h-full transition-all', isOver ? 'bg-orange-600' : 'bg-emerald-500')}
+          style={{ width: `${requestedPct}%` }}
+        />
       </div>
 
       {/* Legend */}
@@ -62,11 +70,28 @@ export function LeaveBalanceBar({ balance, overBy, className }: LeaveBalanceBarP
             {pending} pending
           </span>
         )}
+        {requested > 0 && (
+          <span className="flex items-center gap-1.5">
+            <span
+              className={cn(
+                'w-2 h-2 rounded-full inline-block',
+                isOver ? 'bg-orange-600' : 'bg-emerald-500',
+              )}
+            />
+            {requested} applying
+          </span>
+        )}
         <span className="flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-gray-200 inline-block" />
           {remaining} left
         </span>
       </div>
+
+      {requested > 0 && (
+        <p className={cn('text-sm font-medium', isOver ? 'text-orange-700' : 'text-gray-800')}>
+          This {requestedNoun} covers {requested} working {requested === 1 ? 'day' : 'days'}.
+        </p>
+      )}
 
       {/* Over-balance warning */}
       {isOver && (

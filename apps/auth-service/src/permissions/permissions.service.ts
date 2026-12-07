@@ -31,11 +31,28 @@ type ActorGrantScope = {
   // HR role administrators (no operations/finance/etc. resources) manage HR and
   // Auth role content freely, as they did before module-scoped delegation.
   // Non-core modules stay limited to the permissions the actor holds.
-  coreUnrestricted: boolean;
+  unrestricted: boolean;
 };
 
-// Modules a role administrator without any other module scope may manage freely.
+// Modules whose permissions do not tie a role administrator to a single module.
 const CORE_ROLE_ADMIN_MODULES = new Set(['HR', 'AUTH']);
+
+// Every role carries these, so holding them says nothing about HR duties.
+// Mirrors SELF_SERVICE_RESOURCES in the web role editor.
+const SELF_SERVICE_KEYS = new Set([
+  'employees:VIEW',
+  'employee-profile:VIEW',
+  'leave-self:VIEW',
+  'leave-self:CREATE',
+  'payslip-self:VIEW',
+  'self-appraisals:VIEW',
+  'self-appraisals:EDIT',
+  'resignations:CREATE',
+  'resignations:DELETE',
+  'attendance:CREATE',
+  'announcements:VIEW',
+  'schedules:VIEW',
+]);
 
 type PermissionGrant = {
   resourceId: string;
@@ -72,13 +89,8 @@ export class PermissionsService {
     if (!actor || this.isSystemAdminActor(actor)) return enabledResources;
 
     const grantScope = await this.getActorGrantScope(tenantId, actor);
+    if (grantScope.unrestricted) return enabledResources;
     return enabledResources.filter((resource) => {
-      if (
-        grantScope.coreUnrestricted &&
-        CORE_ROLE_ADMIN_MODULES.has(resource.module)
-      ) {
-        return true;
-      }
       if (isTenantAdminManagedResource(resource)) return false;
       const actions = Object.values(PermissionAction);
       return actions.some((action) =>
@@ -848,7 +860,7 @@ export class PermissionsService {
     actor?: PermissionActor,
   ): Promise<ActorGrantScope> {
     if (!actor || this.isSystemAdminActor(actor)) {
-      return { keys: new Set(), coreUnrestricted: false };
+      return { keys: new Set(), unrestricted: false };
     }
 
     const now = new Date();
@@ -875,28 +887,36 @@ export class PermissionsService {
       }),
     ]);
 
-    const keys = new Set<string>();
-    let hasNonCoreModule = false;
-    const track = (
-      resource: { name: string; module: string },
-      action: string,
-    ) => {
-      keys.add(`${resource.name}:${action}`);
-      if (!CORE_ROLE_ADMIN_MODULES.has(resource.module))
-        hasNonCoreModule = true;
-    };
-    for (const permission of directPerms) {
-      track(permission.resource, permission.action);
-    }
-    for (const assignment of setAssignments) {
-      for (const permission of assignment.permissionSet.resources) {
-        track(permission.resource, permission.action);
-      }
-    }
-    const hasRoleAccess = [...keys].some((key) =>
-      key.startsWith('permission-sets:'),
+    // Direct grants count as one source, and each assigned set as another.
+    const sources = [
+      directPerms,
+      ...setAssignments.map((a) => a.permissionSet.resources),
+    ];
+    const keys = new Set(
+      sources.flat().map((p) => `${p.resource.name}:${p.action}`),
     );
-    return { keys, coreUnrestricted: hasRoleAccess && !hasNonCoreModule };
+
+    // Full freedom belongs to HR role administrators, not module admins. It is
+    // read per source so that taking another module's role does not remove it.
+    const managesRolesOutsideAModule = sources.some(
+      (source) =>
+        source.some((p) => p.resource.name === 'permission-sets') &&
+        source.every((p) => CORE_ROLE_ADMIN_MODULES.has(p.resource.module)),
+    );
+    const managesRolesWithHrDuties =
+      [...keys].some((key) => key.startsWith('permission-sets:')) &&
+      sources
+        .flat()
+        .some(
+          (p) =>
+            p.resource.module === 'HR' &&
+            !SELF_SERVICE_KEYS.has(`${p.resource.name}:${p.action}`),
+        );
+
+    return {
+      keys,
+      unrestricted: managesRolesOutsideAModule || managesRolesWithHrDuties,
+    };
   }
 
   private async assertActorHasPermissionSetAction(
@@ -940,13 +960,7 @@ export class PermissionsService {
     grantScope: ActorGrantScope,
     grants: PermissionGrant[],
   ): boolean {
-    if (grantScope.coreUnrestricted) {
-      return grants.every(
-        ({ resource, action }) =>
-          CORE_ROLE_ADMIN_MODULES.has(resource.module) ||
-          grantScope.keys.has(`${resource.name}:${action}`),
-      );
-    }
+    if (grantScope.unrestricted) return true;
     if (grants.length === 0) return false;
 
     return grants.every(({ resource, action }) => {
@@ -962,7 +976,7 @@ export class PermissionsService {
   ) {
     if (!actor || this.isSystemAdminActor(actor)) return;
     const grantScope = await this.getActorGrantScope(tenantId, actor);
-    if (grants.length === 0 && !grantScope.coreUnrestricted) {
+    if (grants.length === 0 && !grantScope.unrestricted) {
       throw new ForbiddenException(
         'Cannot manage permission sets without at least one permission inside your delegated module scope',
       );

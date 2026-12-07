@@ -17,6 +17,7 @@ export const leaveKeys = {
   requestsBase: () => ['leave', 'requests'] as const,
   requests: (status?: string) => ['leave', 'requests', status ?? 'all'] as const,
   myRequests: () => ['leave', 'requests', 'my'] as const,
+  companyRequests: (status?: string) => ['leave', 'requests', 'company', status ?? 'all'] as const,
   onLeaveToday: () => ['leave', 'requests', 'on-leave-today'] as const,
   balances: (employeeId?: string) => ['leave', 'balances', employeeId ?? 'me'] as const,
 };
@@ -168,6 +169,22 @@ export function useLeaveRequests(status?: string, options?: { enabled?: boolean 
       return res.data.map(transformRequest);
     },
     enabled: options?.enabled ?? true,
+  });
+}
+
+/**
+ * Every employee's leave requests. Needs the read-all-leaves permission; unlike
+ * `useLeaveRequests`, it never narrows to the caller's own requests.
+ */
+export function useAllLeaveRequests(status?: string) {
+  return useQuery({
+    queryKey: leaveKeys.companyRequests(status),
+    queryFn: async () => {
+      const res = await api.get<RawLeaveRequest[]>('/hr/leave/requests/all', {
+        params: status ? { status } : undefined,
+      });
+      return res.data.map(transformRequest);
+    },
   });
 }
 

@@ -35,7 +35,8 @@ export default function HrDashboardPage({ params }: { params: Promise<{ tenantSl
   if (!canViewHrDashboard) return null;
 
   return (
-    <DashboardShell filters={filters} showViewToggle>
+    // Me / Organization toggle hidden for now; add `showViewToggle` to bring it back.
+    <DashboardShell filters={filters} /* showViewToggle */>
       <HrDashboardKpis
         tenantSlug={tenantSlug}
         period={filters.period}

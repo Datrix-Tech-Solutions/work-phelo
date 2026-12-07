@@ -2,10 +2,10 @@
 
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { CalendarClock } from 'lucide-react';
 import { cardClass } from '@/lib/utils';
 import { TableButton } from '@/components/atoms/TableButton';
 import { HeaderTab } from '@/components/molecules/shared/HeaderTab';
+import { LeaveBalanceCards } from '@/components/molecules/hr/leave/LeaveBalanceCards';
 import { LeaveRequestDetailPanel } from '@/components/organisms/hr/leave/LeaveRequestDetailPanel';
 import {
   useLeaveBalances,
@@ -27,33 +27,8 @@ function formatRange(start: string, end: string) {
   return `${startStr} – ${endStr}`;
 }
 
-function backOn(endIso: string) {
-  const back = new Date(endIso);
-  back.setDate(back.getDate() + 1);
-  return back.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-}
-
 interface Props {
   onSelect?: (leaveTypeId: string) => void;
-}
-
-// Distinct per-leave accents — kept neutral at rest, revealed on hover as
-// a surface tint, border and shadow. Full class strings so Tailwind keeps them.
-const ACCENTS = [
-  'hover:border-blue-300 hover:bg-blue-50/60 hover:shadow-blue-100',
-  'hover:border-sky-300 hover:bg-sky-50/60 hover:shadow-sky-100',
-  'hover:border-cyan-300 hover:bg-cyan-50/60 hover:shadow-cyan-100',
-  'hover:border-teal-300 hover:bg-teal-50/60 hover:shadow-teal-100',
-  'hover:border-emerald-300 hover:bg-emerald-50/60 hover:shadow-emerald-100',
-  'hover:border-indigo-300 hover:bg-indigo-50/60 hover:shadow-indigo-100',
-  'hover:border-violet-300 hover:bg-violet-50/60 hover:shadow-violet-100',
-  'hover:border-purple-300 hover:bg-purple-50/60 hover:shadow-purple-100',
-];
-
-function accentFor(key: string) {
-  let hash = 0;
-  for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
-  return ACCENTS[hash % ACCENTS.length];
 }
 
 export function ProfileLeaveBalancesSection({ onSelect }: Props) {
@@ -74,22 +49,6 @@ export function ProfileLeaveBalancesSection({ onSelect }: Props) {
   const activeLeaveTypeIds = new Set(leaveTypes.filter((t) => t.isActive).map((t) => t.id));
 
   const { data: myRequests = [] } = useMyLeaveRequests();
-  const todayIso = new Date().toISOString().slice(0, 10);
-  // A leave already in progress takes priority over "upcoming" — it isn't upcoming anymore.
-  const currentLeave: LeaveRequest | undefined = myRequests.find(
-    (r) =>
-      r.status === 'APPROVED' &&
-      r.startDate.slice(0, 10) <= todayIso &&
-      r.endDate.slice(0, 10) >= todayIso,
-  );
-  const nextLeave: LeaveRequest | undefined = currentLeave
-    ? undefined
-    : [...myRequests]
-        .filter((r) => r.status === 'APPROVED' && r.startDate.slice(0, 10) >= todayIso)
-        .sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
-  const leave = currentLeave ?? nextLeave;
-  const isCurrent = Boolean(currentLeave);
-
   const eligible = balances.filter((b) => b.entitled > 0 && activeLeaveTypeIds.has(b.leaveTypeId));
 
   // Requests awaiting this user's review — only surfaced as a tab if there are any.
@@ -129,106 +88,7 @@ export function ProfileLeaveBalancesSection({ onSelect }: Props) {
       </div>
 
       {activeTab === 'balances' ? (
-        <div className="overflow-x-auto">
-          <div
-            className="flex items-start gap-4 px-6 py-5"
-            style={{ width: 'max-content', minWidth: '100%' }}
-          >
-            <div className="w-60 h-24 shrink-0 overflow-hidden flex flex-col gap-2 p-4 rounded-2xl border border-gray-200 bg-white">
-              <div className="flex items-start justify-between gap-2">
-                <p
-                  className={`text-sm font-semibold truncate ${
-                    leave ? 'text-gray-900' : 'text-gray-400'
-                  }`}
-                >
-                  {leave ? leave.leaveTypeName : 'No leave scheduled'}
-                </p>
-                <span
-                  className={`flex items-center gap-1 text-xs shrink-0 font-semibold ${
-                    isCurrent
-                      ? 'text-purple-600'
-                      : leave
-                        ? 'text-(--module-btn-bg,var(--color-brand))'
-                        : 'text-gray-400'
-                  }`}
-                >
-                  <CalendarClock className="w-3.5 h-3.5" />
-                  {isCurrent ? 'On Leave' : 'Upcoming Leave'}
-                </span>
-              </div>
-
-              <p className="text-xs text-gray-500 truncate">
-                {leave ? formatRange(leave.startDate, leave.endDate) : '—'}
-              </p>
-
-              <p
-                className={`text-xs font-semibold truncate ${
-                  leave ? (isCurrent ? 'text-purple-600' : 'text-brand') : 'text-gray-300'
-                }`}
-              >
-                {leave ? `back ${backOn(leave.endDate)}` : '—'}
-              </p>
-            </div>
-
-            {eligible.length === 0 ? (
-              <p className="w-60 shrink-0 self-center text-sm text-gray-400">
-                No eligible leave types.
-              </p>
-            ) : (
-              eligible.map((balance) => {
-                const pct =
-                  balance.entitled > 0 ? Math.min(100, (balance.used / balance.entitled) * 100) : 0;
-                return (
-                  <button
-                    key={balance.leaveTypeId}
-                    type="button"
-                    onClick={() => onSelect?.(balance.leaveTypeId)}
-                    className={`w-60 h-24 shrink-0 overflow-hidden text-left flex flex-col gap-2 p-4 rounded-2xl border border-gray-200 bg-white transition-all hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-brand ${accentFor(
-                      balance.leaveTypeId,
-                    )}`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-semibold text-gray-900 truncate">
-                        {balance.leaveTypeName}
-                      </p>
-                      <span className="text-xs text-gray-400 shrink-0">
-                        {balance.entitled} days/yr
-                      </span>
-                    </div>
-                    <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-brand rounded-full transition-all"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-gray-500">
-                        <span className="font-semibold text-gray-900">{balance.remaining}</span>{' '}
-                        remaining
-                      </span>
-                      <span className="text-gray-400">{balance.used} used</span>
-                    </div>
-                    {(balance.pending > 0 || balance.carriedOver > 0) && (
-                      <p className="text-xs truncate">
-                        {balance.pending > 0 && (
-                          <span className="text-orange-500">
-                            {balance.pending} day{balance.pending !== 1 ? 's' : ''} pending
-                          </span>
-                        )}
-                        {balance.pending > 0 && balance.carriedOver > 0 && (
-                          <span className="text-gray-300"> · </span>
-                        )}
-                        {balance.carriedOver > 0 && (
-                          <span className="text-blue-500">{balance.carriedOver} carried over</span>
-                        )}
-                      </p>
-                    )}
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
+        <LeaveBalanceCards eligible={eligible} requests={myRequests} onSelect={onSelect} />
       ) : (
         <div className="flex flex-wrap gap-2.5 px-6 py-4">
           {pending.map((r) => (
