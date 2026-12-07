@@ -12,7 +12,16 @@ import { ProductGuidancePanel } from '@/components/organisms/shared/ProductGuida
 import { SidePanel } from '@/components/organisms/shared/SidePanel';
 import { Button } from '@/components/atoms/Button';
 import { useAuthStore } from '@/store/auth.store';
-import { useLogout, useUnreadCount, useNotifications, useMarkRead, useMarkAllRead } from '@/hooks';
+import {
+  useLogout,
+  useUnreadCount,
+  useNotifications,
+  useMarkRead,
+  useMarkAllRead,
+  useDesktopNotifications,
+  useDesktopAlertPermission,
+  desktopAlertsAllowed,
+} from '@/hooks';
 import { useRouter, usePathname } from 'next/navigation';
 import type { Notification } from '@/types/notification';
 
@@ -294,6 +303,27 @@ function NotificationsPanelContent({ slug, onNavigate }: { slug: string; onNavig
   );
 }
 
+function DesktopAlertsPrompt() {
+  const { permission, request } = useDesktopAlertPermission();
+
+  if (permission === 'unsupported' || permission === 'granted') return null;
+
+  return (
+    <div className="flex items-center justify-between gap-3 mb-3">
+      <p className="text-xs text-gray-500">
+        {permission === 'denied'
+          ? 'Desktop alerts are blocked. Allow notifications for this site in your browser settings.'
+          : 'Get an alert when something arrives while you are in another window.'}
+      </p>
+      {permission === 'default' && (
+        <Button variant="secondary" size="xs" className="shrink-0" onClick={request}>
+          Turn on desktop alerts
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /* ── TopNav ── */
 export function TopNav({ showMenuButton = false, onMenuClick, tabs, userInitials }: TopNavProps) {
   const [logoutOpen, setLogoutOpen] = useState(false);
@@ -303,7 +333,8 @@ export function TopNav({ showMenuButton = false, onMenuClick, tabs, userInitials
   const pathname = usePathname();
   const slug = user?.tenantSlug || pathname.split('/')[1];
 
-  const { data: unreadData } = useUnreadCount();
+  const { data: unreadData } = useUnreadCount({ inBackground: desktopAlertsAllowed() });
+  useDesktopNotifications(user?.id, unreadData?.count, (link) => router.push(`/${slug}${link}`));
   const notificationCount = unreadData?.count ?? 0;
   const { mutate: markAllRead, isPending: isMarkingAllRead } = useMarkAllRead();
 
@@ -482,7 +513,10 @@ export function TopNav({ showMenuButton = false, onMenuClick, tabs, userInitials
         glass
       >
         {notificationsOpen && (
-          <NotificationsPanelContent slug={slug} onNavigate={() => setNotificationsOpen(false)} />
+          <>
+            <DesktopAlertsPrompt />
+            <NotificationsPanelContent slug={slug} onNavigate={() => setNotificationsOpen(false)} />
+          </>
         )}
       </SidePanel>
 

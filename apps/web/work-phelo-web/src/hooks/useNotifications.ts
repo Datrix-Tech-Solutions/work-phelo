@@ -26,12 +26,14 @@ export function useNotifications() {
   });
 }
 
-export function useUnreadCount() {
+export function useUnreadCount({ inBackground = false } = {}) {
   return useQuery({
     queryKey: notificationKeys.unreadCount(),
     queryFn: () =>
       api.get<UnreadCountResponse>('/notification/in-app/unread-count').then((r) => r.data),
     refetchInterval: 30000,
+    // Needed for desktop alerts, which matter most when the tab is hidden.
+    refetchIntervalInBackground: inBackground,
   });
 }
 

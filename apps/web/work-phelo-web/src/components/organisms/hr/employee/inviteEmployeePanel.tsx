@@ -99,7 +99,7 @@ function InviteEmployeeForm({
       employmentType: 'FULL_TIME',
       phone: '',
       compensationType: 'SALARY',
-      grantSystemAccess: false,
+      grantSystemAccess: true,
     },
   });
 
@@ -113,7 +113,7 @@ function InviteEmployeeForm({
         employmentType: 'FULL_TIME',
         phone: '',
         compensationType: 'SALARY',
-        grantSystemAccess: false,
+        grantSystemAccess: true,
         ...initialValues,
       });
     }
@@ -200,7 +200,7 @@ function InviteEmployeeForm({
         contractEndDate: undefined,
         basicSalary: undefined,
         compensationType: 'SALARY',
-        grantSystemAccess: false,
+        grantSystemAccess: true,
         recruitmentCandidateId: undefined,
       });
       const fullName = `${d.firstName} ${d.lastName}`;

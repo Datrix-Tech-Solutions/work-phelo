@@ -242,7 +242,6 @@ export function JobOpeningWizard({
     const next: Errors = {};
     if (step === 0) {
       if (!values.title.trim()) next.title = 'Job title is required.';
-      if (!values.departmentId) next.departmentId = 'Department is required.';
       if (!values.type) next.type = 'Employment type is required.';
       const vacancies = Number(values.vacancies);
       if (!Number.isInteger(vacancies) || vacancies < 1)
@@ -408,7 +407,6 @@ export function JobOpeningWizard({
                     options={departmentOptions}
                     value={values.departmentId}
                     onChange={(v) => set('departmentId', v)}
-                    error={errors.departmentId}
                   />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

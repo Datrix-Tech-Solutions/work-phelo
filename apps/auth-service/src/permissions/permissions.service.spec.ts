@@ -584,7 +584,7 @@ describe('PermissionsService tenant entitlement scoping', () => {
       { action: PermissionAction.VIEW, resource: resources[1] },
     ];
 
-    it('lists every HR/Auth role, but not operations roles outside their scope', async () => {
+    it("lists every role, including other modules' roles", async () => {
       const { service } = makeService({
         actorPermissions: hrAdminPermissions,
         permissionSets: [
@@ -603,6 +603,7 @@ describe('PermissionsService tenant entitlement scoping', () => {
         'ceo',
         'manager',
         'empty-set',
+        'ops-set',
       ]);
     });
 
@@ -635,7 +636,7 @@ describe('PermissionsService tenant entitlement scoping', () => {
       expect(sets.map((set: { id: string }) => set.id)).toEqual(['ops-set']);
     });
 
-    it('returns HR and Auth resources to the role builder', async () => {
+    it('returns every enabled resource to the role builder', async () => {
       const { service } = makeService({ actorPermissions: hrAdminPermissions });
 
       const list = await service.getAllResources(
@@ -646,7 +647,74 @@ describe('PermissionsService tenant entitlement scoping', () => {
       expect(list.map((resource: { name: string }) => resource.name)).toEqual([
         'permission-sets',
         'employees',
+        'operations.reinsurance.placements',
       ]);
+    });
+
+    it('lets them create a role with another module and keep their freedom after taking it', async () => {
+      const { service, prisma } = makeService();
+      prisma.userPermissionSet.findMany.mockResolvedValue([
+        { permissionSet: hrSet('hr-admin', 'HR Admin') },
+        { permissionSet: opsSet },
+      ] as never);
+
+      await expect(
+        service.createPermissionSet(
+          tenantId,
+          {
+            name: 'Operations Admin',
+            resources: [
+              { resourceId: 'res-reinsurance', action: PermissionAction.EDIT },
+              { resourceId: 'res-auth', action: PermissionAction.ASSIGN },
+            ],
+          },
+          operationsAdminActor,
+        ),
+      ).rejects.toThrow('permission-sets:CREATE');
+
+      prisma.userPermissionSet.findMany.mockResolvedValue([
+        {
+          permissionSet: {
+            resources: [
+              ...hrSet('hr-admin', 'HR Admin').resources,
+              {
+                action: PermissionAction.CREATE,
+                resource: resources[0],
+              },
+            ],
+          },
+        },
+        { permissionSet: opsSet },
+      ] as never);
+
+      await expect(
+        service.createPermissionSet(
+          tenantId,
+          {
+            name: 'Operations Admin',
+            resources: [
+              { resourceId: 'res-reinsurance', action: PermissionAction.EDIT },
+              { resourceId: 'res-auth', action: PermissionAction.ASSIGN },
+            ],
+          },
+          operationsAdminActor,
+        ),
+      ).resolves.toBeDefined();
+    });
+
+    it('treats a role manager with HR duties as unrestricted, even alongside another module', async () => {
+      const { service } = makeService({
+        actorPermissions: [
+          permissionSetAction(PermissionAction.VIEW),
+          reinsuranceAction(PermissionAction.VIEW),
+          { action: PermissionAction.CREATE, resource: resources[1] },
+        ],
+        permissionSets: [hrSet('ceo', 'CEO'), opsSet],
+      });
+
+      await expect(
+        service.getPermissionSets(tenantId, operationsAdminActor),
+      ).resolves.toHaveLength(2);
     });
   });
 });

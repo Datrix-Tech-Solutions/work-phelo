@@ -10,6 +10,7 @@ export * from './hr/useDashboard';
 export * from './useModuleConfig';
 export * from './hr/useAnnouncements';
 export * from './useNotifications';
+export * from './useDesktopNotifications';
 export * from './hr/usePublicHolidays';
 export * from './hr/useEmployeeDashboard';
 export * from './hr/useTimeClock';

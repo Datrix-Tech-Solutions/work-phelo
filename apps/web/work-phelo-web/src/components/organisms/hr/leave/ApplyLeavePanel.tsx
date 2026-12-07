@@ -173,6 +173,7 @@ export function ApplyLeavePanel({
     <SidePanel
       isOpen={isOpen}
       onClose={handleClose}
+      width="sm:w-[480px]"
       title="Apply for Leave"
       description="Submit a leave request for Company Admin review."
       footer={
@@ -247,17 +248,14 @@ export function ApplyLeavePanel({
         <LeaveBalanceBar
           balance={selectedBalance}
           overBy={isOverBalance ? workingDays - selectedBalance.remaining : 0}
+          requested={workingDays}
         />
       )}
 
       {/* Working days summary */}
-      {workingDays > 0 && (
-        <div
-          className={`rounded-xl px-4 py-3 text-sm ${isOverBalance ? 'bg-orange-50 border border-orange-200' : 'bg-blue-50 border border-blue-200'}`}
-        >
-          <p
-            className={isOverBalance ? 'text-orange-700 font-medium' : 'text-blue-700 font-medium'}
-          >
+      {!selectedBalance && workingDays > 0 && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm">
+          <p className="font-medium text-blue-700">
             This request covers {workingDays} working {workingDays === 1 ? 'day' : 'days'}.
           </p>
         </div>

@@ -33,6 +33,13 @@ export const PERMISSION_TAG_GROUPS: PermissionTagGroup[] = [
     tags: [{ key: 'grant_all_permissions', label: 'Grant All Permissions' }],
   },
   {
+    group: 'Dashboard & Reports',
+    tags: [
+      { key: 'view_hr_dashboard', label: 'View HR Dashboard' },
+      { key: 'view_hr_reports', label: 'View HR Reports' },
+    ],
+  },
+  {
     group: 'People Management',
     tags: [
       { key: 'can_edit_personal_profile', label: 'Can Edit Personal Profile' },
@@ -130,9 +137,19 @@ export const PERMISSION_TAG_MAPPING: Record<
   // Administration
   grant_all_permissions: null,
 
+  // Dashboard & Reports
+  view_hr_dashboard: [{ resource: 'hr.dashboard', action: 'VIEW' }],
+  view_hr_reports: [{ resource: 'hr.reports', action: 'VIEW' }],
+
   // People Management
   can_edit_personal_profile: [{ resource: 'employee-profile', action: 'EDIT' }],
-  onboard_employee: [{ resource: 'employees', action: 'CREATE' }],
+  // Onboarding includes giving the new employee a login.
+  onboard_employee: [
+    { resource: 'employees', action: 'CREATE' },
+    { resource: 'users', action: 'VIEW' },
+    { resource: 'users', action: 'CREATE' },
+    { resource: 'users', action: 'EDIT' },
+  ],
   offboard_employee: [{ resource: 'offboarding', action: 'EDIT' }],
   edit_all_employees: [{ resource: 'employees', action: 'EDIT' }],
   approve_leave: [{ resource: 'leave', action: 'APPROVE' }],
@@ -375,15 +392,22 @@ export function buildPermissionResources(
   return dtos;
 }
 
+// Sets saved before a tag gained extra permissions must still show it as selected,
+// otherwise saving them again would drop what they already have.
+const TAG_IDENTIFIED_BY: Partial<Record<string, Array<{ resource: string; action: string }>>> = {
+  onboard_employee: [{ resource: 'employees', action: 'CREATE' }],
+};
+
 /** Reverse-map a set's existing resource:action pairs back to tag keys. */
 export function inferTagsFromResources(
   resources: Array<{ resource: { name: string }; action: string }>,
 ): string[] {
   const has = new Set(resources.map((r) => `${r.resource.name}:${r.action}`));
   return Object.entries(PERMISSION_TAG_MAPPING)
-    .filter(
-      ([, perms]) =>
-        perms && perms.every(({ resource, action }) => has.has(`${resource}:${action}`)),
+    .filter(([key, perms]) =>
+      (TAG_IDENTIFIED_BY[key] ?? perms)?.every(({ resource, action }) =>
+        has.has(`${resource}:${action}`),
+      ),
     )
     .map(([key]) => key);
 }

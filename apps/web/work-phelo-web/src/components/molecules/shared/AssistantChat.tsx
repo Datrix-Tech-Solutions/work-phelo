@@ -1,0 +1,278 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, SendHorizontal, Trash2 } from 'lucide-react';
+import { Button } from '@/components/atoms/Button';
+import { SearchSelect } from '@/components/atoms/SearchSelect';
+import {
+  aiErrorMessage,
+  useAiConversation,
+  useAiConversationList,
+  useAiEligibility,
+  useCreateAiConversation,
+  useDeleteAiConversation,
+  useSendAiQuestion,
+} from '@/hooks/useAiConversations';
+import { cn } from '@/lib/utils';
+
+const formatDate = (iso: string) =>
+  new Date(iso).toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+function ErrorLine({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  return (
+    <div role="alert" className="flex items-center justify-between gap-3 text-xs text-red-600">
+      <span>{aiErrorMessage(error)}</span>
+      {onRetry && (
+        <button type="button" onClick={onRetry} className="shrink-0 font-semibold underline">
+          Retry
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ConversationList({ onOpen }: { onOpen: (id: string) => void }) {
+  const list = useAiConversationList();
+  const create = useCreateAiConversation();
+  const conversations = list.data?.pages.flatMap((p) => p.items) ?? [];
+
+  const startNew = () => create.mutate(undefined, { onSuccess: (c) => onOpen(c.id) });
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-col gap-2 p-4 pb-2">
+        <Button size="sm" onClick={startNew} isLoading={create.isPending} loadingText="Starting...">
+          New conversation
+        </Button>
+        {create.isError && <ErrorLine error={create.error} />}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {list.isLoading ? (
+          <p role="status" className="p-4 text-sm text-gray-500">
+            Loading conversations…
+          </p>
+        ) : conversations.length === 0 && !list.isError ? (
+          <p className="p-4 text-sm text-gray-500">No conversations yet.</p>
+        ) : (
+          <ul className="divide-y divide-gray-100">
+            {conversations.map((conversation) => (
+              <li key={conversation.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpen(conversation.id)}
+                  className="flex w-full flex-col px-4 py-3 text-left hover:bg-gray-50"
+                >
+                  <span className="text-sm font-semibold text-gray-900">
+                    Conversation · {formatDate(conversation.createdAt)}
+                  </span>
+                  <span className="text-xs text-gray-500">
+                    Expires {formatDate(conversation.expiresAt)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {list.isError && (
+          <div className="px-4 py-3">
+            <ErrorLine error={list.error} onRetry={() => void list.refetch()} />
+          </div>
+        )}
+        {list.hasNextPage && (
+          <button
+            type="button"
+            onClick={() => void list.fetchNextPage()}
+            disabled={list.isFetchingNextPage}
+            className="w-full py-2 text-xs font-semibold text-gray-500 hover:text-gray-900"
+          >
+            {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Bubble({ mine, children }: { mine: boolean; children: React.ReactNode }) {
+  return (
+    <p
+      className={cn(
+        'max-w-[85%] whitespace-pre-wrap rounded-xl px-3 py-2 text-sm',
+        mine
+          ? 'self-end bg-(--module-btn-bg,var(--color-brand)) text-white'
+          : 'self-start bg-gray-100 text-gray-800',
+      )}
+    >
+      {children}
+    </p>
+  );
+}
+
+function ConversationView({ id, onBack }: { id: string; onBack: () => void }) {
+  const conversation = useAiConversation(id);
+  const send = useSendAiQuestion(id);
+  const suggestions = useAiEligibility().data?.demo?.questions ?? [];
+  const remove = useDeleteAiConversation();
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [draft, setDraft] = useState('');
+  // How many messages there were when the last one was sent, to know when it has been saved.
+  const [countAtSend, setCountAtSend] = useState(0);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  // Pages can split a question from its reply, so merge them by id and order by sequence.
+  const messages = [
+    ...new Map(
+      conversation.data?.pages.flatMap((p) => p.messages.items).map((m) => [m.id, m]),
+    ).values(),
+  ].sort((a, b) => a.sequence - b.sequence);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [messages.length, send.isPending]);
+
+  const canSend = !send.isPending && conversation.isSuccess;
+  const ask = (text: string) => {
+    const content = text.trim();
+    if (!content || !canSend) return false;
+    setCountAtSend(messages.length);
+    send.mutate(content);
+    return true;
+  };
+  const sendDraft = () => {
+    if (ask(draft)) setDraft('');
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-gray-100 px-2 py-1.5">
+        <button
+          type="button"
+          onClick={onBack}
+          className="flex items-center text-xs font-semibold text-gray-600 hover:text-gray-900"
+        >
+          <ChevronLeft className="h-4 w-4" />
+          Conversations
+        </button>
+        {confirmingDelete ? (
+          <span className="flex items-center gap-2">
+            <Button size="xs" variant="secondary" onClick={() => setConfirmingDelete(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="xs"
+              variant="danger"
+              isLoading={remove.isPending}
+              loadingText="Deleting..."
+              onClick={() => remove.mutate(id, { onSuccess: onBack })}
+            >
+              Delete
+            </Button>
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmingDelete(true)}
+            aria-label="Delete conversation"
+            className="p-1 text-gray-400 hover:text-red-600"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3" aria-live="polite">
+        {remove.isError && <ErrorLine error={remove.error} />}
+        {conversation.isLoading && (
+          <p role="status" className="text-sm text-gray-500">
+            Loading messages…
+          </p>
+        )}
+        {conversation.isSuccess && messages.length === 0 && !send.isPending && (
+          <p className="text-sm text-gray-500">Type a message to start.</p>
+        )}
+        {messages.map((message) => (
+          <Bubble key={message.id} mine={message.role === 'USER'}>
+            {message.content}
+          </Bubble>
+        ))}
+        {send.isPending && (
+          <>
+            {messages.length <= countAtSend && <Bubble mine>{send.variables}</Bubble>}
+            <p role="status" className="text-xs text-gray-400">
+              Replying…
+            </p>
+          </>
+        )}
+        {conversation.isError && (
+          <ErrorLine error={conversation.error} onRetry={() => void conversation.refetch()} />
+        )}
+        {send.isError && (
+          <ErrorLine error={send.error} onRetry={() => send.mutate(send.variables)} />
+        )}
+        <div ref={endRef} />
+      </div>
+
+      <div className="shrink-0 border-t border-gray-100 px-2 pt-2">
+        <SearchSelect
+          placeholder="Suggested questions"
+          options={suggestions.map((question) => ({ value: question, label: question }))}
+          // Picking one only fills the box below, so it can be read or edited before sending.
+          value=""
+          onChange={setDraft}
+        />
+      </div>
+
+      <form
+        className="flex shrink-0 items-end gap-2 p-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          sendDraft();
+        }}
+      >
+        <textarea
+          rows={2}
+          maxLength={2000}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter sends and Shift+Enter breaks the line, unless a word is still being composed.
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            sendDraft();
+          }}
+          aria-label="Message"
+          placeholder="Type a message"
+          className="min-w-0 flex-1 resize-none rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-900 focus:border-(--module-btn-bg,var(--color-brand)) focus:outline-none"
+        />
+        <Button
+          type="submit"
+          size="xs"
+          disabled={!canSend || !draft.trim()}
+          aria-label="Send message"
+          className="h-8"
+        >
+          <SendHorizontal className="h-4 w-4" />
+        </Button>
+      </form>
+    </div>
+  );
+}
+
+export function AssistantChat() {
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {openId ? (
+        <ConversationView key={openId} id={openId} onBack={() => setOpenId(null)} />
+      ) : (
+        <ConversationList onOpen={setOpenId} />
+      )}
+    </div>
+  );
+}
