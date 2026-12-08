@@ -1,0 +1,151 @@
+# Standalone, operator-run DEV project. Never include in the ordinary deploy.
+name: workphelo-dev-ai-pilot
+
+services:
+  pilot-gateway:
+    profiles: [pilot]
+    image: ${DEV_AI_PILOT_GATEWAY_IMAGE:?set a reviewed Gateway image digest}
+    restart: 'no'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - '127.0.0.1:4110:4000'
+    networks: [pilot-private, dev-auth]
+    environment:
+      DEPLOY_ENV: dev
+      NODE_ENV: development
+      PORT: '4000'
+      ENABLE_SWAGGER: 'false'
+      AUTH_SERVICE_URL: http://auth-service:4001
+      # Required by Gateway startup. No ERP upstreams are offered by this Gateway.
+      HR_SERVICE_URL: http://127.0.0.1:1
+      NOTIFICATION_SERVICE_URL: http://127.0.0.1:1
+      AI_SERVICE_URL: http://pilot-ai:4011
+      ALLOWED_ORIGINS: https://dev-app.workphelo.com
+      JWT_SECRET: ${DEV_AI_PILOT_JWT_SECRET:?set the existing DEV Auth JWT secret}
+      AI_DEV_LIVE_PILOT_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+      AI_INTERNAL_DEMO_ENABLED: 'false'
+      AI_REQUEST_SIGNING_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+      AI_REQUEST_SIGNING_KEY: ${DEV_AI_PILOT_SIGNING_KEY:-}
+      AI_REQUEST_SIGNING_KEY_ID: ${DEV_AI_PILOT_SIGNING_KEY_ID:-}
+      AI_RESOURCE_SAFEGUARDS_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+      AI_ADMISSION_REDIS_URL: redis://pilot-admission:${DEV_AI_PILOT_REDIS_PASSWORD_URLENCODED:-}@pilot-redis:6379/0
+      AI_ADMISSION_KEY_HMAC_SECRET: ${DEV_AI_PILOT_ADMISSION_HMAC_SECRET:-}
+    depends_on:
+      pilot-ai:
+        condition: service_healthy
+      pilot-redis:
+        condition: service_healthy
+
+  pilot-ai:
+    profiles: [pilot]
+    image: ${DEV_AI_PILOT_AI_IMAGE:?set a reviewed AI image digest}
+    restart: 'no'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # An internal network only. No provider egress is configured by this file.
+    networks: [pilot-private]
+    environment:
+      DEPLOY_ENV: dev
+      NODE_ENV: development
+      AI_SERVICE_PORT: '4011'
+      AI_PROVIDER: mock
+      AI_POLICY_VERSION: dev-live-pilot-v1
+      JWT_SECRET: ${DEV_AI_PILOT_JWT_SECRET:?set the existing DEV Auth JWT secret}
+      AI_AUTHENTICATED_ROUTES_ENABLED: 'true'
+      AI_DEV_LIVE_PILOT_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+      AI_DEV_LIVE_PILOT_POLICY: ${DEV_AI_PILOT_POLICY:-}
+      AI_DEV_OPENAI_PROJECT: proj_7rmM2YsAWT2cG22kfp0e5p42
+      AI_DEV_OPENAI_API_KEY: ${AI_DEV_OPENAI_API_KEY:-}
+      AI_ENABLED: 'false'
+      AI_MOCK_ENABLED: 'false'
+      AI_INTERNAL_DEMO_ENABLED: 'false'
+      DATABASE_URL: postgresql://pilot_app:${DEV_AI_PILOT_APP_DB_PASSWORD_URLENCODED:-}@pilot-postgres:5432/workphelo_ai_dev_pilot?schema=ai
+      AI_PERSISTENCE_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+      AI_MESSAGE_ENCRYPTION_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+      AI_MESSAGE_ENCRYPTION_KEYS: ${DEV_AI_PILOT_ENCRYPTION_KEYS:-}
+      AI_MESSAGE_ENCRYPTION_ACTIVE_KEY_ID: ${DEV_AI_PILOT_ENCRYPTION_ACTIVE_KEY_ID:-}
+      AI_MESSAGE_OPERATIONS_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+      AI_FINGERPRINT_KEYS: ${DEV_AI_PILOT_FINGERPRINT_KEYS:-}
+      AI_FINGERPRINT_ACTIVE_KEY_ID: ${DEV_AI_PILOT_FINGERPRINT_ACTIVE_KEY_ID:-}
+      AI_REQUEST_VERIFICATION_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+      AI_REQUEST_VERIFICATION_KEYS: ${DEV_AI_PILOT_VERIFICATION_KEYS:-}
+      AI_CONVERSATION_HTTP_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+      AI_RESOURCE_SAFEGUARDS_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+      AI_RETENTION_CLEANUP_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+      AI_RETENTION_SCHEDULER_ENABLED: ${DEV_AI_PILOT_ENABLED:-false}
+    depends_on:
+      pilot-postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:4011/api/ready', {signal: AbortSignal.timeout(2000)}).then(r => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  pilot-redis:
+    profiles: [pilot]
+    image: ${DEV_AI_PILOT_REDIS_IMAGE:?set a reviewed Redis 7 image digest}
+    restart: 'no'
+    networks: [pilot-private]
+    command:
+      [
+        redis-server,
+        --aclfile,
+        /run/secrets/pilot-redis-acl,
+        --maxmemory,
+        64mb,
+        --maxmemory-policy,
+        noeviction,
+        --appendonly,
+        'yes',
+      ]
+    secrets: [pilot-redis-acl]
+    volumes:
+      - pilot-redis-data:/data
+    healthcheck:
+      test: [CMD-SHELL, "redis-cli ping | grep -q '^NOAUTH '"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  pilot-postgres:
+    profiles: [pilot]
+    image: ${DEV_AI_PILOT_POSTGRES_IMAGE:?set a reviewed PostgreSQL 16 image digest}
+    restart: 'no'
+    networks: [pilot-private]
+    environment:
+      POSTGRES_DB: workphelo_ai_dev_pilot
+      POSTGRES_USER: pilot_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/secrets/pilot-postgres-bootstrap-password
+    secrets: [pilot-postgres-bootstrap-password]
+    volumes:
+      - pilot-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  pilot-private:
+    internal: true
+  dev-auth:
+    external: true
+    name: workphelo-dev-network
+
+secrets:
+  pilot-redis-acl:
+    file: ${DEV_AI_PILOT_REDIS_ACL_FILE:?set the private Redis ACL file path}
+  pilot-postgres-bootstrap-password:
+    file: ${DEV_AI_PILOT_POSTGRES_BOOTSTRAP_PASSWORD_FILE:?set the private database bootstrap password file path}
+
+volumes:
+  pilot-redis-data:
+  pilot-postgres-data:
