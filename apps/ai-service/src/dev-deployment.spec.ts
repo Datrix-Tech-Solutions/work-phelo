@@ -48,6 +48,156 @@ function deployedAiEnv(): Record<string, string> {
   );
 }
 
+const pilotCompose = readFileSync(
+  join(root, 'infrastructure/docker-compose.dev-ai-pilot.yml'),
+  'utf8',
+);
+function pilotService(name: string): string {
+  return pilotCompose.split(`\n  ${name}:\n`)[1].split(/\n(?= {2}[-\w]+:|[a-z]+:)/)[0];
+}
+function pilotServiceEnv(name: string, supplied: Record<string, string>) {
+  const block = pilotService(name)
+    .split('\n    environment:\n')[1]
+    .split(/\n(?= {4}[-\w]+:)/)[0];
+  return Object.fromEntries(
+    [...block.matchAll(/^ {6}([A-Z_]+): (.*)$/gm)].map(([, key, value]) => [
+      key,
+      value
+        .replace(/^'(.*)'$/, '$1')
+        .replace(
+          /\$\{([A-Z_]+):([-?])([^}]*)}/g,
+          (_match, label: string, op: string, fallback: string) =>
+            supplied[label] ?? (op === '-' ? fallback : ''),
+        ),
+    ]),
+  );
+}
+
+describe('standalone DEV live pilot deployment contract', () => {
+  const { devLivePilotEnabled, parseAiSigningConfig } = loadGateway(
+    '../../api-gateway/src/proxy/ai-request-integrity',
+  ) as {
+    devLivePilotEnabled: (env: Record<string, string>) => boolean;
+    parseAiSigningConfig: (env: Record<string, string>) => { enabled: boolean; keyId?: string };
+  };
+
+  it('opts every service in explicitly and exposes only one loopback listener', () => {
+    expect(pilotCompose).toMatch(/^name: workphelo-dev-ai-pilot$/m);
+    for (const name of ['pilot-gateway', 'pilot-ai', 'pilot-redis', 'pilot-postgres']) {
+      expect(pilotService(name)).toContain('profiles: [pilot]');
+      expect(pilotService(name)).toContain("restart: 'no'");
+      expect(pilotService(name)).not.toMatch(/^ {4}(?:network_mode|privileged|env_file):/m);
+    }
+    expect(pilotCompose.match(/^ {4}ports:$/gm)).toHaveLength(1);
+    expect(pilotService('pilot-gateway')).toContain("'127.0.0.1:4110:4000'");
+    expect(pilotService('pilot-gateway')).toContain('networks: [pilot-private, dev-auth]');
+    for (const name of ['pilot-ai', 'pilot-redis', 'pilot-postgres']) {
+      expect(pilotService(name)).toContain('networks: [pilot-private]');
+      expect(pilotService(name)).not.toMatch(/^ {4}(?:ports|extra_hosts):/m);
+    }
+    expect(pilotCompose).toMatch(/pilot-private:\n {4}internal: true/);
+    expect(pilotCompose).toMatch(/dev-auth:\n {4}external: true\n {4}name: workphelo-dev-network/);
+    expect(pilotService('pilot-redis')).toMatch(/--maxmemory,\s+64mb,/);
+    expect(pilotService('pilot-redis')).toMatch(/--maxmemory-policy,\s+noeviction,/);
+    expect(pilotService('pilot-redis')).toMatch(/--aclfile,\s+\/run\/secrets\/pilot-redis-acl,/);
+    expect(pilotService('pilot-postgres')).toContain('POSTGRES_DB: workphelo_ai_dev_pilot');
+    expect(script).not.toContain('docker-compose.dev-ai-pilot.yml');
+  });
+
+  it('retains disabled startup defaults and does not share provider credentials with Gateway', () => {
+    const supplied = { DEV_AI_PILOT_JWT_SECRET: secret };
+    const gateway = pilotServiceEnv('pilot-gateway', supplied);
+    const ai = pilotServiceEnv('pilot-ai', supplied);
+    expect(parseAiSigningConfig(gateway)).toEqual({ enabled: false });
+    expect(devLivePilotEnabled(gateway)).toBe(false);
+    expect(parseRuntimeEnv(ai)).toMatchObject({
+      NODE_ENV: 'development',
+      AI_AUTHENTICATED_ROUTES_ENABLED: true,
+      AI_DEV_LIVE_PILOT_ENABLED: false,
+      AI_CONVERSATION_HTTP_ENABLED: false,
+      AI_PERSISTENCE_ENABLED: false,
+    });
+    expect(gateway).toMatchObject({
+      DEPLOY_ENV: 'dev',
+      AUTH_SERVICE_URL: 'http://auth-service:4001',
+      AI_SERVICE_URL: 'http://pilot-ai:4011',
+      ALLOWED_ORIGINS: 'https://dev-app.workphelo.com',
+      HR_SERVICE_URL: 'http://127.0.0.1:1',
+      NOTIFICATION_SERVICE_URL: 'http://127.0.0.1:1',
+    });
+    expect(gateway).not.toHaveProperty('AI_DEV_OPENAI_API_KEY');
+    expect(gateway).not.toHaveProperty('DATABASE_URL');
+    expect(ai).not.toHaveProperty('AI_REQUEST_SIGNING_KEY');
+    expect(ai).not.toHaveProperty('AI_ADMISSION_KEY_HMAC_SECRET');
+    expect(ai.AI_DEV_OPENAI_API_KEY).toBe('');
+    expect(ai.AI_DEV_OPENAI_PROJECT).toBe('proj_7rmM2YsAWT2cG22kfp0e5p42');
+    expect(ai.DATABASE_URL).toBe(
+      'postgresql://pilot_app:@pilot-postgres:5432/workphelo_ai_dev_pilot?schema=ai',
+    );
+  });
+
+  it('binds distinct synthetic key rings under one opt-in and keeps production mode closed', () => {
+    const key = (fill: number) => {
+      const bytes = Buffer.alloc(32, fill);
+      return {
+        id: createHash('sha256').update(bytes).digest('hex'),
+        key: bytes.toString('base64'),
+      };
+    };
+    const signing = key(51),
+      encryption = key(52),
+      fingerprint = key(53),
+      admission = key(54);
+    const now = Date.now();
+    const supplied = {
+      DEV_AI_PILOT_ENABLED: 'true',
+      DEV_AI_PILOT_JWT_SECRET: secret,
+      DEV_AI_PILOT_SIGNING_KEY: signing.key,
+      DEV_AI_PILOT_SIGNING_KEY_ID: signing.id,
+      DEV_AI_PILOT_VERIFICATION_KEYS: JSON.stringify([signing]),
+      DEV_AI_PILOT_ENCRYPTION_ACTIVE_KEY_ID: encryption.id,
+      DEV_AI_PILOT_ENCRYPTION_KEYS: JSON.stringify([encryption]),
+      DEV_AI_PILOT_FINGERPRINT_ACTIVE_KEY_ID: fingerprint.id,
+      DEV_AI_PILOT_FINGERPRINT_KEYS: JSON.stringify([fingerprint]),
+      DEV_AI_PILOT_ADMISSION_HMAC_SECRET: admission.key,
+      DEV_AI_PILOT_APP_DB_PASSWORD_URLENCODED: 'fixture-only',
+      AI_DEV_OPENAI_API_KEY: 'fixture-only',
+      DEV_AI_PILOT_POLICY: JSON.stringify({
+        revision: 1,
+        validFromMs: now - 1000,
+        expiresAtMs: now + 60000,
+        budgetMicros: 2176,
+        principals: [{ tenantId: 'fixture-tenant', userId: 'fixture-user' }],
+        entries: [{ entryId: 'getting-started', envelopeSha256: 'a'.repeat(64) }],
+      }),
+    };
+    const gateway = pilotServiceEnv('pilot-gateway', supplied);
+    const ai = pilotServiceEnv('pilot-ai', supplied);
+    expect(devLivePilotEnabled(gateway)).toBe(true);
+    expect(parseAiSigningConfig(gateway)).toMatchObject({ enabled: true, keyId: signing.id });
+    expect(JSON.parse(ai.AI_REQUEST_VERIFICATION_KEYS)).toEqual([signing]);
+    expect(parseRuntimeEnv(ai)).toMatchObject({
+      AI_DEV_LIVE_PILOT_ENABLED: true,
+      AI_INTERNAL_DEMO_ENABLED: false,
+      AI_CONVERSATION_HTTP_ENABLED: true,
+      AI_RESOURCE_SAFEGUARDS_ENABLED: true,
+    });
+    expect(() => parseRuntimeEnv({ ...ai, AI_DEV_LIVE_PILOT_POLICY: '' })).toThrow(
+      'AI_DEV_LIVE_PILOT_POLICY',
+    );
+    expect(() => parseRuntimeEnv({ ...ai, AI_DEV_OPENAI_API_KEY: '' })).toThrow(
+      'AI_DEV_LIVE_PILOT_ENABLED',
+    );
+    expect(() => parseRuntimeEnv({ ...ai, DEPLOY_ENV: 'prod' })).toThrow(
+      'AI_DEV_LIVE_PILOT_ENABLED',
+    );
+    expect(() => parseRuntimeEnv({ ...ai, NODE_ENV: 'production' })).toThrow(
+      'AI_DEV_LIVE_PILOT_ENABLED',
+    );
+    expect(() => parseAiSigningConfig({ ...gateway, NODE_ENV: 'production' })).toThrow();
+  });
+});
+
 describe('DEV eligibility-only deployment contract', () => {
   it('validates the exact generated startup configuration without DB, Redis or execution keys', () => {
     const env = deployedAiEnv();
