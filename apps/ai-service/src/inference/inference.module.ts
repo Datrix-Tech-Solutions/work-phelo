@@ -2,10 +2,17 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { INFERENCE_PROVIDER } from './inference-provider';
 import { createInferenceProvider } from './provider.factory';
+import {
+  DEV_LIVE_HTTP,
+  DevLivePilotService,
+  requestDevLiveResponses,
+} from './dev-live-pilot.service';
 import { MockExecutionConfig } from './mock.provider';
 
 @Module({
   providers: [
+    DevLivePilotService,
+    { provide: DEV_LIVE_HTTP, useValue: requestDevLiveResponses },
     {
       provide: INFERENCE_PROVIDER,
       inject: [ConfigService],
@@ -21,6 +28,6 @@ import { MockExecutionConfig } from './mock.provider';
         }),
     },
   ],
-  exports: [INFERENCE_PROVIDER],
+  exports: [INFERENCE_PROVIDER, DevLivePilotService],
 })
 export class InferenceModule {}

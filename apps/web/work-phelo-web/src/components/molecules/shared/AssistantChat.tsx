@@ -116,7 +116,8 @@ function Bubble({ mine, children }: { mine: boolean; children: React.ReactNode }
 function ConversationView({ id, onBack }: { id: string; onBack: () => void }) {
   const conversation = useAiConversation(id);
   const send = useSendAiQuestion(id);
-  const suggestions = useAiEligibility().data?.demo?.questions ?? [];
+  const eligibility = useAiEligibility().data;
+  const suggestions = eligibility?.livePilot?.questions ?? eligibility?.demo?.questions ?? [];
   const remove = useDeleteAiConversation();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [draft, setDraft] = useState('');
@@ -265,6 +266,23 @@ function ConversationView({ id, onBack }: { id: string; onBack: () => void }) {
 
 export function AssistantChat() {
   const [openId, setOpenId] = useState<string | null>(null);
+  const eligibility = useAiEligibility();
+  const available =
+    eligibility.data?.inferenceAvailable === true || eligibility.data?.demo?.configured === true;
+
+  if (eligibility.isPending)
+    return (
+      <p role="status" className="p-4 text-sm text-gray-500">
+        Checking assistant access…
+      </p>
+    );
+  if (eligibility.isError || !available) {
+    return (
+      <p role="status" className="p-4 text-sm text-gray-500">
+        The assistant is unavailable for this account.
+      </p>
+    );
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

@@ -3,6 +3,7 @@
 export interface AiEligibility {
   eligible: boolean;
   inferenceAvailable: boolean;
+  livePilot?: { questions: string[] };
   /** Only present when the back-end has the scripted demo switched on. */
   demo?: {
     configured: boolean;
@@ -30,7 +31,7 @@ export interface AiMessage {
   id: string;
   conversationId: string;
   sequence: number;
-  role: 'USER' | 'DEMO_ASSISTANT';
+  role: 'USER' | 'DEMO_ASSISTANT' | 'ASSISTANT';
   createdAt: string;
   content: string;
 }
@@ -48,3 +49,5 @@ export type AiDemoTurn = Omit<AiMessage, 'content'> & {
     reply: AiMessage & { role: 'DEMO_ASSISTANT' };
   };
 };
+
+export type AiSubmittedTurn = Omit<AiMessage, 'content'> & { role: 'USER' };

@@ -267,6 +267,7 @@ function readResponse(
   value: unknown,
   expected: string,
   policy: ValidatedPolicy,
+  compose: boolean,
 ): ExternalInferenceResponse | undefined {
   const failure = readRecord(value, ['status', 'code']);
   if (failure?.status === 'failed') {
@@ -281,11 +282,27 @@ function readResponse(
     }
   }
   const response = readRecord(value, ['status', 'text', 'usage', 'cost']);
-  // The expected canonical string has already passed the response byte ceiling.
-  if (response?.status !== 'completed' || response.text !== expected) return undefined;
+  const text = response?.text;
+  if (response?.status !== 'completed' || typeof text !== 'string') return undefined;
+  if (compose) {
+    if (Buffer.byteLength(text) > Math.min(policy.maxResponseBytes, 4096)) return undefined;
+    try {
+      const answer = readRecord(JSON.parse(text) as unknown, ['answer'])?.answer;
+      if (
+        typeof answer !== 'string' ||
+        !answer.trim() ||
+        Buffer.byteLength(answer) > 1024 ||
+        Buffer.from(answer).toString('utf8') !== answer ||
+        JSON.stringify({ answer }) !== text
+      )
+        return undefined;
+    } catch {
+      return undefined;
+    }
+  } else if (text !== expected) return undefined;
   const usage = readUsage(response.usage, policy);
   const cost = readCost(response.cost, policy);
-  if (usage && cost) return { status: 'completed', text: expected, usage, cost };
+  if (usage && cost) return { status: 'completed', text, usage, cost };
 }
 
 const denied = (code: ExternalInferenceErrorCode, started = false): ExternalInferenceFailure =>
@@ -302,8 +319,16 @@ type Submission = {
   response: Promise<AdapterOutcome>;
 };
 
-/** Unwired. There is no production authority, ledger, or external adapter. */
 export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
+  return conversationCoordinator(dependencies, false);
+}
+
+/** The DEV pilot has a distinct review and adapter mode. Legacy callers remain exact-answer only. */
+export function createDevLiveOutboundCoordinator(dependencies: OutboundDependencies) {
+  return conversationCoordinator(dependencies, true);
+}
+
+function conversationCoordinator(dependencies: OutboundDependencies | undefined, compose: boolean) {
   return createCoordinator(
     dependencies && {
       ...dependencies,
@@ -314,6 +339,7 @@ export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
       },
     },
     ({ tenantId, ownerUserId }: VerifiedAppend) => ({ tenantId, ownerUserId }),
+    compose,
   );
 }
 
@@ -329,6 +355,7 @@ function createCoordinator<Grant, Principal extends Record<string, string>>(
   principalFor: (
     verified: Pick<VerifiedAppend, 'operationId' | 'question' | 'deadlineAtMs'> & Principal,
   ) => Principal,
+  compose = false,
 ) {
   return {
     async execute(grant: Grant, callerSignal: AbortSignal): Promise<OutboundResult> {
@@ -490,12 +517,14 @@ function createCoordinator<Grant, Principal extends Record<string, string>>(
         )
           return denied(interruption(), started);
         if (!result.ok) return denied('UNAVAILABLE', started);
-        const response = readResponse(result.value, expected, policy);
+        const response = readResponse(result.value, expected, policy, compose);
         if (!response) return denied('INVALID_RESPONSE', started);
         if (response.status === 'failed') return denied(response.code, started);
         return Object.freeze({
           status: 'completed',
-          answer: guidance.input.answer,
+          answer: compose
+            ? (JSON.parse(response.text) as { answer: string }).answer
+            : guidance.input.answer,
           usage: response.usage,
           cost: response.cost,
         });

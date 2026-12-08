@@ -5,7 +5,7 @@ import { MessageEncryptionError } from './encryption-error';
 export interface MessageStorageMetadata {
   conversationId: string;
   messageId: string;
-  role: 'USER' | 'DEMO_ASSISTANT';
+  role: 'USER' | 'DEMO_ASSISTANT' | 'ASSISTANT';
   sequence: number;
 }
 declare const contextBrand: unique symbol;
@@ -36,7 +36,7 @@ export class MessageContextFactory {
         !uuid.test(conversationId) ||
         typeof messageId !== 'string' ||
         !uuid.test(messageId) ||
-        !['USER', 'DEMO_ASSISTANT'].includes(role) ||
+        !['USER', 'DEMO_ASSISTANT', 'ASSISTANT'].includes(role) ||
         !Number.isInteger(sequence) ||
         sequence < 1 ||
         sequence > 2147483647

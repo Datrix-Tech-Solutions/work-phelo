@@ -13,6 +13,7 @@ datasource db {
 enum AiMessageRole {
   USER
   DEMO_ASSISTANT
+  ASSISTANT
 
   @@schema("ai")
 }
@@ -165,6 +166,22 @@ model AiAccountingReconciliation {
   epoch    String @db.Uuid
   stage    Int    @default(0)
   cursor   String @default("")
+
+  @@schema("ai")
+}
+
+/// Billing holds survive message expiry, deletion and process restart.
+model AiDevPilotAttempt {
+  operationId   String   @id @db.VarChar(64)
+  policyRevision Int
+  costMicros    Int
+  claimedAt     DateTime @default(now()) @db.Timestamptz(3)
+  inFlightUntil DateTime @db.Timestamptz(3)
+  completedAt   DateTime? @db.Timestamptz(3)
+  inputTokens   Int?
+  outputTokens  Int?
+  providerRequestId String? @db.VarChar(128)
+  providerResponseId String? @db.VarChar(128)
 
   @@schema("ai")
 }
