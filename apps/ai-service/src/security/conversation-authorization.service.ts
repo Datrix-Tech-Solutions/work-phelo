@@ -53,7 +53,11 @@ export class ConversationAuthorizationService {
     const request = context.switchToHttp().getRequest<Request>();
     requests.delete(request);
     const match = this.registry.match(context);
-    if (this.config.get<unknown>('NODE_ENV') === 'production')
+    if (
+      this.config.get<unknown>('NODE_ENV') === 'production' &&
+      (this.config.get<unknown>('DEPLOY_ENV') !== 'dev' ||
+        this.config.get<unknown>('AI_DEV_LIVE_PILOT_ENABLED') !== true)
+    )
       throw new ServiceUnavailableException();
     for (const key of [
       'AI_CONVERSATION_HTTP_ENABLED',

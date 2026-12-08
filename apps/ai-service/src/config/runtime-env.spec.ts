@@ -49,16 +49,19 @@ describe('AI runtime configuration', () => {
     });
   });
 
-  it('rejects live pilot activation under NODE_ENV production outside DEV', () => {
-    expect(() =>
-      parseRuntimeEnv({
-        ...valid,
-        NODE_ENV: 'production',
-        DEPLOY_ENV: 'prod',
-        AI_DEV_LIVE_PILOT_ENABLED: 'true',
-      }),
-    ).toThrow('AI_DEV_LIVE_PILOT_ENABLED');
-  });
+  it.each(['production', 'development', 'test'])(
+    'rejects live pilot activation under NODE_ENV %s outside DEV',
+    (NODE_ENV) => {
+      expect(() =>
+        parseRuntimeEnv({
+          ...valid,
+          NODE_ENV,
+          DEPLOY_ENV: 'prod',
+          AI_DEV_LIVE_PILOT_ENABLED: 'true',
+        }),
+      ).toThrow('AI_DEV_LIVE_PILOT_ENABLED');
+    },
+  );
 
   it('accepts explicit non-production flags and boundary values', () => {
     expect(

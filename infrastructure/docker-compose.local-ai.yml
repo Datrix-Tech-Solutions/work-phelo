@@ -1,0 +1,175 @@
+name: workphelo-local-ai
+
+x-ai-build: &ai-build
+  context: ..
+  dockerfile: apps/ai-service/Dockerfile
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: workphelo_local
+      POSTGRES_USER: fixture
+      POSTGRES_PASSWORD: local-fixture-db
+    networks: [backend]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, fixture, -d, workphelo_local]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  ai-admission-redis:
+    image: redis:7-alpine
+    command:
+      [
+        redis-server,
+        --aclfile,
+        /run/secrets/admission-acl,
+        --maxmemory,
+        64mb,
+        --maxmemory-policy,
+        noeviction,
+        --appendonly,
+        'yes',
+      ]
+    networks: [backend]
+    secrets: [admission-acl]
+    volumes:
+      - redis-data:/data
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: fixture
+      RABBITMQ_DEFAULT_PASS: local-fixture-broker
+    networks: [backend]
+
+  local-migrate:
+    profiles: [migration]
+    build:
+      <<: *ai-build
+      target: builder
+    networks: [backend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AI_DATABASE_URL: postgresql://fixture:local-fixture-db@postgres:5432/workphelo_local?schema=ai
+      AUTH_DATABASE_URL: postgresql://fixture:local-fixture-db@postgres:5432/workphelo_local?schema=w_auth
+      CHECKPOINT_DISABLE: '1'
+    volumes:
+      - ../apps/ai-service/prisma:/reviewed/ai:ro
+      - ../apps/auth-service/prisma:/reviewed/auth:ro
+    command:
+      - sh
+      - -ec
+      - |
+        DATABASE_URL="$$AUTH_DATABASE_URL" /app/node_modules/.bin/prisma migrate deploy --schema /reviewed/auth/schema.prisma
+        DATABASE_URL="$$AI_DATABASE_URL" /app/node_modules/.bin/prisma migrate deploy --schema /reviewed/ai/schema.prisma
+        DATABASE_URL="$$AI_DATABASE_URL" /app/node_modules/.bin/prisma migrate status --schema /reviewed/ai/schema.prisma
+
+  auth-service:
+    build:
+      context: ..
+      dockerfile: apps/auth-service/Dockerfile
+    networks: [backend]
+    environment:
+      NODE_ENV: production
+      DEPLOY_ENV: dev
+      PORT: '4001'
+      DATABASE_URL: postgresql://fixture:local-fixture-db@postgres:5432/workphelo_local?schema=w_auth
+      RABBITMQ_URL: amqp://fixture:local-fixture-broker@rabbitmq:5672
+      JWT_SECRET: ${LOCAL_AUTH_JWT_SECRET:?set a local-only JWT secret}
+      ALLOWED_ORIGINS: http://localhost:3000
+      FRONTEND_BASE_URL: http://localhost:3000
+      COOKIE_SECURE: 'false'
+      COOKIE_SAME_SITE: lax
+      GOOGLE_CLIENT_ID: local-disabled
+      GOOGLE_CLIENT_SECRET: local-disabled
+      GOOGLE_CALLBACK_URL: http://localhost:3000/api/v1/auth/google/callback
+      MICROSOFT_CLIENT_ID: local-disabled
+      MICROSOFT_CLIENT_SECRET: local-disabled
+      MICROSOFT_CALLBACK_URL: http://localhost:3000/api/v1/auth/microsoft/callback
+      SUPER_ADMIN_EMAIL: platform-fixture@example.test
+      SUPER_ADMIN_PASSWORD: ${LOCAL_AUTH_SEED_PASSWORD:?set a local-only seed password}
+
+  ai-service:
+    build: *ai-build
+    networks: [backend]
+    environment:
+      NODE_ENV: production
+      DEPLOY_ENV: dev
+      AI_SERVICE_PORT: '4011'
+      AI_PROVIDER: mock
+      AI_POLICY_VERSION: local-dev-live-v1
+      JWT_SECRET: ${LOCAL_AUTH_JWT_SECRET:?set a local-only JWT secret}
+      AI_AUTHENTICATED_ROUTES_ENABLED: 'true'
+      AI_DEV_LIVE_PILOT_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+      AI_DEV_LIVE_PILOT_POLICY: ${AI_DEV_LIVE_PILOT_POLICY:-}
+      AI_DEV_OPENAI_PROJECT: proj_7rmM2YsAWT2cG22kfp0e5p42
+      AI_DEV_OPENAI_API_KEY: ${AI_DEV_OPENAI_API_KEY:-}
+      DATABASE_URL: postgresql://fixture:local-fixture-db@postgres:5432/workphelo_local?schema=ai
+      AI_PERSISTENCE_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+      AI_MESSAGE_ENCRYPTION_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+      AI_MESSAGE_ENCRYPTION_KEYS: ${AI_MESSAGE_ENCRYPTION_KEYS:-}
+      AI_MESSAGE_ENCRYPTION_ACTIVE_KEY_ID: ${AI_MESSAGE_ENCRYPTION_ACTIVE_KEY_ID:-}
+      AI_MESSAGE_OPERATIONS_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+      AI_FINGERPRINT_KEYS: ${AI_FINGERPRINT_KEYS:-}
+      AI_FINGERPRINT_ACTIVE_KEY_ID: ${AI_FINGERPRINT_ACTIVE_KEY_ID:-}
+      AI_REQUEST_VERIFICATION_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+      AI_REQUEST_VERIFICATION_KEYS: ${AI_REQUEST_VERIFICATION_KEYS:-}
+      AI_CONVERSATION_HTTP_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+      AI_RESOURCE_SAFEGUARDS_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+      AI_RETENTION_CLEANUP_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+      AI_RETENTION_SCHEDULER_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+
+  api-gateway:
+    build:
+      context: ..
+      dockerfile: apps/api-gateway/Dockerfile
+    networks: [backend]
+    environment:
+      NODE_ENV: production
+      DEPLOY_ENV: dev
+      PORT: '4000'
+      JWT_SECRET: ${LOCAL_AUTH_JWT_SECRET:?set a local-only JWT secret}
+      ALLOWED_ORIGINS: http://localhost:3000
+      AUTH_SERVICE_URL: http://auth-service:4001
+      HR_SERVICE_URL: http://127.0.0.1:1
+      NOTIFICATION_SERVICE_URL: http://127.0.0.1:1
+      AI_SERVICE_URL: http://ai-service:4011
+      AI_DEV_LIVE_PILOT_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+      AI_REQUEST_SIGNING_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+      AI_REQUEST_SIGNING_KEY: ${AI_REQUEST_SIGNING_KEY:-}
+      AI_REQUEST_SIGNING_KEY_ID: ${AI_REQUEST_SIGNING_KEY_ID:-}
+      AI_RESOURCE_SAFEGUARDS_ENABLED: ${AI_DEV_LIVE_PILOT_ENABLED:-false}
+      AI_ADMISSION_REDIS_URL: ${AI_ADMISSION_REDIS_URL:-}
+      AI_ADMISSION_KEY_HMAC_SECRET: ${AI_ADMISSION_KEY_HMAC_SECRET:-}
+
+  nextjs:
+    build:
+      context: ..
+      dockerfile: apps/web/work-phelo-web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://api-gateway:4000/api/v1
+        NEXT_PUBLIC_APP_BASE_URL: http://localhost:3000
+    environment:
+      HOSTNAME: '0.0.0.0'
+    networks: [backend, browser]
+    ports:
+      - '127.0.0.1:3000:3000'
+
+networks:
+  backend:
+    internal: true
+  browser:
+
+secrets:
+  admission-acl:
+    file: ${LOCAL_AI_REDIS_ACL_FILE:?set the local Redis ACL file path}
+
+volumes:
+  postgres-data:
+  redis-data:

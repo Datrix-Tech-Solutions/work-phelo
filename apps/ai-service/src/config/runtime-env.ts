@@ -102,6 +102,7 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
 
 export interface AiRuntimeConfig {
   NODE_ENV: 'development' | 'test' | 'production';
+  DEPLOY_ENV?: 'dev';
   AI_PROVIDER: 'mock';
   AI_DEV_LIVE_PILOT_ENABLED: boolean;
   AI_DEV_LIVE_PILOT_POLICY?: DevLivePilotPolicy;
@@ -214,7 +215,6 @@ export function parseRuntimeEnv(env: Record<string, unknown>): AiRuntimeConfig {
   if (
     livePilot &&
     (env.DEPLOY_ENV !== 'dev' ||
-      nodeEnv === 'production' ||
       demoEnabled ||
       enabled ||
       mockEnabled ||
@@ -233,7 +233,7 @@ export function parseRuntimeEnv(env: Record<string, unknown>): AiRuntimeConfig {
     throw new RuntimeConfigurationError('AI_RESOURCE_SAFEGUARDS_ENABLED');
   if (
     conversationHttpEnabled &&
-    (nodeEnv === 'production' ||
+    ((nodeEnv === 'production' && !livePilot) ||
       !safeguards ||
       !authenticatedRoutes ||
       !persistenceEnabled ||
@@ -252,7 +252,7 @@ export function parseRuntimeEnv(env: Record<string, unknown>): AiRuntimeConfig {
     }
   }
   if (
-    (cleanupEnabled && (!persistenceEnabled || nodeEnv === 'production')) ||
+    (cleanupEnabled && (!persistenceEnabled || (nodeEnv === 'production' && !livePilot))) ||
     (schedulerEnabled && !cleanupEnabled)
   )
     throw new RuntimeConfigurationError(
@@ -314,6 +314,7 @@ export function parseRuntimeEnv(env: Record<string, unknown>): AiRuntimeConfig {
     AI_DEV_LIVE_PILOT_ENABLED: livePilot,
     ...(pilotPolicy
       ? {
+          DEPLOY_ENV: 'dev' as const,
           AI_DEV_LIVE_PILOT_POLICY: pilotPolicy,
           AI_DEV_OPENAI_API_KEY: env.AI_DEV_OPENAI_API_KEY as string,
         }

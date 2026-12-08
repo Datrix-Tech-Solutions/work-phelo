@@ -43,7 +43,10 @@ function deployedAiEnv(): Record<string, string> {
   return Object.fromEntries(
     [...block.matchAll(/"([A-Z_]+)=([^"\n]*)"/g)].map((match) => [
       match[1],
-      match[2].replace('${JWT_SECRET}', secret),
+      match[2]
+        .replace('${JWT_SECRET}', secret)
+        .replace('${ai_live}', 'false')
+        .replace('${DEPLOY_ENV}', 'dev'),
     ]),
   );
 }
@@ -191,10 +194,16 @@ describe('standalone DEV live pilot deployment contract', () => {
     expect(() => parseRuntimeEnv({ ...ai, DEPLOY_ENV: 'prod' })).toThrow(
       'AI_DEV_LIVE_PILOT_ENABLED',
     );
-    expect(() => parseRuntimeEnv({ ...ai, NODE_ENV: 'production' })).toThrow(
-      'AI_DEV_LIVE_PILOT_ENABLED',
-    );
-    expect(() => parseAiSigningConfig({ ...gateway, NODE_ENV: 'production' })).toThrow();
+    expect(parseRuntimeEnv({ ...ai, NODE_ENV: 'production' })).toMatchObject({
+      DEPLOY_ENV: 'dev',
+      AI_DEV_LIVE_PILOT_ENABLED: true,
+    });
+    expect(parseAiSigningConfig({ ...gateway, NODE_ENV: 'production' })).toMatchObject({
+      enabled: true,
+    });
+    expect(() =>
+      parseAiSigningConfig({ ...gateway, DEPLOY_ENV: 'prod', NODE_ENV: 'production' }),
+    ).toThrow();
   });
 });
 
@@ -224,7 +233,8 @@ describe('DEV eligibility-only deployment contract', () => {
     );
     expect(script).toContain('is_sha_tagged_workphelo_ref "$AI_SERVICE_IMAGE"');
     expect(script).toContain('AI_SERVICE_URL=http://ai-service:4011');
-    expect(script).toContain('AI_REQUEST_SIGNING_ENABLED=false');
+    expect(script).toContain('ai_live="${AI_DEV_LIVE_PILOT_ENABLED:-false}"');
+    expect(script).toContain('AI_REQUEST_SIGNING_ENABLED=${ai_live}');
     const compose = readFileSync(join(root, 'infrastructure/docker-compose.dev.yml'), 'utf8');
     const ai = compose.split('\n  ai-service:\n')[1].split('\n  api-gateway:')[0];
     expect(ai).not.toContain('ports:');
@@ -245,6 +255,24 @@ describe('DEV eligibility-only deployment contract', () => {
     ])
       expect(aiFilters).toContain(`- '${path}'`);
   });
+  it('scopes opt-in config to the existing services and keeps Redis admission private', () => {
+    const compose = readFileSync(join(root, 'infrastructure/docker-compose.dev.yml'), 'utf8');
+    const redis = compose.split('  ai-admission-redis:\n')[1].split('  ai-service:\n')[0];
+    const gatewayValues = script.split('  ai_gateway_values=(\n')[1].split('\n  )')[0];
+    const aiValues = script.split('  ai_service_values=(\n')[1].split('\n  )')[0];
+    expect(redis).toContain('profiles: [ai-live]');
+    expect(redis).toContain('networks: [ai-admission]');
+    expect(redis).toMatch(/--maxmemory-policy,\s+noeviction,/);
+    expect(redis).not.toContain('ports:');
+    expect(gatewayValues).toContain('AI_ADMISSION_REDIS_URL');
+    expect(gatewayValues).not.toMatch(
+      /AI_DEV_OPENAI_API_KEY|DATABASE_URL|AI_MESSAGE_ENCRYPTION_KEYS/,
+    );
+    expect(aiValues).toContain('AI_DEV_OPENAI_API_KEY');
+    expect(aiValues).not.toMatch(/AI_ADMISSION_REDIS_URL|AI_REQUEST_SIGNING_KEY/);
+    expect(script).toContain('docker_compose config --quiet');
+  });
+
   it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
@@ -253,17 +281,21 @@ describe('DEV eligibility-only deployment contract', () => {
       .replace(/^ {12}ai-service:\n(?: {14}.*\n)+/m, '')
       .replace(/^ {10}- service: ai-service\n {12}dockerfile: apps\/ai-service\/Dockerfile\n/m, '')
       .replace("              - '.github/scripts/deploy-dev.sh'\n", '')
-      .replace("              - 'infrastructure/docker-compose.dev.yml'\n", '');
+      .replace("              - 'infrastructure/docker-compose.dev.yml'\n", '')
+      .replace(/( {6}- name: Deploy via SSH\n {8}uses: .*\n) {8}env:\n(?: {10}.*\n)+/, '$1')
+      .replace(/,AI_DEV_LIVE_PILOT_ENABLED,DEV_AI_ADMISSION_REDIS_IMAGE[^\n]*(?=\n|$)/, '');
     expect(hash(withoutAi)).toBe(
       '773c7d3d33f43837c262bdf396f30bbe347cfb8328cdca6a97727bc7b88f70ac',
     );
     const compose = readFileSync(join(root, 'infrastructure/docker-compose.dev.yml'), 'utf8');
     expect(
       hash(
-        compose.replace(
-          /^ {2}# Eligibility only[^\n]*\n {2}ai-service:[\s\S]*?(?= {2}api-gateway:)/m,
-          '',
-        ),
+        compose
+          .replace(/^ {2}ai-admission-redis:[\s\S]*?(?=^ {2}api-gateway:)/m, '')
+          .replace('      - ai-admission\n', '')
+          .replace(/^secrets:\n {2}ai-admission-acl:\n {4}file:[^\n]*\n\n/m, '')
+          .replace(/^ {2}ai-admission:\n {4}internal: true\n/m, '')
+          .replace(/^ {2}ai_admission_data:\n {4}name: workphelo-dev-ai-admission-data\n/m, ''),
       ),
     ).toBe('2b80ffb0815397b3e20771bc179e411edc0ff1a3022e889ddfc96a617185acf8');
     expect(

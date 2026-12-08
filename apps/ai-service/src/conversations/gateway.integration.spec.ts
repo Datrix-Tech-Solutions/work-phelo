@@ -183,7 +183,7 @@ async function harness(
   });
   const authOrigin = await listen(auth);
   const base = {
-    NODE_ENV: pilot ? 'development' : 'test',
+    NODE_ENV: pilot ? 'production' : 'test',
     ...(pilot
       ? {
           DEPLOY_ENV: 'dev',

@@ -1,0 +1,12 @@
+# Use with docker-compose.local-ai.yml and a fresh disposable project.
+services:
+  ai-service:
+    build:
+      target: builder
+    environment:
+      AI_DEV_OPENAI_API_KEY: local-offline-fixture
+      LOCAL_AI_FIXTURE_TENANT_ID: ${LOCAL_AI_FIXTURE_TENANT_ID:-}
+      LOCAL_AI_FIXTURE_USER_ID: ${LOCAL_AI_FIXTURE_USER_ID:-}
+    volumes:
+      - ../apps/ai-service/scripts/local-browser-fixture.cjs:/app/apps/ai-service/local-browser-fixture.cjs:ro
+    command: [node, /app/apps/ai-service/local-browser-fixture.cjs]

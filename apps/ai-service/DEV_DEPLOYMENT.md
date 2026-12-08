@@ -200,3 +200,66 @@ The reviewed forwarding stanza uses `proxy_pass http://127.0.0.1:4110;` without 
 After separate authorization, apply the approved ingress selectors and narrowly scoped provider egress and launch inputs. Verify the allowlisted account can create a conversation and sees only the approved question. Execute the single approved browser turn and verify the encrypted stored `ASSISTANT` reply and the ledger’s request or response IDs. Confirm replay uses the committed receipt and a non-allowlisted user receives no pilot eligibility or conversation access. Do not make a second attempt after an uncertain result.
 
 For emergency stop, independently deny provider egress and stop the pilot AI service to close active sockets. Revoke the dedicated key if needed. Remove the pilot ingress selectors and reload the ordinary eligibility-only routing, then stop the pilot Gateway. Confirm eligibility unavailable and conversation requests returning 503 on the ordinary DEV path. Keep the PostgreSQL and Redis volumes, attempt ledger, and authorized retention access. Never run `down -v`, delete a claim, or rearm against a stale restore. A stop cannot retract bytes already transmitted. Reconcile known and uncertain costs before any later rearm.
+
+## Local Docker and ordinary DEV live inference
+
+Use the existing frontend, Gateway, Auth and AI service for this rollout. The standalone deployment above is an independent option and is outside this rollout. Both application processes run with `NODE_ENV=production`. Only `DEPLOY_ENV=dev` with `AI_DEV_LIVE_PILOT_ENABLED=true` admits signed v2 conversation execution. The ordinary workflow defaults to eligibility-only. Existing production and Phase 9C deployment and execution settings do not change.
+
+### Disposable browser fixture
+
+Make a fresh worktree and use the ignored, mode-`0600` `.compose.local.env` file. Set local-only values for `LOCAL_AUTH_JWT_SECRET`, `LOCAL_AUTH_SEED_PASSWORD`, `LOCAL_AI_REDIS_ACL_FILE`, and the proof, encryption, fingerprinting and admission settings below. Use a private ACL directory and a file readable by the Redis container UID. Use only disposable Auth tenants and never point these commands at hosted DEV or production. Leave the real OpenAI credential unset.
+
+```sh
+local_ai() {
+  docker compose --env-file .compose.local.env -f infrastructure/docker-compose.local-ai.yml "$@"
+}
+local_ai config --quiet
+local_ai up -d postgres ai-admission-redis rabbitmq
+local_ai run --rm local-migrate
+local_ai run --rm --no-deps -e NODE_ENV=development auth-service node dist/prisma/seed.js
+local_ai up -d auth-service api-gateway nextjs
+```
+
+The local migrator applies the existing Auth and AI migration chains using the same isolated PostgreSQL service with separate schemas. Sign in at `http://localhost:3000/acme-ghana/login` as a disposable seeded tenant user. Use the signed-in response from `GET /api/v1/auth/me` to populate `LOCAL_AI_FIXTURE_TENANT_ID` and `LOCAL_AI_FIXTURE_USER_ID`. Initialize Redis admission using the epoch formula above and the local admission key. Then run the offline override.
+
+```sh
+AI_DEV_LIVE_PILOT_ENABLED=true docker compose --env-file .compose.local.env \
+  -f infrastructure/docker-compose.local-ai.yml -f infrastructure/docker-compose.local-ai.fixture.yml \
+  up -d --build ai-service api-gateway nextjs
+```
+
+The AI builder runs a read-only mounted fixture bootstrap on an internal network. The bootstrap supplies one test-only disclosure and substitutes the injected transport with an in-process Responses fixture. Neither piece is packaged in the normal runtime image. Open the panel, start a conversation, submit “How do I get started with WorkPhelo?”, and verify the reply starts with “Offline fixture”. Reload, reopen the conversation, and replay the original append with the same body and idempotency key. Check one transport fixture invocation, one committed hold, and two encrypted message rows. Verify that another user in the same tenant and a user in another tenant cannot see the conversation. Tear down the local project when finished. Preserve its data until verification is complete.
+
+### Separate first real local request
+
+Keep the local database separate from any fixture ledger. Use the ordinary AI runtime image and the base Compose file with no fixture override or mounted script. Keep provider egress closed until authorized. Verify the allowed endpoint is `https://api.openai.com/v1/responses` and enable only approved egress for the AI container during the test. With an already reviewed egress-controlled Docker network, attach only AI using `docker network connect "$REVIEWED_LOCAL_EGRESS_NETWORK" "$(local_ai ps -q ai-service)"` after separate approval. The base Compose backend network is internal, so providing a credential alone still cannot reach OpenAI. Start from a clean isolated real-test ledger, check existing holds, and leave the rest of the local stack on its existing networks.
+
+Obtain genuine Phase 3 approval for the exact external question and reference facts and review the exact composed envelope digest. Build the reviewed release containing that approval. Use one verified principal, one entry, and a short policy window. Finance approval must cover the existing 2,176-microdollar application hold per turn, the applicable service tier, and reconciliation ownership. Use project `proj_7rmM2YsAWT2cG22kfp0e5p42` and inject a restricted project key securely as `AI_DEV_OPENAI_API_KEY` in AI only. After explicit execution authorization, submit the approved question once through the normal browser panel. Save sanitized response identifiers, ledger evidence and usage, then block egress and reconcile billing. Do not retry an ambiguous or claimed attempt.
+
+### Existing DEV pipeline activation
+
+Use the GitHub Actions `dev` environment. Set `AI_DEV_LIVE_PILOT_ENABLED` only after the activation prerequisites pass. The deploy-step inputs are:
+
+| Purpose                | Environment input names                                                                                                                                                                                                                                                 |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Opt-in and Redis image | Variables `AI_DEV_LIVE_PILOT_ENABLED`, `DEV_AI_ADMISSION_REDIS_IMAGE`, `DEV_AI_ADMISSION_REDIS_ACL_FILE`                                                                                                                                                                |
+| AI only                | Secrets `DEV_AI_DATABASE_URL` (maps to `DATABASE_URL`), `AI_DEV_OPENAI_API_KEY`, `AI_DEV_LIVE_PILOT_POLICY`, `AI_REQUEST_VERIFICATION_KEYS`, `AI_MESSAGE_ENCRYPTION_KEYS`, `AI_MESSAGE_ENCRYPTION_ACTIVE_KEY_ID`, `AI_FINGERPRINT_KEYS`, `AI_FINGERPRINT_ACTIVE_KEY_ID` |
+| Gateway only           | Secrets `AI_REQUEST_SIGNING_KEY`, `AI_REQUEST_SIGNING_KEY_ID`, `AI_ADMISSION_REDIS_URL`, `AI_ADMISSION_KEY_HMAC_SECRET`                                                                                                                                                 |
+| Existing identity      | DEV `JWT_SECRET` continues to bind Auth, Gateway, and AI                                                                                                                                                                                                                |
+
+1. Provision the isolated `workphelo_ai_dev_pilot` database on the approved DEV PostgreSQL server with a dedicated migration identity and restricted `pilot_app` role. Use `?schema=ai`. Review the target and apply and verify the existing five AI migrations through `20261208140000_ai_dev_live_pilot` in the separately authorized migration step above. The application rollout verifies the target database, role, assistant enum and attempt table and does not run AI migrations.
+2. Pin the Redis 7 admission image by digest and stage the reviewed ACL file on the host. In the existing `workphelo-dev` Compose project, start only `ai-admission-redis` with `--profile ai-live` and the reviewed inputs, with inference and provider egress off. Verify a private listener, 64 MiB, `noeviction`, and AOF. Disable the default user. The named `ai-admission` user needs connection, `INFO`, `EVAL` and the admission script commands `GET`, `EXISTS`, `TIME`, `TYPE`, `PTTL`, `HMGET`, `SET`, `HSET`, `PEXPIRE`, and `DEL`, key access scoped to admission buckets, and read-only access to `ai:admission:v1:epoch`. Use a separate administrator to set the current epoch and inspect state before recovery. Use `redis://ai-admission:<encoded-password>@ai-admission-redis:6379/0` for the Gateway.
+   Redis checks all declared `EVAL` keys as read/write before running the script. Give `EVAL` its own command selector and keep the epoch read-only for the actual script commands. Use this ACL shape with a privately supplied password or password hash. Use the same shape locally.
+
+   ```text
+   user default off
+   user ai-admission on <password-rule> %R~ai:admission:v1:epoch ~ai:admission:v1:{* +info +client|setinfo +get +exists +time +type +pttl +hmget +set +hset +pexpire +del (~ai:admission:v1:epoch ~ai:admission:v1:{* +eval)
+   ```
+
+   As the Redis administrator, verify that `ACL DRYRUN` allows `EVAL` with the epoch and a scoped key and denies direct epoch `SET` or `DEL`. Through the admission identity, a read-only `EVAL` that checks `redis.acl_check_cmd('SET', KEYS[1], 'probe')` for the epoch must return false. Test one admitted operation before allowing provider egress.
+
+3. Record the exact principal from fresh authenticated Auth evidence, genuine Phase 3 approval, reviewed envelope digest, separate DEV budget authorization, and project and credential evidence. Use distinct DEV proof, encryption, fingerprint and admission keys. Operate and rehearse an independent provider egress stop and credential revocation. Verify provider routing and the active project’s data-handling and billing settings.
+4. After separate deployment and activation approvals, use the ordinary DEV rollout with the flag enabled. The script validates both service configs, verification key ID, the policy’s approved envelope and expiry, Redis epoch, and the database target before replacing the application services. It writes credentials only to their service-specific private configuration. The existing proxy and frontend URLs remain the same.
+5. Verify authenticated eligibility for the one approved account, one genuine browser response, encrypted persistence and reload, duplicate replay, and denial for a non-allowlisted user. Internal readiness stays a foundation check. Use the authenticated endpoint to verify pilot eligibility.
+
+For rollback, block provider egress or revoke the key and stop AI to terminate active connections. Disable the DEV flag, remove the provider credential from the deployment inputs, and recreate the existing services with the eligibility-only configuration. Verify `inferenceAvailable: false`, conversation creation `503`, and ordinary ERP health. Keep persisted Redis and PostgreSQL state, the encryption keys under restricted custody, retention access, and all unresolved holds. Never reset the ledger to rearm the same attempt.
