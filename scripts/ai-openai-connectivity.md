@@ -1,43 +1,71 @@
 # Phase 9C isolated OpenAI connectivity diagnostic
 
-This Node.js 20 CLI loads the existing compiled Responses adapter directly. It is separate from the application, Gateway, conversation routes, deployment workflow, and Phase 9B runtime. The diagnostic does not enable inference in any environment. No credentials or external requests are needed for local verification.
+This Node.js 20 CLI loads the existing compiled Responses adapter directly. It runs outside the WorkPhelo application and has no Gateway, conversation, or deployment integration.
 
-## Run the dry proof
+## Offline verification
 
-From the isolated repository checkout:
+From the isolated repository checkout using Node.js 20:
 
 ```sh
-npm run build --workspace=apps/ai-service
-node scripts/ai-openai-connectivity.cjs
-node scripts/ai-openai-connectivity.cjs --dry-run
-node --test scripts/ai-openai-connectivity.spec.cjs
+PATH="$(dirname "$VERIFIED_NODE20"):$PATH" npm run build --workspace=apps/ai-service
+env -i "$VERIFIED_NODE20" scripts/ai-openai-connectivity.cjs --dry-run
+env -i "$VERIFIED_NODE20" --test scripts/ai-openai-connectivity.spec.cjs
 ```
 
-Both invocations default to the same synthetic provider response. They send zero network requests, read no credential or approval file, and leave no operation receipts. The adapter still performs its normal request checks, bounded response parsing, schema validation, and usage normalization. The CLI evaluates the exact approved-answer string separately.
+The no-argument invocation and `--dry-run` still simulate the original WorkPhelo `getting-started` fixture. The 709-byte envelope digest is `d9be2789618163b9cf888aadf2e2b124aab2a33933eb9a4cbf8e9e2a9097a8c5`. The CLI reports `SIMULATED`, zero network attempts, and separate HTTP, structured-output, and exact-answer results. It reads no approval file, host identity, credential, or operation receipt. The tests use synthetic evidence and injected transports.
 
-The fixture is the external catalog entry getting-started in workphelo-product-guidance-v1. Its question is “How do I get started with WorkPhelo?” Its fixed answer is “Sign in with your tenant account. Your administrator controls module access and permissions. Choose an enabled module from navigation; contact your administrator if access is unavailable.” No organization identifier, tenant record, employee record, or conversation content enters the envelope.
+## Fixed synthetic live diagnostic
 
-- Content SHA-256: 34d6446cce2f8c2cdc6e0070e5a60ed141dc3adb69545f1fe7f3ad2fc415c163
-- 709-byte serialized request SHA-256: d9be2789618163b9cf888aadf2e2b124aab2a33933eb9a4cbf8e9e2a9097a8c5
-- Fixed request: POST https://api.openai.com/v1/responses with gpt-6-luna, 128 maximum output tokens, store=false, no tools, no history, no streaming, and no background execution. The diagnostic uses an eight-second total deadline, an exact body digest, a 2 KiB request bound, and a 16 KiB response bound.
+The sole candidate for a paid call asks “What is the connectivity check response?” and expects “Connectivity check passed.” The CLI uses these compiled-in strings and accepts no caller-supplied prompt, model, endpoint, or fixture selection. The live path does not load the Product Guidance catalog. Phase 3 still governs external disclosure of Product Guidance, and the diagnostic grants no Product disclosure approval.
 
-HTTP success, valid structured output, and exact-answer acceptance are three separate fields. Evidence contains sanitized status, bounded request and response IDs when recognized, reported usage or explicit unknown, and a fixed error code. The dry run labels the evidence SIMULATED and reports zero network attempts. No output includes the bearer, request body, raw returned answer, stack trace, or billing estimate.
+- Purpose `workphelo-openai-synthetic-connectivity-once-v1`
+- Content SHA-256 `d0917dc676fb53bb4744021da137ee451cd56608b8773bd63f5bc81d9cb50c33`, over the UTF-8 JSON array of purpose, question, and answer
+- Exact 552-byte request SHA-256 `ab859f67ebee7d19ca0b3ba044e2da69d526970ae717e7da8221f0ef4a898932`
+- Fixed `POST https://api.openai.com/v1/responses` using `gpt-6-luna`, an eight-second deadline, a 128-token output cap, a 2 KiB request bound, and a 16 KiB response bound
+- Strict structured JSON output, `store:false`, no tools, history, streaming, background execution, tenant records, or employee records
 
-## Live mode is locked
+## Authorization and project evidence
 
-The checked-in live approval pin is unset. The --live flag, environment key, or a file alone cannot unlock it. Completing a dry run does not approve the fixture for external disclosure. Phase 3 remains the source of external Product approval, and the existing getting-started entry remains pending.
+The checked-in live pin is unset. No argument, artifact, or environment variable can unlock this checkout. A future separately reviewed build must pin the SHA-256 of the exact artifact bytes. The artifact must be a JSON object with exactly these fields.
 
-The intended authorization is for **one** host-local operation. A later, separately reviewed approval must pin the SHA-256 of the exact root-controlled, read-only /etc/workphelo-openai-connectivity/approval.json artifact. That artifact must contain purpose workphelo-openai-connectivity-once-v1, operationId, projectId, the fixed endpoint, model, both content digests, and a bounded notBeforeMs/expiresAtMs window of at most five minutes. The hash pin is a reviewed code value rather than a supplied CLI or environment option. The CLI permits no request-body, model, path, or endpoint arguments.
+| Field                                          | Required evidence or value                                                                                   |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `purpose`                                      | Fixed synthetic purpose above                                                                                |
+| `operationId`                                  | A unique ID assigned to this single call                                                                     |
+| `projectId`                                    | The approved OpenAI project ID used in the `OpenAI-Project` header                                           |
+| `endpoint`, `model`                            | The fixed Responses URL and model above                                                                      |
+| `contentSha256`, `envelopeSha256`              | The exact two synthetic digests above                                                                        |
+| `hostSha256`                                   | SHA-256 of the named Mac’s lowercased `IOPlatformUUID`, with no trailing newline                             |
+| `executionUid`                                 | The named non-root macOS operator’s numeric UID                                                              |
+| `credentialSha256`, `credentialAttestationRef` | SHA-256 of the exact dedicated key and an opaque reference to its independently verified private attestation |
+| `notBeforeMs`, `expiresAtMs`                   | Unix epoch milliseconds, defining a window of at most five minutes with an exclusive end                     |
 
-The intended credential is a dedicated, least-privilege project key injected into the process from an approved secret store as WORKPHELO_OPENAI_DIAGNOSTIC_API_KEY. The administrator should verify project identity, active billing, exact model and Structured Outputs entitlement, project data-handling and retention controls, and the effective token rates and spending limit. The key and project must match. No credential belongs in this runbook, the approval artifact, a command argument, or a test log.
+An independent reviewer must verify the operator, host, project, exact payload, limits, and private credential attestation before accepting the artifact and its pin. The credential attestation must identify the key as belonging to that project. A fingerprint only detects substitution of the reviewed credential. It cannot authenticate project ownership. The CLI verifies the pinned reference and digest locally. It does not fetch the attestation or verify its provenance online. Keep the artifact and credential fingerprint private. Never put the key in the artifact, code, arguments, or logs.
 
-After approval and credential verification, the worker must atomically create and fsync a claim in the fixed /var/lib/workphelo-openai-connectivity directory before opening a connection. The directory must already exist, be owned by the execution identity, and have mode 0700. Use a persistent directory and retain the claim after any failure. Concurrent or repeated attempts for the same operation ID are denied while the receipt survives. After first invocation, timeout, reset, invalid output, or a lost response can leave the result UNKNOWN. The receipt is never removed or used to authorize a retry. The transport takes one direct hostname-validated TLS connection, with redirects, retries, pooling, and address/model fallback disabled.
+The project administrator must verify entitlement for `gpt-6-luna` Responses and Structured Outputs, the actual project service tier, eligibility for the fixed endpoint, residency and retention settings, billing and spend controls, and a dedicated restricted key in the approved secret store. The CLI inherits the project service tier and has no provider-side input-token cap. Its 2,048-input-token limit validates reported usage after submission. Finance must verify current rates for the exact envelope, approve the USD ceiling, and name an independent reconciler. `store:false` alone does not establish Zero Data Retention.
 
-The receipt is a host-local safeguard. Host replacement, filesystem restore, deletion by an administrator, or rerouting the diagnostic to another host can remove its protection. It does not provide the production probe's coordinated runtime controls, durable financial hold, or independent cross-restore authority. Finance must settle unknown usage or cost independently of the diagnostic receipt.
+## One-call macOS procedure after separate authorization
 
-## Checklist for one later paid request
+The fixed paths use the standard macOS aliases from `/etc` and `/var` to `/private/etc` and `/private/var`. Operations verifies the hardware UUID hash and execution UID on the named host. The CLI checks Darwin and matching real and effective UIDs, reads the UUID via the fixed `/usr/sbin/ioreg` executable, and compares its digest and UID before reading the key. Use an isolated non-root operator and persistent local storage.
 
-1. Obtain genuine Phase 3 Product approval for the exact external disclosure. Independently approve the destination, fixed envelope, project, model, time window, one operation ID, and budget with Product, Security/Privacy, and Finance.
-2. Have the OpenAI project administrator verify the dedicated project, billing, model entitlement, data controls, and effective pricing. Provision the least-privilege Responses credential through the approved secret provider only after separate approval.
-3. Review and pin the exact approval artifact in a separately authorized change. Confirm a single isolated operator and host, the durable receipt directory, and no eligible previous claim.
-4. Run dry checks first. After the separate written go-ahead for one call, execute once. Retain the claim and sanitized outcome, revoke the scoped credential, and reconcile usage. Stop if any evidence is missing or uncertain. No automatic replacement or retry is authorized.
+With the reviewed artifact staged at the path named by `REVIEWED_APPROVAL_JSON`, these are first-setup commands. If either directory exists, inspect it and preserve existing claims.
+
+```sh
+sudo /bin/mkdir -m 0755 /private/etc/workphelo-openai-connectivity
+sudo /usr/bin/install -o root -g wheel -m 0444 \
+  "$REVIEWED_APPROVAL_JSON" /private/etc/workphelo-openai-connectivity/approval.json
+sudo /bin/mkdir -m 0700 /private/var/lib/workphelo-openai-connectivity
+sudo /usr/sbin/chown "$(/usr/bin/id -u):$(/usr/bin/id -g)" \
+  /private/var/lib/workphelo-openai-connectivity
+sudo /usr/bin/shasum -a 256 /private/etc/workphelo-openai-connectivity/approval.json
+```
+
+Compare the file hash with the independently reviewed pin. Verify that the operation has no existing claim and the clock is correct. After separate written execution authorization, have the approved secret-store launcher inject the project key into the child environment as `WORKPHELO_OPENAI_DIAGNOSTIC_API_KEY`. As the named non-root operator, run exactly once within the reviewed validity window.
+
+```sh
+"$VERIFIED_NODE20" "$REVIEWED_CHECKOUT/scripts/ai-openai-connectivity.cjs" --live
+```
+
+The CLI creates and syncs the exclusive operation claim before connecting. It rechecks the deadline and approved bytes before transport. Requests use one hostname-validated TLS connection with redirects, pooling, retry, and fallback disabled. A timeout, reset, invalid response, or lost acknowledgement can leave `UNKNOWN`, with usage and cost unknown. Keep the claim and available sanitized evidence, revoke the credential, and have Finance reconcile the project, execution window, and request or response IDs if available. No result authorizes a second attempt.
+
+The claim blocks another invocation only while it survives on the same host. Host or filesystem restore, administrator deletion, and moving the operation to another host are outside the receipt guarantee. The hardware hash identifies the configured Mac and provides no hardware-backed attestation against a privileged host operator. The artifact has no online revocation check, and expiry cannot retract bytes already submitted.
