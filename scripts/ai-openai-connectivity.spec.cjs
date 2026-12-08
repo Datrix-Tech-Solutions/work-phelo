@@ -11,21 +11,20 @@ const { Readable } = require('node:stream');
 const { test } = require('node:test');
 const { runDiagnostic, requestOnce } = require('./ai-openai-connectivity.cjs');
 const adapter = require('../apps/ai-service/dist/inference/openai-responses.adapter.js');
-const {
-  PRODUCT_GUIDANCE_CATALOG: catalog,
-} = require('../apps/ai-service/dist/inference/demo-guidance.js');
-const {
-  EXTERNAL_GUIDANCE_PURPOSE: purpose,
-} = require('../apps/ai-service/dist/inference/product-guidance-approvals.js');
-
 const endpoint = adapter.OPENAI_RESPONSES_ENDPOINT;
 const model = adapter.OPENAI_RESPONSES_MODEL;
-const input = catalog.entries.find((entry) => entry.id === 'getting-started');
+const purpose = 'workphelo-openai-synthetic-connectivity-once-v1';
+const input = {
+  question: 'What is the connectivity check response?',
+  answer: 'Connectivity check passed.',
+};
 const body = adapter.serializeOpenAiResponsesBody(input, 128);
-const contentSha256 = '34d6446cce2f8c2cdc6e0070e5a60ed141dc3adb69545f1fe7f3ad2fc415c163';
+const contentSha256 = 'd0917dc676fb53bb4744021da137ee451cd56608b8773bd63f5bc81d9cb50c33';
+const envelopeSha256 = 'ab859f67ebee7d19ca0b3ba044e2da69d526970ae717e7da8221f0ef4a898932';
 const sha = (value) => createHash('sha256').update(value).digest('hex');
 const fixtureKey = 'fixture-key-must-not-appear';
 const projectId = 'proj_fixture';
+const identity = { hostSha256: sha('fixture-mac'), executionUid: process.getuid() };
 
 function providerReply(answer = input.answer, additions = {}) {
   return Response.json(
@@ -55,13 +54,16 @@ function liveFixture(t, changes = {}) {
   const now = Date.now();
   const bytes = Buffer.from(
     JSON.stringify({
-      purpose: 'workphelo-openai-connectivity-once-v1',
+      purpose,
       operationId: 'fixture-one-operation',
       projectId,
       endpoint,
       model,
       contentSha256,
-      envelopeSha256: sha(body),
+      envelopeSha256,
+      ...identity,
+      credentialSha256: sha(fixtureKey),
+      credentialAttestationRef: 'fixture-private-attestation',
       notBeforeMs: now - 1000,
       expiresAtMs: now + 30_000,
       ...changes,
@@ -73,16 +75,8 @@ function liveFixture(t, changes = {}) {
     approvalPin: sha(bytes),
     readApproval: () => bytes,
     readCredential: () => fixtureKey,
-    adapter: {
-      ...adapter,
-      catalog,
-      purpose,
-      authorizeGuidance: () => ({
-        binding: { catalogVersion: catalog.version, entryId: input.id, purpose, contentSha256 },
-        input,
-        expiresAtMs: now + 30_000,
-      }),
-    },
+    readIdentity: () => identity,
+    adapter,
     transport: (project, url, init) => {
       calls++;
       assert.equal(project, projectId);
@@ -94,8 +88,26 @@ function liveFixture(t, changes = {}) {
       return Promise.resolve(providerReply());
     },
   };
-  return { directory, options, calls: () => calls };
+  return { bytes, directory, options, calls: () => calls };
 }
+
+test('the fixed synthetic fixture has the reviewed content and 552-byte Responses envelope', () => {
+  assert.equal(sha(JSON.stringify([purpose, input.question, input.answer])), contentSha256);
+  assert.equal(Buffer.byteLength(body), 552);
+  assert.equal(sha(body), envelopeSha256);
+  const payload = JSON.parse(body);
+  assert.deepEqual(JSON.parse(payload.input), input);
+  assert.equal(payload.model, model);
+  assert.equal(payload.store, false);
+  assert.equal(payload.max_output_tokens, 128);
+  assert.equal(payload.stream, false);
+  assert.equal(payload.background, false);
+  assert.deepEqual(payload.tools, []);
+  assert.equal(payload.tool_choice, 'none');
+  assert.equal(payload.text.format.strict, true);
+  assert.equal(payload.conversation, undefined);
+  assert.equal(payload.previous_response_id, undefined);
+});
 
 test('default CLI dry run exercises the merged adapter without touching network or receipts', async () => {
   const evidence = await runDiagnostic('dry-run', {
@@ -104,6 +116,9 @@ test('default CLI dry run exercises the merged adapter without touching network 
     },
     readApproval() {
       assert.fail('dry-run read approval');
+    },
+    readIdentity() {
+      assert.fail('dry-run read execution identity');
     },
     transport() {
       assert.fail('dry-run dialed');
@@ -118,6 +133,10 @@ test('default CLI dry run exercises the merged adapter without touching network 
   assert.equal(evidence.structuredOutputAccepted, true);
   assert.equal(evidence.exactAnswerAccepted, true);
   assert.equal(evidence.requestBytes, 709);
+  assert.equal(
+    evidence.envelopeSha256,
+    'd9be2789618163b9cf888aadf2e2b124aab2a33933eb9a4cbf8e9e2a9097a8c5',
+  );
   assert.equal(evidence.responseId, 'resp_phase9c_fixture');
   assert.deepEqual(evidence.usage, { status: 'unknown' });
   const child = spawnSync(process.execPath, [path.join(__dirname, 'ai-openai-connectivity.cjs')], {
@@ -156,49 +175,96 @@ test('CLI live mode remains locked with or without an environment key and reject
   }
 });
 
-test('untrusted approvals, pending disclosure, missing credentials and altered routes fail before any claim', async (t) => {
-  const f = liveFixture(t);
-  await assert.rejects(
-    runDiagnostic('live', {
-      ...f.options,
-      approvalPin: null,
-      readApproval() {
-        assert.fail('untrusted approval read');
+test('invalid authorization, project, fixture and identity fail before credential access or transport', async (t) => {
+  const fixture = liveFixture(t);
+  const wrongProject = { ...JSON.parse(fixture.bytes), projectId: 'proj_other' };
+  const cases = [
+    ['LIVE_AUTHORIZATION_UNAVAILABLE', { approvalPin: null }],
+    ['APPROVAL_INVALID', { readApproval: () => undefined }],
+    ['APPROVAL_INVALID', { readApproval: () => Buffer.from(JSON.stringify(wrongProject)) }],
+    [
+      'EXECUTION_IDENTITY_INVALID',
+      { readIdentity: () => ({ ...identity, hostSha256: sha('other-mac') }) },
+    ],
+    [
+      'EXECUTION_IDENTITY_INVALID',
+      { readIdentity: () => ({ ...identity, executionUid: identity.executionUid + 1 }) },
+    ],
+    [
+      'ENVELOPE_MISMATCH',
+      {
+        adapter: {
+          ...adapter,
+          serializeOpenAiResponsesBody: () => body.replace('passed.', 'failed.'),
+        },
       },
-    }),
-    /LIVE_AUTHORIZATION_UNAVAILABLE/,
+    ],
+    [
+      'ENVELOPE_MISMATCH',
+      { adapter: { ...adapter, serializeOpenAiResponsesBody: () => 'a'.repeat(2049) } },
+    ],
+    ['FIXTURE_MISMATCH', { adapter: { ...adapter, OPENAI_RESPONSES_MODEL: 'wrong' } }],
+  ];
+  for (const [code, overrides] of cases) {
+    await assert.rejects(
+      runDiagnostic('live', {
+        ...fixture.options,
+        ...overrides,
+        readCredential() {
+          assert.fail('credential was read before authorization');
+        },
+      }),
+      { message: code },
+    );
+  }
+  assert.equal(fixture.calls(), 0);
+  assert.deepEqual(fs.readdirSync(fixture.directory), []);
+});
+
+test('even pinned records reject stale, cross-purpose, malformed or changed bindings', async (t) => {
+  const changes = [
+    { expiresAtMs: Date.now() - 5 },
+    { expiresAtMs: Date.now() + 300_001 },
+    { projectId: 'other-project' },
+    { purpose: 'workphelo-openai-connectivity-once-v1' },
+    { endpoint: endpoint + '/unapproved' },
+    { model: 'wrong' },
+    { contentSha256: '0'.repeat(64) },
+    { envelopeSha256: '0'.repeat(64) },
+    { hostSha256: 'missing' },
+    { executionUid: 0 },
+    { credentialAttestationRef: undefined },
+    { credentialSha256: 'missing' },
+    { unexpectedField: true },
+  ];
+  for (const change of changes) {
+    const fixture = liveFixture(t, change);
+    await assert.rejects(
+      runDiagnostic('live', {
+        ...fixture.options,
+        readCredential() {
+          assert.fail('credential was read from an invalid record');
+        },
+      }),
+      { message: 'APPROVAL_INVALID' },
+    );
+    assert.equal(fixture.calls(), 0);
+    assert.deepEqual(fs.readdirSync(fixture.directory), []);
+  }
+});
+
+test('missing and substituted credentials fail without a claim or transport', async (t) => {
+  const fixture = liveFixture(t);
+  await assert.rejects(
+    runDiagnostic('live', { ...fixture.options, readCredential: () => undefined }),
+    { message: 'CREDENTIAL_REQUIRED' },
   );
   await assert.rejects(
-    runDiagnostic('live', { ...f.options, approvalPin: '0'.repeat(64) }),
-    /APPROVAL_INVALID/,
+    runDiagnostic('live', { ...fixture.options, readCredential: () => 'different-fixture-key' }),
+    { message: 'CREDENTIAL_MISMATCH' },
   );
-  await assert.rejects(
-    runDiagnostic('live', { ...f.options, readCredential: () => undefined }),
-    /CREDENTIAL_REQUIRED/,
-  );
-  await assert.rejects(
-    runDiagnostic('live', {
-      ...f.options,
-      adapter: { ...f.options.adapter, authorizeGuidance: () => undefined },
-    }),
-    /DISCLOSURE_NOT_APPROVED/,
-  );
-  const wrong = liveFixture(t, { endpoint: endpoint + '/unapproved' });
-  await assert.rejects(runDiagnostic('live', wrong.options), /APPROVAL_INVALID/);
-  const expired = liveFixture(t, { expiresAtMs: Date.now() - 5 });
-  await assert.rejects(runDiagnostic('live', expired.options), /APPROVAL_INVALID/);
-  const oversized = {
-    ...f.options,
-    adapter: { ...f.options.adapter, serializeOpenAiResponsesBody: () => 'a'.repeat(2049) },
-  };
-  await assert.rejects(runDiagnostic('live', oversized), /ENVELOPE_MISMATCH/);
-  const wrongModel = {
-    ...f.options,
-    adapter: { ...f.options.adapter, OPENAI_RESPONSES_MODEL: 'wrong' },
-  };
-  await assert.rejects(runDiagnostic('live', wrongModel), /FIXTURE_MISMATCH/);
-  assert.equal(f.calls() + wrong.calls() + expired.calls(), 0);
-  assert.deepEqual(fs.readdirSync(f.directory), []);
+  assert.equal(fixture.calls(), 0);
+  assert.deepEqual(fs.readdirSync(fixture.directory), []);
 });
 
 test('one synthetic authorized operation takes one receipt and calls the transport at most once', async (t) => {
@@ -214,6 +280,8 @@ test('one synthetic authorized operation takes one receipt and calls the transpo
   assert.equal(success.responseId, 'resp_fixture');
   assert.equal(success.requestId, 'req_fixture');
   assert.equal(success.networkAttempts, 1);
+  assert.equal(success.envelopeSha256, envelopeSha256);
+  assert.equal(success.requestBytes, 552);
   assert.equal(success.submission, 'RESPONSE_RECEIVED');
   assert.equal(success.httpSuccess, true);
   assert.equal(success.structuredOutputAccepted, true);
@@ -276,22 +344,34 @@ test('the adapter deadline aborts a hanging request and the host claim stays con
   assert.equal(result.networkAttempts, 1);
   assert.equal(attempts, 1);
   assert.equal(fs.readdirSync(f.directory).length, 2);
+  await assert.rejects(runDiagnostic('live', f.options), /APPROVAL_INVALID/);
+  assert.equal(attempts, 1);
 });
 
-test('HTTP receipt, schema validation and exact acceptance are independent outcomes', async () => {
-  const wrong = await runDiagnostic('dry-run', {
-    simulate: () => providerReply('A different answer.'),
+test('HTTP receipt, schema validation and exact acceptance are independent outcomes', async (t) => {
+  const fixture = liveFixture(t);
+  const wrong = await runDiagnostic('live', {
+    ...fixture.options,
+    transport: () => providerReply('A different answer.'),
   });
   assert.equal(wrong.httpSuccess, true);
   assert.equal(wrong.structuredOutputAccepted, true);
   assert.equal(wrong.exactAnswerAccepted, false);
-  const malformed = await runDiagnostic('dry-run', {
-    simulate: () => providerReply(undefined, { output: [] }),
+  const malformedFixture = liveFixture(t);
+  const malformed = await runDiagnostic('live', {
+    ...malformedFixture.options,
+    transport: () => providerReply(undefined, { output: [] }),
   });
   assert.equal(malformed.httpSuccess, true);
   assert.equal(malformed.structuredOutputAccepted, false);
   assert.equal(malformed.exactAnswerAccepted, false);
   assert.equal(malformed.error, 'INVALID_RESPONSE');
+  assert.equal(malformed.submission, 'UNKNOWN');
+  assert.deepEqual(malformed.usage, { status: 'unknown' });
+  await assert.rejects(
+    runDiagnostic('live', malformedFixture.options),
+    /OPERATION_ALREADY_CONSUMED/,
+  );
 });
 
 test('native transport rejects alternate destinations and writes one fixed request without following redirects', async () => {
@@ -310,7 +390,7 @@ test('native transport rejects alternate destinations and writes one fixed reque
     assert.equal(options.autoSelectFamily, false);
     assert.equal(options.rejectUnauthorized, true);
     assert.equal(options.headers['OpenAI-Project'], projectId);
-    assert.equal(options.headers['Content-Length'], 709);
+    assert.equal(options.headers['Content-Length'], 552);
     assert.equal(options.headers.Connection, 'close');
     const request = new EventEmitter();
     request.end = (bytes) => {

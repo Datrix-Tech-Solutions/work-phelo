@@ -1,6 +1,7 @@
 'use strict';
 
-const { createHash } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+const { createHash, timingSafeEqual } = require('node:crypto');
 const fs = require('node:fs');
 const https = require('node:https');
 const path = require('node:path');
@@ -8,14 +9,22 @@ const { Readable } = require('node:stream');
 
 const endpoint = 'https://api.openai.com/v1/responses';
 const model = 'gpt-6-luna';
-const contentSha256 = '34d6446cce2f8c2cdc6e0070e5a60ed141dc3adb69545f1fe7f3ad2fc415c163';
-const envelopeSha256 = 'd9be2789618163b9cf888aadf2e2b124aab2a33933eb9a4cbf8e9e2a9097a8c5';
+const productContentSha256 = '34d6446cce2f8c2cdc6e0070e5a60ed141dc3adb69545f1fe7f3ad2fc415c163';
+const productEnvelopeSha256 = 'd9be2789618163b9cf888aadf2e2b124aab2a33933eb9a4cbf8e9e2a9097a8c5';
+const syntheticPurpose = 'workphelo-openai-synthetic-connectivity-once-v1';
+const syntheticInput = Object.freeze({
+  question: 'What is the connectivity check response?',
+  answer: 'Connectivity check passed.',
+});
+const syntheticContentSha256 = 'd0917dc676fb53bb4744021da137ee451cd56608b8773bd63f5bc81d9cb50c33';
+const syntheticEnvelopeSha256 = 'ab859f67ebee7d19ca0b3ba044e2da69d526970ae717e7da8221f0ef4a898932';
 const timeoutMs = 8_000;
 const maxOutputTokens = 128;
 const maxRequestBytes = 2_048;
 const maxResponseBytes = 16_384;
 const operationPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const projectPattern = /^proj_[A-Za-z0-9_-]{1,100}$/;
+const sha256Pattern = /^[a-f0-9]{64}$/;
 const credentialPattern = /^[!-~]{1,512}$/;
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
@@ -38,22 +47,36 @@ function requireCondition(condition, code) {
   if (!condition) throw new Refusal(code);
 }
 
-function loadMergedAdapter() {
+function loadMergedAdapter(live) {
   const base = '../apps/ai-service/dist/inference/';
   const adapter = require(base + 'openai-responses.adapter.js');
+  if (live) return adapter;
   const { PRODUCT_GUIDANCE_CATALOG: catalog } = require(base + 'demo-guidance.js');
   const { EXTERNAL_GUIDANCE_PURPOSE: purpose } = require(base + 'product-guidance-approvals.js');
-  const { authorizeGuidance } = require(base + 'approved-guidance-input.js');
-  return { ...adapter, catalog, purpose, authorizeGuidance };
+  return { ...adapter, catalog, purpose };
 }
 
-function fixedFixture(adapter) {
+function fixedFixture(adapter, live) {
+  requireCondition(
+    adapter.OPENAI_RESPONSES_ENDPOINT === endpoint && adapter.OPENAI_RESPONSES_MODEL === model,
+    'FIXTURE_MISMATCH',
+  );
+  if (live) {
+    const { question, answer } = syntheticInput;
+    requireCondition(
+      sha256(JSON.stringify([syntheticPurpose, question, answer])) === syntheticContentSha256,
+      'FIXTURE_MISMATCH',
+    );
+    return serializeFixture(adapter, syntheticInput, syntheticEnvelopeSha256, 552);
+  }
+
+  return productDryRunFixture(adapter);
+}
+
+function productDryRunFixture(adapter) {
   const { catalog, purpose } = adapter;
   requireCondition(
-    adapter.OPENAI_RESPONSES_ENDPOINT === endpoint &&
-      adapter.OPENAI_RESPONSES_MODEL === model &&
-      catalog.version === 'workphelo-product-guidance-v1' &&
-      purpose === 'external-product-guidance',
+    catalog.version === 'workphelo-product-guidance-v1' && purpose === 'external-product-guidance',
     'FIXTURE_MISMATCH',
   );
   const entries = catalog.entries.filter(({ id }) => id === 'getting-started');
@@ -69,20 +92,26 @@ function fixedFixture(adapter) {
         answer,
         purpose,
       ]),
-    ) === contentSha256,
+    ) === productContentSha256,
     'FIXTURE_MISMATCH',
   );
-  const input = Object.freeze({ question, answer });
-  const body = adapter.serializeOpenAiResponsesBody(input, maxOutputTokens);
-  requireCondition(
-    Buffer.byteLength(body) <= maxRequestBytes && sha256(body) === envelopeSha256,
-    'ENVELOPE_MISMATCH',
-  );
-  return { id, input, body };
+  return serializeFixture(adapter, Object.freeze({ question, answer }), productEnvelopeSha256, 709);
 }
 
-function validApprovalPin(pin) {
-  return typeof pin === 'string' && /^[a-f0-9]{64}$/.test(pin);
+function serializeFixture(adapter, input, envelopeSha256, expectedBytes) {
+  const body = adapter.serializeOpenAiResponsesBody(input, maxOutputTokens);
+  requireCondition(
+    typeof body === 'string' &&
+      Buffer.byteLength(body) === expectedBytes &&
+      expectedBytes <= maxRequestBytes &&
+      sha256(body) === envelopeSha256,
+    'ENVELOPE_MISMATCH',
+  );
+  return { input, body, envelopeSha256 };
+}
+
+function isSha256(value) {
+  return typeof value === 'string' && sha256Pattern.test(value);
 }
 
 function reviewedApproval(bytes, pin, now) {
@@ -90,7 +119,12 @@ function reviewedApproval(bytes, pin, now) {
     Buffer.isBuffer(bytes) && bytes.length <= 4096 && sha256(bytes) === pin,
     'APPROVAL_INVALID',
   );
-  const approval = JSON.parse(bytes);
+  let approval;
+  try {
+    approval = JSON.parse(bytes);
+  } catch {
+    throw new Refusal('APPROVAL_INVALID');
+  }
   const keys = [
     'purpose',
     'operationId',
@@ -99,6 +133,10 @@ function reviewedApproval(bytes, pin, now) {
     'model',
     'contentSha256',
     'envelopeSha256',
+    'hostSha256',
+    'executionUid',
+    'credentialSha256',
+    'credentialAttestationRef',
     'notBeforeMs',
     'expiresAtMs',
   ];
@@ -107,15 +145,21 @@ function reviewedApproval(bytes, pin, now) {
       Object.getPrototypeOf(approval) === Object.prototype &&
       Object.keys(approval).length === keys.length &&
       keys.every((key) => Object.hasOwn(approval, key)) &&
-      approval.purpose === 'workphelo-openai-connectivity-once-v1' &&
+      approval.purpose === syntheticPurpose &&
       typeof approval.operationId === 'string' &&
       operationPattern.test(approval.operationId) &&
       typeof approval.projectId === 'string' &&
       projectPattern.test(approval.projectId) &&
       approval.endpoint === endpoint &&
       approval.model === model &&
-      approval.contentSha256 === contentSha256 &&
-      approval.envelopeSha256 === envelopeSha256 &&
+      approval.contentSha256 === syntheticContentSha256 &&
+      approval.envelopeSha256 === syntheticEnvelopeSha256 &&
+      isSha256(approval.hostSha256) &&
+      Number.isSafeInteger(approval.executionUid) &&
+      approval.executionUid > 0 &&
+      isSha256(approval.credentialSha256) &&
+      typeof approval.credentialAttestationRef === 'string' &&
+      /^[!-~]{1,256}$/.test(approval.credentialAttestationRef) &&
       [approval.notBeforeMs, approval.expiresAtMs].every(Number.isSafeInteger) &&
       approval.notBeforeMs <= now &&
       now < approval.expiresAtMs &&
@@ -125,20 +169,29 @@ function reviewedApproval(bytes, pin, now) {
   return Object.freeze(approval);
 }
 
-function verifyDisclosure(adapter, fixture, now) {
-  const approved = adapter.authorizeGuidance(fixture.input.question, now);
+function readMacIdentity() {
   requireCondition(
-    approved?.binding?.catalogVersion === adapter.catalog.version &&
-      approved.binding.entryId === fixture.id &&
-      approved.binding.purpose === adapter.purpose &&
-      approved.binding.contentSha256 === contentSha256 &&
-      approved.input?.question === fixture.input.question &&
-      approved.input?.answer === fixture.input.answer &&
-      Number.isSafeInteger(approved.expiresAtMs) &&
-      approved.expiresAtMs > now,
-    'DISCLOSURE_NOT_APPROVED',
+    process.platform === 'darwin' && process.getuid() === process.geteuid(),
+    'EXECUTION_IDENTITY_INVALID',
   );
-  return approved.expiresAtMs;
+  let output;
+  try {
+    output = execFileSync('/usr/sbin/ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], {
+      encoding: 'utf8',
+      env: {},
+      timeout: 500,
+      maxBuffer: 64 * 1024,
+    });
+  } catch {
+    throw new Refusal('EXECUTION_IDENTITY_INVALID');
+  }
+  const matches = [
+    ...output.matchAll(
+      /^[ \t]*"IOPlatformUUID" = "([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})"[ \t]*$/gim,
+    ),
+  ];
+  requireCondition(matches.length === 1, 'EXECUTION_IDENTITY_INVALID');
+  return { hostSha256: sha256(matches[0][1].toLowerCase()), executionUid: process.getuid() };
 }
 
 function simulatedResponse(answer) {
@@ -187,7 +240,7 @@ function writeExclusive(directory, name, record) {
 function attemptName(directory, approval) {
   const stat = fs.lstatSync(directory);
   requireCondition(
-    stat.isDirectory() && stat.uid === process.getuid() && (stat.mode & 0o777) === 0o700,
+    stat.isDirectory() && stat.uid === approval.executionUid && (stat.mode & 0o777) === 0o700,
     'RECEIPT_DIRECTORY_UNSAFE',
   );
   const name = sha256(approval.operationId);
@@ -195,7 +248,7 @@ function attemptName(directory, approval) {
     writeExclusive(directory, name + '.claim.json', {
       operationId: approval.operationId,
       projectId: approval.projectId,
-      envelopeSha256,
+      envelopeSha256: approval.envelopeSha256,
       claimedAt: new Date().toISOString(),
     });
   } catch (error) {
@@ -212,7 +265,7 @@ function requestOnce(projectId, url, init, send) {
       init.method === 'POST' &&
       init.redirect === 'error' &&
       typeof init.body === 'string' &&
-      sha256(init.body) === envelopeSha256 &&
+      sha256(init.body) === syntheticEnvelopeSha256 &&
       Buffer.byteLength(init.body) <= maxRequestBytes &&
       projectPattern.test(projectId) &&
       init.signal &&
@@ -281,22 +334,37 @@ async function runDiagnostic(mode, options = {}) {
   requireCondition(mode === 'dry-run' || mode === 'live', 'UNSUPPORTED_ARGUMENTS');
   const live = mode === 'live';
   const startedAt = Date.now();
-  if (live)
-    requireCondition(validApprovalPin(options.approvalPin), 'LIVE_AUTHORIZATION_UNAVAILABLE');
+  if (live) requireCondition(isSha256(options.approvalPin), 'LIVE_AUTHORIZATION_UNAVAILABLE');
   const approval = live
     ? reviewedApproval(options.readApproval?.(), options.approvalPin, startedAt)
     : undefined;
-  const adapter = options.adapter ?? loadMergedAdapter();
-  const fixture = fixedFixture(adapter);
+  const adapter = options.adapter ?? loadMergedAdapter(live);
+  const fixture = fixedFixture(adapter, live);
+  const deadlineAtMs = Math.min(startedAt + timeoutMs, approval?.expiresAtMs ?? Infinity);
+  if (live) {
+    const identity = options.readIdentity?.();
+    requireCondition(
+      identity?.hostSha256 === approval.hostSha256 &&
+        identity.executionUid === approval.executionUid,
+      'EXECUTION_IDENTITY_INVALID',
+    );
+    requireCondition(typeof options.transport === 'function', 'TRANSPORT_DENIED');
+    requireCondition(Date.now() < deadlineAtMs, 'APPROVAL_INVALID');
+  }
+
   const key = live ? options.readCredential?.() : 'phase9c-fixture-marker';
   requireCondition(typeof key === 'string' && credentialPattern.test(key), 'CREDENTIAL_REQUIRED');
-  const disclosureExpires = live ? verifyDisclosure(adapter, fixture, startedAt) : Infinity;
-  const deadlineAtMs = Math.min(
-    startedAt + timeoutMs,
-    approval?.expiresAtMs ?? Infinity,
-    disclosureExpires,
-  );
-  if (live) requireCondition(typeof options.transport === 'function', 'TRANSPORT_DENIED');
+  // The private attestation ties this fingerprint to the approved project. The digest alone
+  // cannot establish where OpenAI issued the key.
+  if (live)
+    requireCondition(
+      timingSafeEqual(
+        Buffer.from(sha256(key), 'hex'),
+        Buffer.from(approval.credentialSha256, 'hex'),
+      ),
+      'CREDENTIAL_MISMATCH',
+    );
+
   const directory = options.receiptDirectory ?? receiptDirectory;
   const receipt = live ? attemptName(directory, approval) : undefined;
 
@@ -307,16 +375,24 @@ async function runDiagnostic(mode, options = {}) {
     {
       apiKey: key,
       approvedInput: fixture.input,
-      approvedEnvelopeSha256: envelopeSha256,
+      approvedEnvelopeSha256: fixture.envelopeSha256,
       maxOutputTokens,
       maxInputTokens: 2_048,
       maxRequestBytes,
       maxResponseBytes,
       recordIdentifiers(value) {
         const { responseId, requestId } = value;
-        if (typeof responseId === 'string' && /^resp_[A-Za-z0-9_-]{1,120}$/.test(responseId))
+        if (
+          typeof responseId === 'string' &&
+          /^resp_[A-Za-z0-9_-]{1,120}$/.test(responseId) &&
+          !responseId.includes(key)
+        )
           ids.responseId = responseId;
-        if (typeof requestId === 'string' && /^req_[A-Za-z0-9_-]{1,120}$/.test(requestId))
+        if (
+          typeof requestId === 'string' &&
+          /^req_[A-Za-z0-9_-]{1,120}$/.test(requestId) &&
+          !requestId.includes(key)
+        )
           ids.requestId = requestId;
       },
     },
@@ -335,7 +411,6 @@ async function runDiagnostic(mode, options = {}) {
       if (live) {
         const now = Date.now();
         requireCondition(now >= approval.notBeforeMs && now < deadlineAtMs, 'APPROVAL_INVALID');
-        verifyDisclosure(adapter, fixture, now);
       }
       invoked = true;
       const response = live
@@ -363,7 +438,7 @@ async function runDiagnostic(mode, options = {}) {
     mode,
     model,
     endpoint,
-    envelopeSha256,
+    envelopeSha256: fixture.envelopeSha256,
     requestBytes: Buffer.byteLength(fixture.body),
     ...(approval ? { operationId: approval.operationId } : {}),
     networkAttempts: live && invoked ? 1 : 0,
@@ -427,6 +502,7 @@ async function main() {
         fs.closeSync(fd);
       }
     },
+    readIdentity: readMacIdentity,
     readCredential: () => process.env.WORKPHELO_OPENAI_DIAGNOSTIC_API_KEY,
     transport: (projectId, url, init) => requestOnce(projectId, url, init, https.request),
   });
