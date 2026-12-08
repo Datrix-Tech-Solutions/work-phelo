@@ -137,13 +137,11 @@ export class AuthorizedConversationOperations {
   }
   append(grant: ConversationGrant<'append'>, content: string, idempotencyKey: string) {
     const state = this.require(grant, 'append');
+    const argumentsForTurn = [state.owner, state.conversationId!, content, idempotencyKey] as const;
     return this.permits.run(state.owner, () =>
-      this.operations.appendUserMessage(
-        state.owner,
-        state.conversationId!,
-        content,
-        idempotencyKey,
-      ),
+      requireConsumedAiRequest(state.proof).livePilotIntent === true
+        ? this.operations.appendUserMessage(...argumentsForTurn, grant)
+        : this.operations.appendUserMessage(...argumentsForTurn),
     );
   }
   delete(grant: ConversationGrant<'delete'>) {

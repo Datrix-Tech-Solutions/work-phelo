@@ -102,7 +102,10 @@ const schemas: Record<string, SchemaObject> = {
   AiEligibility: object(
     {
       eligible: { type: 'boolean', enum: [true] },
-      inferenceAvailable: { type: 'boolean', enum: [false] },
+      inferenceAvailable: { type: 'boolean' },
+      livePilot: object({
+        questions: { type: 'array', maxItems: 4, items: { type: 'string' } },
+      }),
       demo: ref('AiDemoConfiguration'),
     },
     ['eligible', 'inferenceAvailable'],
@@ -159,9 +162,9 @@ const schemas: Record<string, SchemaObject> = {
   }),
   AiMessageRole: {
     type: 'string',
-    enum: ['USER', 'DEMO_ASSISTANT'],
+    enum: ['USER', 'DEMO_ASSISTANT', 'ASSISTANT'],
     description:
-      'DEMO_ASSISTANT means scripted output, never real LLM inference.',
+      'DEMO_ASSISTANT denotes scripted output. ASSISTANT denotes a persisted DEV pilot provider response.',
   },
   AiUserMessageMetadata: object(userProperties),
   AiMessage: object({
@@ -385,7 +388,7 @@ export function addAiOpenApi(document: OpenAPIObject): void {
     get: operation(
       'aiEligibility',
       'Get AI eligibility and optional demo catalog',
-      'Returns inferenceAvailable=false even for the scripted demo. Optional demo.configured describes configuration, NOT Redis/database readiness. When absent, hide demo chat. Existing generic Gateway errors may omit code/requestId. This endpoint does not consume conversation admission/proofs.',
+      'Returns inferenceAvailable=true only for an authorized DEV pilot principal with approved questions. Optional demo.configured describes the separate scripted demo. Existing generic Gateway errors may omit code/requestId. This endpoint does not consume conversation admission/proofs.',
       [],
       {
         '200': success(
@@ -489,7 +492,7 @@ export function addAiOpenApi(document: OpenAPIObject): void {
       ...operation(
         'aiAppendMessage',
         'Append a message and receive a scripted demo reply when enabled',
-        'Both modes screen new submissions against the exact catalog questions. Committed retries use their original content and return the stored result. Isolated demo mode stores an encrypted USER/DEMO_ASSISTANT pair and one receipt atomically; quotas count both rows. With demo mode off, a new append returns USER metadata without a reply. Do not represent that as chat or silently fall back. Mode disagreement is 503 before AI nonce/business writes. Browser submits only content, never mode, role, tenant or proof fields. No query parameters. Responses are no-store.',
+        'Both modes screen new submissions against the exact catalog questions. Committed retries use their original content and return the stored result. Isolated demo mode stores an encrypted USER/DEMO_ASSISTANT pair and one receipt atomically; quotas count both rows. With scripted demo mode off, append returns USER metadata. A successful live DEV pilot turn is available through conversation detail as an encrypted-at-rest ASSISTANT message. Do not represent that as chat or silently fall back. Mode disagreement is 503 before AI nonce/business writes. Browser submits only content, never mode, role, tenant or proof fields. No query parameters. Responses are no-store.',
         [id, idempotency, origin],
         {
           '201': {

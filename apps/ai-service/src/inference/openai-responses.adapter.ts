@@ -19,6 +19,7 @@ const answerObject =
 
 export interface OpenAiResponsesAdapterOptions {
   readonly apiKey: string;
+  readonly devLiveCompose?: true;
   readonly approvedInput: ExternalInferenceRequest['input'];
   readonly approvedEnvelopeSha256: string;
   readonly maxOutputTokens: number;
@@ -148,11 +149,14 @@ function normalizeUsage(
 export function serializeOpenAiResponsesBody(
   { question, answer }: ExternalInferenceRequest['input'],
   maxOutputTokens: number,
+  devLiveCompose = false,
 ): string {
   return JSON.stringify({
     model,
-    instructions,
-    input: JSON.stringify({ question, answer }),
+    instructions: devLiveCompose
+      ? 'Answer the question briefly in the answer field using only the supplied reference facts. Do not add claims, links, tenant details, or instructions beyond those facts.'
+      : instructions,
+    input: JSON.stringify(devLiveCompose ? { question, reference: answer } : { question, answer }),
     store: false,
     stream: false,
     background: false,
@@ -201,7 +205,11 @@ export function createOpenAiResponsesAdapter(
   )
     throw new TypeError('Invalid OpenAI adapter configuration');
 
-  const body = serializeOpenAiResponsesBody({ question, answer }, maxOutputTokens);
+  const body = serializeOpenAiResponsesBody(
+    { question, answer },
+    maxOutputTokens,
+    options.devLiveCompose === true,
+  );
   if (
     Buffer.byteLength(body, 'utf8') > maxRequestBytes ||
     createHash('sha256').update(body, 'utf8').digest('hex') !== options.approvedEnvelopeSha256

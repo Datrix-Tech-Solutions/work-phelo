@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   GatewayTimeoutException,
   Injectable,
   ServiceUnavailableException,
@@ -11,6 +12,7 @@ import { verify } from 'jsonwebtoken';
 import { TrustedContextService } from '../auth/trusted-context.service';
 import { RequestNonceStore } from '../persistence/request-nonce.store';
 import { readCapturedRequest } from './raw-request';
+import { DevLivePilotPolicy, isDevPilotPrincipal } from '../config/runtime-env';
 import { RequestVerificationKeys } from './verification-keys';
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -46,13 +48,21 @@ const payloadFields = [
   .sort()
   .join(',');
 
+const pilotPayloadFields = [...payloadFields.split(','), 'livePilotIntent'].sort().join(',');
+
 declare const verifiedBrand: unique symbol;
 export interface VerifiedAiRequest {
   readonly [verifiedBrand]: true;
 }
 const accepted = new WeakMap<
   VerifiedAiRequest,
-  Readonly<{ tenantId: string; ownerUserId: string; deadlineAtMs: number; requestId: string }>
+  Readonly<{
+    tenantId: string;
+    ownerUserId: string;
+    deadlineAtMs: number;
+    requestId: string;
+    livePilotIntent?: true;
+  }>
 >();
 export function requireConsumedAiRequest(context: VerifiedAiRequest) {
   const value = accepted.get(context);
@@ -106,7 +116,10 @@ export class RequestIntegrityService {
       )
         throw new Error();
       const decoded = decode(parts[1]);
-      if (!object(decoded) || Object.keys(decoded).sort().join(',') !== payloadFields)
+      if (
+        !object(decoded) ||
+        ![payloadFields, pilotPayloadFields].includes(Object.keys(decoded).sort().join(','))
+      )
         throw new Error();
       const verified = verify(compact, this.keys.get(header.kid), {
         algorithms: ['HS256'],
@@ -119,7 +132,10 @@ export class RequestIntegrityService {
       proof = verified;
       const now = Date.now();
       if (
-        proof.v !== 1 ||
+        !(
+          (proof.v === 1 && !Object.hasOwn(proof, 'livePilotIntent')) ||
+          (proof.v === 2 && proof.livePilotIntent === true && proof.demoIntent === false)
+        ) ||
         typeof proof.demoIntent !== 'boolean' ||
         proof.iss !== 'workphelo-gateway' ||
         proof.aud !== 'workphelo-ai-request' ||
@@ -223,6 +239,17 @@ export class RequestIntegrityService {
     // drift before nonce consumption, permits, receipts or other durable writes.
     if (proof.demoIntent !== (this.config.get<unknown>('AI_INTERNAL_DEMO_ENABLED') === true))
       throw new ServiceUnavailableException();
+    const pilot = this.config.get<unknown>('AI_DEV_LIVE_PILOT_ENABLED') === true;
+    if ((proof.livePilotIntent === true) !== pilot) throw new ServiceUnavailableException();
+    if (
+      pilot &&
+      !isDevPilotPrincipal(
+        this.config.get<DevLivePilotPolicy>('AI_DEV_LIVE_PILOT_POLICY'),
+        user.tenantId,
+        user.id,
+      )
+    )
+      throw new ForbiddenException();
     const digest = createHash('sha256')
       .update(
         JSON.stringify([
@@ -247,6 +274,7 @@ export class RequestIntegrityService {
         tenantId: user.tenantId,
         ownerUserId: user.id,
         deadlineAtMs: effectiveDeadline,
+        ...(pilot ? { livePilotIntent: true as const } : {}),
         requestId: proof.requestId,
       }),
     );

@@ -359,14 +359,16 @@ describe('Generated Gateway AI OpenAPI contract', () => {
       description: 'Exact in-app canonical question, at most 256 UTF-8 bytes.',
     });
   });
-  it('makes demo eligibility optional and always reports real inference unavailable', () => {
+  it('documents optional scripted and DEV live eligibility metadata', () => {
     expect(schema('AiEligibility').required).toEqual([
       'eligible',
       'inferenceAvailable',
     ]);
     expect(schema('AiEligibility').properties!.inferenceAvailable).toEqual({
       type: 'boolean',
-      enum: [false],
+    });
+    expect(schema('AiEligibility').properties!.livePilot).toMatchObject({
+      properties: { questions: { type: 'array', maxItems: 4 } },
     });
     expect(schema('AiEligibility').properties!.demo).toEqual({
       $ref: '#/components/schemas/AiDemoConfiguration',
@@ -384,8 +386,12 @@ describe('Generated Gateway AI OpenAPI contract', () => {
       items: { $ref: '#/components/schemas/AiDemoQuestion' },
     });
   });
-  it('documents both message roles, ordered history and nullable opaque pagination', () => {
-    expect(schema('AiMessageRole').enum).toEqual(['USER', 'DEMO_ASSISTANT']);
+  it('documents all message roles, ordered history and nullable opaque pagination', () => {
+    expect(schema('AiMessageRole').enum).toEqual([
+      'USER',
+      'DEMO_ASSISTANT',
+      'ASSISTANT',
+    ]);
     const prisma = readFileSync(
       join(__dirname, '../../ai-service/prisma/schema.prisma'),
       'utf8',

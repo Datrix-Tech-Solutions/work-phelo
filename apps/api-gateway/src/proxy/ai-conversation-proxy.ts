@@ -9,6 +9,7 @@ import {
   buildAiForwardingDescriptor,
   openSignedAiRequest,
   parseAiSigningConfig,
+  devLivePilotEnabled,
   selectAiAccessCredential,
   validateAiConversationTarget,
 } from './ai-request-integrity';
@@ -82,7 +83,9 @@ function message(value: unknown, content: boolean): boolean {
     Number.isInteger(value.sequence) &&
     Number(value.sequence) > 0 &&
     Number(value.sequence) <= 2147483647 &&
-    (value.role === 'USER' || value.role === 'DEMO_ASSISTANT') &&
+    (value.role === 'USER' ||
+      value.role === 'DEMO_ASSISTANT' ||
+      (devLivePilotEnabled() && value.role === 'ASSISTANT')) &&
     date(value.createdAt) &&
     (!content ||
       (typeof value.content === 'string' &&
@@ -186,6 +189,11 @@ export async function forwardAiConversation(
   try {
     validateAiConversationTarget(req.method, req.originalUrl);
     const config = parseAiSigningConfig(process.env);
+    if (
+      process.env.AI_DEV_LIVE_PILOT_ENABLED === 'true' &&
+      !devLivePilotEnabled()
+    )
+      throw new AiRequestIntegrityError(503);
     if (!config.enabled || !serviceOrigin)
       throw new AiRequestIntegrityError(503);
     if (process.env.AI_INTERNAL_DEMO_ENABLED === 'true' && !demoEnabled())
@@ -214,6 +222,7 @@ export async function forwardAiConversation(
     );
     const descriptor = buildAiForwardingDescriptor({
       demoIntent: demoEnabled(),
+      livePilotIntent: devLivePilotEnabled(),
       method: req.method,
       externalTarget: req.originalUrl,
       headers: req.headers,
