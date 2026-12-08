@@ -104,6 +104,22 @@ describe('Retention policy, scheduling and safe failures (unit fixtures)', () =>
       }),
     ).toMatchObject({ AI_MESSAGE_ENCRYPTION_ENABLED: false, AI_MESSAGE_OPERATIONS_ENABLED: false });
   });
+  it('allows the production-mode scheduler only in explicit DEV live mode', async () => {
+    const flags = {
+      NODE_ENV: 'production',
+      AI_RETENTION_CLEANUP_ENABLED: true,
+      AI_RETENTION_SCHEDULER_ENABLED: true,
+      AI_PERSISTENCE_ENABLED: true,
+      AI_DEV_LIVE_PILOT_ENABLED: true,
+    };
+    const db = {} as AiDatabaseService;
+    expect(() =>
+      new RetentionCleanupService(db, config({ ...flags, DEPLOY_ENV: 'prod' })).onModuleInit(),
+    ).toThrow();
+    const cleanup = new RetentionCleanupService(db, config({ ...flags, DEPLOY_ENV: 'dev' }));
+    expect(() => cleanup.onModuleInit()).not.toThrow();
+    await cleanup.onModuleDestroy();
+  });
   it('starts only an explicitly enabled scheduler and stops it on module shutdown', async () => {
     jest.useFakeTimers();
     const cleanup = new RetentionCleanupService(

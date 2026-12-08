@@ -63,7 +63,9 @@ export class RetentionCleanupService implements OnModuleInit, OnModuleDestroy {
     if (
       this.config.get<unknown>('AI_RETENTION_CLEANUP_ENABLED') !== true ||
       this.config.get<unknown>('AI_PERSISTENCE_ENABLED') !== true ||
-      this.config.get<unknown>('NODE_ENV') === 'production'
+      (this.config.get<unknown>('NODE_ENV') === 'production' &&
+        (this.config.get<unknown>('DEPLOY_ENV') !== 'dev' ||
+          this.config.get<unknown>('AI_DEV_LIVE_PILOT_ENABLED') !== true))
     )
       throw new ConversationOperationError(503);
   }

@@ -87,6 +87,38 @@ describe('AI signing configuration and boundary validation (unit fixtures)', () 
       else process.env.NODE_ENV = previous;
     }
   });
+  it('issues only live v2 proofs in production mode on DEV with explicit opt-in', () => {
+    const original = process.env;
+    const live = {
+      ...env,
+      NODE_ENV: 'production',
+      DEPLOY_ENV: 'dev',
+      AI_DEV_LIVE_PILOT_ENABLED: 'true',
+    };
+    process.env = { ...original, ...live, AI_INTERNAL_DEMO_ENABLED: 'false' };
+    try {
+      const signer = new AiRequestIntegritySigner(
+        parseAiSigningConfig(process.env),
+      );
+      expect(() =>
+        signer.seal(
+          buildAiForwardingDescriptor(input({ livePilotIntent: true })),
+        ),
+      ).not.toThrow();
+      expect(() => signer.seal(buildAiForwardingDescriptor(input()))).toThrow();
+      expect(() =>
+        parseAiSigningConfig({ ...live, DEPLOY_ENV: 'prod' }),
+      ).toThrow();
+      process.env.DEPLOY_ENV = 'prod';
+      expect(() =>
+        signer.seal(
+          buildAiForwardingDescriptor(input({ livePilotIntent: true })),
+        ),
+      ).toThrow();
+    } finally {
+      process.env = original;
+    }
+  });
   it.each([
     { AI_REQUEST_SIGNING_ENABLED: 'TRUE' },
     { AI_REQUEST_SIGNING_ENABLED: true },

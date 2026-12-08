@@ -233,7 +233,28 @@ services:
       retries: 10
       start_period: 20s
 
-  # Eligibility only. No host port, database, broker or Redis dependency.
+  ai-admission-redis:
+    profiles: [ai-live]
+    image: ${DEV_AI_ADMISSION_REDIS_IMAGE:-redis:7-alpine}
+    restart: unless-stopped
+    networks: [ai-admission]
+    command:
+      [
+        redis-server,
+        --aclfile,
+        /run/secrets/ai-admission-acl,
+        --maxmemory,
+        64mb,
+        --maxmemory-policy,
+        noeviction,
+        --appendonly,
+        'yes',
+      ]
+    secrets: [ai-admission-acl]
+    volumes:
+      - ai_admission_data:/data
+
+  # Private AI service. Execution defaults off.
   ai-service:
     image: ${AI_SERVICE_IMAGE}
     restart: unless-stopped
@@ -261,6 +282,7 @@ services:
     restart: unless-stopped
     networks:
       - app-network
+      - ai-admission
     ports:
       - '127.0.0.1:4010:4000'
     env_file:
@@ -326,12 +348,20 @@ services:
       retries: 10
       start_period: 20s
 
+secrets:
+  ai-admission-acl:
+    file: ${DEV_AI_ADMISSION_REDIS_ACL_FILE:-/dev/null}
+
 networks:
+  ai-admission:
+    internal: true
   app-network:
     name: workphelo-dev-network
     driver: bridge
 
 volumes:
+  ai_admission_data:
+    name: workphelo-dev-ai-admission-data
   redis_data:
     name: workphelo-dev-redis-data
   rabbitmq_data:

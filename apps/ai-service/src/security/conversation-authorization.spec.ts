@@ -423,6 +423,21 @@ describe('Exact conversation handler authorization in the actual Nest pipeline',
     expect(h.repository.create).toHaveBeenCalledTimes(1);
     expect(h.operations.deleteOwned).not.toHaveBeenCalled();
   });
+  it('blocks production conversation authorization when the live flag is misconfigured outside DEV', async () => {
+    const production = await harness();
+    production.config.set('NODE_ENV', 'production');
+    production.config.set('DEPLOY_ENV', 'prod');
+    production.config.set('AI_DEV_LIVE_PILOT_ENABLED', true);
+    try {
+      await request(production.app.getHttpServer())
+        .post('/api/conversations')
+        .set(signed())
+        .expect(503);
+      expect(production.consume).not.toHaveBeenCalled();
+    } finally {
+      await production.app.close();
+    }
+  });
   it('an empty registry authorizes no fixture handlers even when enabled', async () => {
     const production = await harness(undefined, []);
     try {

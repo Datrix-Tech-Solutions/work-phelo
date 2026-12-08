@@ -40,8 +40,9 @@ export const apiConversations: AiConversationsClient = {
   remove: (id) => api.delete(`/ai/conversations/${id}`).then(() => undefined),
 };
 
-// The build-time DEV origin chooses the authenticated client. Backend eligibility authorizes use.
+// Use the authenticated client for hosted DEV and the local Compose upstream.
 export const aiConversations: AiConversationsClient =
-  process.env.NEXT_PUBLIC_API_URL === 'https://dev-api.workphelo.com/api/v1'
+  process.env.NEXT_PUBLIC_API_URL === 'https://dev-api.workphelo.com/api/v1' ||
+  process.env.NEXT_PUBLIC_API_URL === 'http://api-gateway:4000/api/v1'
     ? apiConversations
     : mockConversations;

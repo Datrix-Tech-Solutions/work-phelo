@@ -31,9 +31,10 @@ export function devLivePilotEnabled(
 ): boolean {
   return (
     env.DEPLOY_ENV === 'dev' &&
-    ['development', 'test'].includes(String(env.NODE_ENV)) &&
+    ['development', 'test', 'production'].includes(String(env.NODE_ENV)) &&
     env.AI_DEV_LIVE_PILOT_ENABLED === 'true' &&
-    env.AI_INTERNAL_DEMO_ENABLED !== 'true'
+    (env.AI_INTERNAL_DEMO_ENABLED === undefined ||
+      env.AI_INTERNAL_DEMO_ENABLED === 'false')
   );
 }
 
@@ -47,7 +48,9 @@ export function parseAiSigningConfig(
     return Object.freeze({ enabled: false });
   if (
     env.AI_REQUEST_SIGNING_ENABLED !== 'true' ||
-    !['test', 'development'].includes(String(env.NODE_ENV))
+    ((!['test', 'development'].includes(String(env.NODE_ENV)) ||
+      env.AI_DEV_LIVE_PILOT_ENABLED === 'true') &&
+      !devLivePilotEnabled(env))
   )
     throw new AiRequestIntegrityError(503);
   let material: Buffer | undefined;
@@ -456,11 +459,12 @@ export class AiRequestIntegritySigner {
   }
   seal(descriptor: AiForwardingDescriptor): SignedAiForwardingDescriptor {
     if (!this.config.enabled) throw new AiRequestIntegrityError(503);
-    if (process.env.NODE_ENV === 'production')
-      throw new AiRequestIntegrityError(503);
     const snapshot = descriptors.get(descriptor);
     if (!snapshot) throw new AiRequestIntegrityError();
     if (
+      ((process.env.NODE_ENV === 'production' ||
+        process.env.AI_DEV_LIVE_PILOT_ENABLED === 'true') &&
+        !snapshot.livePilotIntent) ||
       snapshot.livePilotIntent !== devLivePilotEnabled() ||
       (snapshot.livePilotIntent && snapshot.demoIntent)
     )
