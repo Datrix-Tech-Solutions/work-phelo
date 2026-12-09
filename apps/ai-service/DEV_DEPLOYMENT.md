@@ -298,3 +298,25 @@ existing ACL or volume state, and verifies the limits, admission ACL and epoch.
 It never starts the AI or Gateway service or accepts the OpenAI credential.
 Clear the bootstrap opt-in after the successful run. Continue database setup
 using the existing DEV activation instructions.
+
+### Shared PostgreSQL schema assessment
+
+The bootstrap inventory uses the running DEV Auth connection to query only
+PostgreSQL catalog metadata in a read-only transaction. It reports whether the
+shared database has an `ai` schema, migration history, attempt ledger and
+`pilot_app` login. Where that login exists, it reports effective cross-schema
+table access, schema creation, role membership and elevated privileges. A
+missing hosted schema does not imply that any other ledger may be reset.
+
+AI's Prisma datasource and all five migrations are scoped to `ai`. The
+current normal deployment additionally pins a separate database named
+`workphelo_ai_dev_pilot`. Keep inference off for a shared database until a
+reviewed deployment change explicitly verifies the shared database name,
+`schema=ai`, the AI runtime role and effective permissions. Use a separate
+migration role, prevent AI access to ERP schemas, and deny the runtime role
+DDL, access to migration history, ledger deletion and updates to reservation
+amounts. The first migration executes `CREATE SCHEMA IF NOT EXISTS ai` and
+requires the database-level CREATE privilege even when the schema exists.
+Restrict that privilege to a controlled migration session and revoke it after
+applying the chain. Never grant it to the runtime role. Retain existing holds, encryption keys, and migration history. This
+assessment does not authorize or run a hosted migration.

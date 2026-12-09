@@ -119,9 +119,90 @@ inventory().catch(() => {
 NODE
 
 gateway="$(service_id api-gateway)"
-[[ "$gateway" =~ ^[a-f0-9]{12,64}$ ]] || exit 1
-docker exec "$gateway" node -e '
+if [[ "$gateway" =~ ^[a-f0-9]{12,64}$ ]] && docker exec "$gateway" node -e '
 if (process.env.DEPLOY_ENV !== "dev") process.exit(1);
 for (const name of ["AI_REQUEST_SIGNING_KEY", "AI_REQUEST_SIGNING_KEY_ID", "AI_ADMISSION_REDIS_URL", "AI_ADMISSION_KEY_HMAC_SECRET"]) {
   console.log(name + "=" + (process.env[name]?.trim() ? "present" : "unset"));
-}'
+}' 2>/dev/null; then
+  :
+else
+  echo 'gateway_configuration=unavailable'
+fi
+
+# Inspect only catalog and privilege metadata through the already-running DEV Auth
+# runtime. Its database credential stays within that container.
+auth="$(service_id auth-service)"
+if [[ ! "$auth" =~ ^[a-f0-9]{12,64}$ ]]; then
+  echo 'shared_database_inventory=auth-unavailable'
+  exit 1
+fi
+docker exec -i "$auth" node <<'NODE'
+const report = (name, value) => console.log(name + '=' + value);
+
+async function inspect() {
+  const url = new URL(process.env.DATABASE_URL);
+  if (process.env.DEPLOY_ENV !== 'dev' || !['postgres:', 'postgresql:'].includes(url.protocol) ||
+      url.searchParams.get('schema') !== 'w_auth') throw new Error();
+  const { PrismaClient } = require('@prisma/client');
+  const db = new PrismaClient({ log: [], errorFormat: 'minimal' });
+  try {
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      const [state] = await tx.$queryRaw`
+        SELECT
+          EXISTS (SELECT FROM pg_namespace WHERE nspname = 'w_auth') AS auth_schema,
+          EXISTS (SELECT FROM pg_namespace WHERE nspname = 'ai') AS ai_schema,
+          EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = 'ai' AND c.relname = '_prisma_migrations') AS ai_history,
+          EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = 'ai' AND c.relname = '_prisma_migrations'
+                    AND has_schema_privilege(n.oid, 'USAGE')
+                    AND has_table_privilege(c.oid, 'SELECT')) AS migration_history_readable,
+          EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = 'ai' AND c.relname = 'AiDevPilotAttempt') AS ai_ledger,
+          EXISTS (SELECT FROM pg_roles WHERE rolname = 'pilot_app' AND rolcanlogin) AS pilot_app,
+          (SELECT rolsuper OR rolcreaterole OR rolcreatedb FROM pg_roles
+            WHERE rolname = current_user) AS auth_role_elevated
+      `;
+      if (!state.auth_schema) throw new Error();
+      for (const [name, value] of Object.entries(state)) report('shared_' + name, value);
+      if (state.migration_history_readable) {
+        const [history] = await tx.$queryRaw`
+          SELECT count(*) FILTER (WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL) AS applied,
+            count(*) FILTER (WHERE finished_at IS NULL AND rolled_back_at IS NULL) AS incomplete
+          FROM ai."_prisma_migrations"`;
+        report('shared_ai_applied_migrations', history.applied.toString());
+        report('shared_ai_incomplete_migrations', history.incomplete.toString());
+      }
+      const [grants] = await tx.$queryRaw`
+        SELECT
+          EXISTS (SELECT FROM pg_roles WHERE rolname = 'pilot_app' AND
+            (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolinherit)) AS elevated,
+          EXISTS (SELECT FROM pg_roles r JOIN pg_auth_members m ON m.member = r.oid
+            WHERE r.rolname = 'pilot_app') AS member_of_other_role,
+          EXISTS (SELECT FROM pg_roles r CROSS JOIN pg_namespace n
+            WHERE r.rolname = 'pilot_app' AND n.nspname NOT IN ('ai', 'pg_catalog', 'information_schema')
+              AND left(n.nspname, 3) <> 'pg_' AND has_schema_privilege(r.oid, n.oid, 'CREATE')) AS outside_create,
+          EXISTS (SELECT FROM pg_roles r CROSS JOIN pg_namespace n JOIN pg_class c ON c.relnamespace = n.oid
+            WHERE r.rolname = 'pilot_app' AND n.nspname NOT IN ('ai','pg_catalog','information_schema')
+              AND left(n.nspname, 3) <> 'pg_' AND c.relkind IN ('r','p','v','m','f')
+              AND has_schema_privilege(r.oid, n.oid, 'USAGE')
+              AND (has_table_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+                   OR has_any_column_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE'))) AS outside_table_access
+      `;
+      if (state.pilot_app) {
+        for (const [name, value] of Object.entries(grants)) report('shared_pilot_' + name, value);
+      }
+    });
+    report('shared_database_inventory', 'read-only-catalog-verified');
+  } finally {
+    await db.$disconnect().catch(() => {});
+  }
+}
+
+const timeout = setTimeout(() => process.exit(1), 12000);
+inspect().catch(() => {
+  report('shared_database_inventory', 'unavailable');
+  process.exitCode = 1;
+}).finally(() => clearTimeout(timeout));
+NODE
