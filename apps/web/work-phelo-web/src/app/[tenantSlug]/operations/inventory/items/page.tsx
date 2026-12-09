@@ -2,7 +2,7 @@
 
 import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useUnitSymbol } from '@/hooks/inventory/useUnitSymbol';
-import { Suspense, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
 import { Avatar } from '@/components/atoms/Avatar';
@@ -17,6 +17,7 @@ import { DeleteInventoryRecordModal } from '@/components/organisms/inventory/Del
 import { useInventoryCategories } from '@/hooks/inventory/useInventoryCategories';
 import { useInventoryWarehouses } from '@/hooks/inventory/useInventoryWarehouses';
 import { useStockPositions } from '@/hooks/inventory/useStockBalances';
+import { useStockMovements } from '@/hooks/inventory/useStockMovements';
 import { useToast } from '@/hooks/useToast';
 import { formatInventoryValue } from '@/lib/inventoryCurrency';
 import { pageHeader, pageContent } from '@/lib/layout';
@@ -62,6 +63,34 @@ function InventoryItemsInner() {
   const { categories } = useInventoryCategories();
   const { warehouses } = useInventoryWarehouses();
   const { positions } = useStockPositions();
+  const { movements } = useStockMovements();
+
+  // Per item, from completed movements only. With a warehouse selected, only the movements
+  // that touch that warehouse count.
+  //   out: units issued out, whatever the purpose
+  //   transferred: units moved between warehouses (each transfer counted once)
+  //   adjusted: net correction, negative when stock was written down
+  const movementTotals = useMemo(() => {
+    const totals = new Map<string, { out: number; transferred: number; adjusted: number }>();
+    for (const m of movements) {
+      if (m.status !== 'COMPLETED') continue;
+      if (m.type !== 'STOCK_OUT' && m.type !== 'TRANSFER' && m.type !== 'ADJUSTMENT') continue;
+      if (
+        warehouseFilter &&
+        m.fromWarehouseId !== warehouseFilter &&
+        m.toWarehouseId !== warehouseFilter
+      )
+        continue;
+      for (const l of m.lines) {
+        const t = totals.get(l.itemId) ?? { out: 0, transferred: 0, adjusted: 0 };
+        if (m.type === 'STOCK_OUT') t.out += l.quantity;
+        else if (m.type === 'TRANSFER') t.transferred += l.quantity;
+        else t.adjusted += l.quantity;
+        totals.set(l.itemId, t);
+      }
+    }
+    return totals;
+  }, [movements, warehouseFilter]);
 
   // With a warehouse selected, stock and value are that warehouse's; the status below still
   // judges the item's total, because a reorder level is set per item, not per warehouse.
@@ -123,6 +152,49 @@ function InventoryItemsInner() {
           )} */}
         </div>
       ),
+    },
+    {
+      key: 'stockOut',
+      label: 'Stock Out',
+      width: '110px',
+      render: (row) => {
+        const n = movementTotals.get(row.id)?.out ?? 0;
+        return (
+          <span className="text-sm font-bold text-gray-900">
+            {formatNumber(n)}{' '}
+            <span className="font-semibold text-gray-500">{unitSymbol(row.unitId)}</span>
+          </span>
+        );
+      },
+    },
+    {
+      key: 'transferred',
+      label: 'Transfers',
+      width: '110px',
+      render: (row) => {
+        const n = movementTotals.get(row.id)?.transferred ?? 0;
+        return (
+          <span className="text-sm font-bold text-gray-900">
+            {formatNumber(n)}{' '}
+            <span className="font-semibold text-gray-500">{unitSymbol(row.unitId)}</span>
+          </span>
+        );
+      },
+    },
+    {
+      key: 'adjusted',
+      label: 'Adjustments',
+      width: '110px',
+      render: (row) => {
+        const n = movementTotals.get(row.id)?.adjusted ?? 0;
+        return (
+          <span className="text-sm font-bold text-gray-900">
+            {n > 0 ? '+' : ''}
+            {formatNumber(n)}{' '}
+            <span className="font-semibold text-gray-500">{unitSymbol(row.unitId)}</span>
+          </span>
+        );
+      },
     },
     {
       key: 'reorderLevel',

@@ -78,7 +78,10 @@ export class InternalFleetAssetsController {
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Update a vehicle asset name, branch or condition' })
+  @ApiOperation({
+    summary:
+      'Update a vehicle asset name, branch, registration number or condition',
+  })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: InternalUpdateVehicleAssetDto,
@@ -87,6 +90,9 @@ export class InternalFleetAssetsController {
     return this.assets.update(dto.tenantId, id, {
       ...(dto.name !== undefined ? { name: dto.name } : {}),
       ...(dto.branchId !== undefined ? { branchId: dto.branchId ?? '' } : {}),
+      ...(dto.serialNumber !== undefined
+        ? { serialNumber: dto.serialNumber }
+        : {}),
       ...(dto.condition !== undefined ? { condition: dto.condition } : {}),
     });
   }

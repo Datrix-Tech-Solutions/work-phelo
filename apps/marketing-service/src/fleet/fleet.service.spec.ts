@@ -57,6 +57,7 @@ describe('FleetService', () => {
       create: jest.fn(),
       upsert: jest.fn(),
     },
+    marketingFleetServiceRecord: { groupBy: jest.fn() },
   };
   const hr = {
     getOptions: jest.fn(),
@@ -102,6 +103,111 @@ describe('FleetService', () => {
     jest.resetAllMocks();
     officers.assertActiveOfficer.mockResolvedValue(undefined);
     trips.activeTrips.mockResolvedValue([]);
+    prisma.marketingFleetServiceRecord.groupBy.mockResolvedValue([]);
+  });
+
+  describe('saving the registration number', () => {
+    it('sends it to the HR asset when a vehicle is created', async () => {
+      hr.createVehicle.mockResolvedValue(asset());
+      prisma.marketingFleetVehicle.create.mockResolvedValue(details());
+
+      await service.create(user, {
+        ...(createDto as object),
+        registrationNumber: 'GR 1234-24',
+      } as never);
+
+      expect(hr.createVehicle).toHaveBeenCalledWith(TENANT, {
+        name: 'Toyota Hilux',
+        branchId: undefined,
+        serialNumber: 'GR 1234-24',
+      });
+    });
+
+    it('updates it on the HR asset alone, without touching fleet details', async () => {
+      hr.getVehicle.mockResolvedValue(asset());
+      prisma.marketingFleetVehicle.findUnique.mockResolvedValue(details());
+      hr.updateVehicle.mockResolvedValue(asset({ serialNumber: 'GR 1234-24' }));
+
+      const row = await service.update(user, 'asset-1', {
+        registrationNumber: 'GR 1234-24',
+      });
+
+      expect(hr.updateVehicle).toHaveBeenCalledWith(TENANT, 'asset-1', {
+        serialNumber: 'GR 1234-24',
+      });
+      expect(prisma.marketingFleetVehicle.upsert).not.toHaveBeenCalled();
+      expect(row.registrationNumber).toBe('GR 1234-24');
+    });
+
+    it('clears it with an empty string', async () => {
+      hr.getVehicle.mockResolvedValue(asset({ serialNumber: 'OLD' }));
+      prisma.marketingFleetVehicle.findUnique.mockResolvedValue(details());
+      hr.updateVehicle.mockResolvedValue(asset({ serialNumber: null }));
+
+      await service.update(user, 'asset-1', { registrationNumber: '' });
+
+      expect(hr.updateVehicle).toHaveBeenCalledWith(TENANT, 'asset-1', {
+        serialNumber: '',
+      });
+    });
+  });
+
+  describe('registration number', () => {
+    it('comes from the HR asset and can be searched', async () => {
+      hr.listVehicles.mockResolvedValue([
+        asset({ serialNumber: ' GR 1234-24 ' }),
+        asset({ id: 'asset-2', assetNumber: 'VEH-0002', serialNumber: null }),
+      ]);
+      prisma.marketingFleetVehicle.findMany.mockResolvedValue([]);
+
+      const all = (await service.list(user)).data;
+      expect(all.map((row) => row.registrationNumber)).toEqual([
+        'GR 1234-24',
+        null,
+      ]);
+
+      const found = (await service.list(user, { search: 'gr 1234' })).data;
+      expect(found.map((row) => row.assetId)).toEqual(['asset-1']);
+    });
+  });
+
+  describe('maintenance schedule on rows', () => {
+    it('flags an overdue vehicle without changing its availability', async () => {
+      hr.listVehicles.mockResolvedValue([asset()]);
+      prisma.marketingFleetVehicle.findMany.mockResolvedValue([
+        details({
+          maintenanceIntervalValue: 3,
+          maintenanceIntervalUnit: 'MONTHS',
+        }),
+      ]);
+      prisma.marketingFleetServiceRecord.groupBy.mockResolvedValue([
+        {
+          assetId: 'asset-1',
+          _max: { serviceDate: new Date('2020-01-10T00:00:00.000Z') },
+        },
+      ]);
+
+      const [row] = (await service.list(user)).data;
+
+      expect(row.maintenance.state).toBe('OVERDUE');
+      expect(row.status).toBe('AVAILABLE');
+      expect(
+        (
+          prisma.marketingFleetServiceRecord.groupBy.mock.calls as [
+            { where: object },
+          ][]
+        )[0][0].where,
+      ).toMatchObject({ tenantId: TENANT, kind: 'MAINTENANCE' });
+    });
+
+    it('does not flag a vehicle with no interval or no service on record', async () => {
+      hr.listVehicles.mockResolvedValue([asset()]);
+      prisma.marketingFleetVehicle.findMany.mockResolvedValue([details()]);
+
+      const [row] = (await service.list(user)).data;
+
+      expect(row.maintenance.state).toBeNull();
+    });
   });
 
   describe('list', () => {
@@ -406,6 +512,45 @@ describe('FleetService', () => {
         } as never),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(hr.createVehicle).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('service interval', () => {
+    beforeEach(() => {
+      hr.getVehicle.mockResolvedValue(asset());
+      prisma.marketingFleetVehicle.findUnique.mockResolvedValue(details());
+      prisma.marketingFleetVehicle.upsert.mockResolvedValue(details());
+    });
+
+    it('needs a unit with the number, and a number with the unit', async () => {
+      await expect(
+        service.update(user, 'asset-1', { maintenanceIntervalValue: 6 }),
+      ).rejects.toThrow(/both a number and a unit/);
+      await expect(
+        service.update(user, 'asset-1', { maintenanceIntervalUnit: 'WEEKS' }),
+      ).rejects.toThrow(/both a number and a unit/);
+      expect(prisma.marketingFleetVehicle.upsert).not.toHaveBeenCalled();
+    });
+
+    it('caps the number per unit', async () => {
+      await expect(
+        service.update(user, 'asset-1', {
+          maintenanceIntervalValue: 61,
+          maintenanceIntervalUnit: 'MONTHS',
+        }),
+      ).rejects.toThrow(/at most 60 months/);
+    });
+
+    it('accepts a number with its unit and clears both with null', async () => {
+      await service.update(user, 'asset-1', {
+        maintenanceIntervalValue: 90,
+        maintenanceIntervalUnit: 'DAYS',
+      });
+      await service.update(user, 'asset-1', {
+        maintenanceIntervalValue: null,
+        maintenanceIntervalUnit: null,
+      });
+      expect(prisma.marketingFleetVehicle.upsert).toHaveBeenCalledTimes(2);
     });
   });
 

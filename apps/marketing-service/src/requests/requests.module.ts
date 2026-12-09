@@ -3,6 +3,7 @@ import { AuthModule } from '../auth/auth.module';
 import { MessagingModule } from '../messaging/messaging.module';
 import { RequestNotifier } from './request-notifier.service';
 import { HrFleetClient } from '../fleet/hr-fleet.client';
+import { VehicleDirectoryModule } from '../fleet/vehicle-directory.module';
 import { HrDirectoryClient } from '../hr/hr-directory.client';
 import { PrismaModule } from '../prisma/prisma.module';
 import { TripScheduleModule } from '../trips/trip-schedule.module';
@@ -17,6 +18,7 @@ import { RequestsService } from './requests.service';
     PrismaModule,
     TransportOfficersModule,
     TripScheduleModule,
+    VehicleDirectoryModule,
   ],
   controllers: [RequestsController],
   providers: [

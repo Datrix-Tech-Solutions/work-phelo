@@ -328,9 +328,11 @@ describe('TransportOfficersService', () => {
         status: 'INACTIVE',
         upcomingTrips: 2,
       });
-      expect(trips.activeTrips).toHaveBeenCalledWith(TENANT, {
-        driverEmployeeIds: ['e1'],
-      });
+      expect(trips.activeTrips).toHaveBeenCalledWith(
+        TENANT,
+        { driverEmployeeIds: ['e1'] },
+        { withVehicleInfo: true },
+      );
     });
 
     it('reactivates without counting trips', async () => {

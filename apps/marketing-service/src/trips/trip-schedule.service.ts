@@ -3,6 +3,7 @@ import {
   MarketingTransportRequestStatus,
   Prisma,
 } from '../../prisma/generated/client';
+import { VehicleDirectory, viewOf } from '../fleet/vehicle-directory.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   DEFAULT_TRANSPORT_TIMEZONE,
@@ -25,6 +26,8 @@ export interface ScheduledTrip {
     assetId: string;
     name: string | null;
     assetNumber: string | null;
+    /** Only filled in when the trips were loaded with `withVehicleInfo`. */
+    registrationNumber: string | null;
   } | null;
   driver: { employeeId: string | null; name: string | null } | null;
   selfDriven: boolean;
@@ -47,6 +50,7 @@ export interface CompletedTrip {
   requesterName: string;
   vehicleName: string | null;
   vehicleAssetNumber: string | null;
+  vehicleRegistrationNumber: string | null;
   driverName: string | null;
   selfDriven: boolean;
   completedAt: string | null;
@@ -63,7 +67,10 @@ export class TripScheduleService {
   private readonly logger = new Logger(TripScheduleService.name);
   private readonly timeZone = this.resolveTimeZone();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly vehicles: VehicleDirectory,
+  ) {}
 
   now() {
     return wallClockNow(this.timeZone);
@@ -73,6 +80,12 @@ export class TripScheduleService {
   async activeTrips(
     tenantId: string,
     only: { vehicleAssetIds?: string[]; driverEmployeeIds?: string[] } = {},
+    /**
+     * `withVehicleInfo` reads each trip's vehicle (name, registration number) live from HR, in
+     * one call, instead of the snapshot saved at approval. Off by default: most callers don't
+     * show the vehicle, and these reads are frequent.
+     */
+    options: { withVehicleInfo?: boolean } = {},
   ): Promise<ScheduledTrip[]> {
     const now = this.now();
     const limited =
@@ -104,6 +117,13 @@ export class TripScheduleService {
       orderBy: [{ travelDate: 'asc' }, { departureTime: 'asc' }, { id: 'asc' }],
     });
 
+    const live = options.withVehicleInfo
+      ? await this.vehicles.describe(
+          tenantId,
+          rows.map((row) => row.vehicleAssetId),
+        )
+      : undefined;
+
     return rows.map((row) => {
       const window = {
         travelDate: row.travelDate.toISOString().slice(0, 10),
@@ -119,11 +139,14 @@ export class TripScheduleService {
         destination: row.destination,
         requesterName: row.requesterName,
         vehicle: row.vehicleAssetId
-          ? {
-              assetId: row.vehicleAssetId,
-              name: row.vehicleName,
-              assetNumber: row.vehicleAssetNumber,
-            }
+          ? viewOf(
+              {
+                assetId: row.vehicleAssetId,
+                name: row.vehicleName,
+                assetNumber: row.vehicleAssetNumber,
+              },
+              live?.get(row.vehicleAssetId),
+            )
           : null,
         driver:
           row.driverEmployeeId || row.driverName
@@ -166,24 +189,43 @@ export class TripScheduleService {
       }),
     ]);
 
-    const data: CompletedTrip[] = rows.map((row) => ({
-      requestId: row.id,
-      travelDate: row.travelDate.toISOString().slice(0, 10),
-      departureTime: row.departureTime,
-      returnTime: row.returnTime,
-      actualReturnTime: row.actualReturnTime,
-      minutesLate:
-        row.actualReturnTime && row.returnTime
-          ? minutesBetween(row.returnTime, row.actualReturnTime)
-          : null,
-      destination: row.destination,
-      requesterName: row.requesterName,
-      vehicleName: row.vehicleName,
-      vehicleAssetNumber: row.vehicleAssetNumber,
-      driverName: row.driverName,
-      selfDriven: row.selfDriven,
-      completedAt: row.completedAt?.toISOString() ?? null,
-    }));
+    // One page of trips, so reading the vehicles live from HR is a single small call.
+    const live = await this.vehicles.describe(
+      tenantId,
+      rows.map((row) => row.vehicleAssetId),
+    );
+
+    const data: CompletedTrip[] = rows.map((row) => {
+      const vehicle = row.vehicleAssetId
+        ? viewOf(
+            {
+              assetId: row.vehicleAssetId,
+              name: row.vehicleName,
+              assetNumber: row.vehicleAssetNumber,
+            },
+            live.get(row.vehicleAssetId),
+          )
+        : null;
+      return {
+        requestId: row.id,
+        travelDate: row.travelDate.toISOString().slice(0, 10),
+        departureTime: row.departureTime,
+        returnTime: row.returnTime,
+        actualReturnTime: row.actualReturnTime,
+        minutesLate:
+          row.actualReturnTime && row.returnTime
+            ? minutesBetween(row.returnTime, row.actualReturnTime)
+            : null,
+        destination: row.destination,
+        requesterName: row.requesterName,
+        vehicleName: vehicle?.name ?? row.vehicleName,
+        vehicleAssetNumber: vehicle?.assetNumber ?? row.vehicleAssetNumber,
+        vehicleRegistrationNumber: vehicle?.registrationNumber ?? null,
+        driverName: row.driverName,
+        selfDriven: row.selfDriven,
+        completedAt: row.completedAt?.toISOString() ?? null,
+      };
+    });
 
     return {
       data,

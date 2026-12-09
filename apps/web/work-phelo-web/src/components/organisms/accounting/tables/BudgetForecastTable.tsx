@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Repeat } from 'lucide-react';
-import { useParams } from 'next/navigation';
+import { useParams, usePathname, useSearchParams } from 'next/navigation';
 import { useLoadingRouter as useRouter } from '@/hooks/useLoadingRouter';
 import { Button } from '@/components/atoms/Button';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
@@ -135,7 +135,14 @@ export function BudgetForecastTable() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState(OPEN);
   const [page, setPage] = useState(1);
-  const [isPanelOpen, setIsPanelOpen] = useState(false);
+  // The dashboard's quick action arrives as ?new=1: open the form, then drop the flag so a
+  // refresh doesn't open it again.
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const [isPanelOpen, setIsPanelOpen] = useState(() => searchParams.get('new') === '1');
+  useEffect(() => {
+    if (searchParams.get('new') === '1') router.replace(pathname);
+  }, [searchParams, pathname, router]);
   const [deleteTarget, setDeleteTarget] = useState<Budget | null>(null);
   const { data: budgets = [], isLoading } = useBudgets();
   const activate = useActivateBudget();

@@ -27,10 +27,12 @@ describe('TripScheduleService', () => {
     marketingTransportRequest: { findMany: jest.fn(), count: jest.fn() },
     $transaction: jest.fn(),
   };
-  const service = new TripScheduleService(prisma as never);
+  const vehicles = { describe: jest.fn() };
+  const service = new TripScheduleService(prisma as never, vehicles as never);
 
   beforeEach(() => {
     jest.resetAllMocks();
+    vehicles.describe.mockResolvedValue(new Map());
     prisma.$transaction.mockImplementation((ops: Promise<unknown>[]) =>
       Promise.all(ops),
     );
@@ -104,9 +106,53 @@ describe('TripScheduleService', () => {
       assetId: 'veh-1',
       name: 'Toyota Hilux',
       assetNumber: 'VEH-1',
+      registrationNumber: null,
     });
     expect(trip.driver).toEqual({ employeeId: null, name: 'Efua' });
     expect(trip.selfDriven).toBe(true);
+  });
+
+  it('only reads vehicles from HR when asked to', async () => {
+    prisma.marketingTransportRequest.findMany.mockResolvedValue([
+      row({ vehicleAssetId: 'veh-1' }),
+    ]);
+
+    await service.activeTrips(TENANT);
+
+    expect(vehicles.describe).not.toHaveBeenCalled();
+  });
+
+  it('shows the live vehicle details, with the registration number, when asked', async () => {
+    prisma.marketingTransportRequest.findMany.mockResolvedValue([
+      row({ vehicleAssetId: 'veh-1', vehicleName: 'Old name' }),
+    ]);
+    vehicles.describe.mockResolvedValue(
+      new Map([
+        [
+          'veh-1',
+          {
+            assetId: 'veh-1',
+            name: 'Toyota Hilux',
+            assetNumber: 'VEH-1',
+            registrationNumber: 'GR 1234-24',
+          },
+        ],
+      ]),
+    );
+
+    const [trip] = await service.activeTrips(
+      TENANT,
+      {},
+      { withVehicleInfo: true },
+    );
+
+    expect(vehicles.describe).toHaveBeenCalledTimes(1);
+    expect(trip.vehicle).toEqual({
+      assetId: 'veh-1',
+      name: 'Toyota Hilux',
+      assetNumber: 'VEH-1',
+      registrationNumber: 'GR 1234-24',
+    });
   });
 
   it('limits the query to the given vehicles and drivers', async () => {
@@ -166,6 +212,37 @@ describe('TripScheduleService', () => {
         { travelDate: 'desc' },
         { departureTime: 'desc' },
         { id: 'asc' },
+      ]);
+    });
+
+    it('shows the live registration number on past trips, falling back to the snapshot', async () => {
+      prisma.marketingTransportRequest.count.mockResolvedValue(2);
+      prisma.marketingTransportRequest.findMany.mockResolvedValue([
+        completed({ id: 'a', vehicleAssetId: 'veh-1' }),
+        completed({ id: 'b', vehicleAssetId: 'veh-gone' }),
+      ]);
+      vehicles.describe.mockResolvedValue(
+        new Map([
+          [
+            'veh-1',
+            {
+              assetId: 'veh-1',
+              name: 'Toyota Hilux',
+              assetNumber: 'VEH-1',
+              registrationNumber: 'GR 1234-24',
+            },
+          ],
+        ]),
+      );
+
+      const { data } = await service.completedTrips(TENANT, {
+        driverEmployeeId: 'e1',
+      });
+
+      expect(vehicles.describe).toHaveBeenCalledTimes(1);
+      expect(data.map((t) => t.vehicleRegistrationNumber)).toEqual([
+        'GR 1234-24',
+        null,
       ]);
     });
 

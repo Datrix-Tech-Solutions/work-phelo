@@ -15,6 +15,12 @@ import {
 } from '../../prisma/generated/client';
 import { HrFleetClient, HrVehicleAsset } from '../fleet/hr-fleet.client';
 import {
+  VehicleDirectory,
+  VehicleInfo,
+  registrationOf,
+  viewOf,
+} from '../fleet/vehicle-directory.service';
+import {
   VehicleDocumentDates,
   expiredDocumentsReason,
 } from '../fleet/vehicle-documents';
@@ -110,6 +116,7 @@ export class RequestsService {
     private readonly officers: TransportOfficersService,
     private readonly trips: TripScheduleService,
     private readonly notifier: RequestNotifier,
+    private readonly vehicleDirectory: VehicleDirectory,
   ) {}
 
   async list(user: RequestUser, query: QueryTransportRequestsDto = {}) {
@@ -162,8 +169,9 @@ export class RequestsService {
       }),
     ]);
 
+    const live = await this.liveVehicles(user.tenantId, rows);
     return {
-      data: rows.map((row) => this.toResponse(row, now)),
+      data: rows.map((row) => this.toResponse(row, now, live)),
       meta: {
         page,
         limit,
@@ -179,7 +187,11 @@ export class RequestsService {
       include: REQUEST_INCLUDE,
     });
     if (!row) throw new NotFoundException(NOT_FOUND_MESSAGE);
-    return this.toResponse(row, this.trips.now());
+    return this.toResponse(
+      row,
+      this.trips.now(),
+      await this.liveVehicles(user.tenantId, [row]),
+    );
   }
 
   /**
@@ -234,6 +246,7 @@ export class RequestsService {
             assetId: vehicle.id,
             name: details ? `${details.make} ${details.model}` : vehicle.name,
             assetNumber: vehicle.assetNumber,
+            registrationNumber: registrationOf(vehicle),
           };
         }),
       drivers: drivers.map((person) => ({
@@ -415,7 +428,11 @@ export class RequestsService {
       include: REQUEST_INCLUDE,
     });
 
-    const response = this.toResponse(created, this.trips.now());
+    const response = this.toResponse(
+      created,
+      this.trips.now(),
+      await this.liveVehicles(user.tenantId, [created]),
+    );
     // Tell the approvers (best-effort, not awaited so the request returns straight away).
     void this.notifier.requested(user.tenantId, response);
     return response;
@@ -587,7 +604,11 @@ export class RequestsService {
       });
     });
 
-    return this.toResponse(updated, this.trips.now());
+    return this.toResponse(
+      updated,
+      this.trips.now(),
+      await this.liveVehicles(user.tenantId, [updated]),
+    );
   }
 
   /** The requester, or anyone who can approve, may cancel; a completed trip can't be cancelled. */
@@ -788,7 +809,7 @@ export class RequestsService {
         startedByUserId: user.id,
         startedByName: starterName,
         actualDepartureTime: dto.actualDepartureTime,
-        startingMileage: dto.startingMileage,
+        startingMileage: dto.startingMileage ?? null,
         startingCondition: dto.startingCondition,
         startNotes: dto.notes || null,
       },
@@ -1109,6 +1130,7 @@ export class RequestsService {
             assetId: vehicle.id,
             name: details ? `${details.make} ${details.model}` : vehicle.name,
             assetNumber: vehicle.assetNumber,
+            registrationNumber: registrationOf(vehicle),
             available: kind === null,
             unavailableKind: kind,
             unavailableReason: reason,
@@ -1751,7 +1773,22 @@ export class RequestsService {
     });
   }
 
-  private toResponse(row: RequestWithPassengers, now: WallClock) {
+  /** The allocated vehicles of these requests, read live from HR in one call. */
+  private liveVehicles(
+    tenantId: string,
+    rows: Array<{ vehicleAssetId: string | null }>,
+  ) {
+    return this.vehicleDirectory.describe(
+      tenantId,
+      rows.map((row) => row.vehicleAssetId),
+    );
+  }
+
+  private toResponse(
+    row: RequestWithPassengers,
+    now: WallClock,
+    liveVehicles: Map<string, VehicleInfo> = new Map(),
+  ) {
     const occupants = this.occupants(row);
     return {
       id: row.id,
@@ -1890,11 +1927,14 @@ export class RequestsService {
       allocation:
         row.vehicleAssetId && (row.driverEmployeeId || row.selfDriven)
           ? {
-              vehicle: {
-                assetId: row.vehicleAssetId,
-                name: row.vehicleName,
-                assetNumber: row.vehicleAssetNumber,
-              },
+              vehicle: viewOf(
+                {
+                  assetId: row.vehicleAssetId,
+                  name: row.vehicleName,
+                  assetNumber: row.vehicleAssetNumber,
+                },
+                liveVehicles.get(row.vehicleAssetId),
+              ),
               driver: {
                 employeeId: row.driverEmployeeId,
                 name: row.driverName,

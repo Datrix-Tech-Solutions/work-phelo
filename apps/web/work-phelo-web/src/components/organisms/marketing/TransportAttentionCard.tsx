@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { Skeleton } from '@/components/atoms/Skeleton';
 import { useTransportDashboard } from '@/hooks/marketing/useTransportDashboard';
 import type { Period } from '@/components/atoms/PeriodToggle';
+import { NO_REGISTRATION } from '@/lib/fleetOptions';
 import { formatTravelDate, formatClock } from '@/lib/requestOptions';
 import { cardClass, cn } from '@/lib/utils';
 
@@ -143,7 +144,11 @@ export function TransportAttentionCard({ period, year, className }: Props) {
           {attention.maintenance.length > 0 && (
             <Section title="In maintenance" href={`${base}/fleet-management`} hrefLabel="Fleet">
               {attention.maintenance.map((v) => (
-                <Row key={v.assetId} title={v.name} detail={v.assetNumber} />
+                <Row
+                  key={v.assetId}
+                  title={v.name}
+                  detail={v.registrationNumber ?? NO_REGISTRATION}
+                />
               ))}
             </Section>
           )}

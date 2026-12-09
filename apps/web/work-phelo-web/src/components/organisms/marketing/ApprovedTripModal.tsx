@@ -68,8 +68,8 @@ export function ApprovedTripModal({ request, onClose, onStart }: Props) {
             <dt className="text-gray-500">Vehicle</dt>
             <dd className="font-medium text-gray-900 text-right">
               {request.allocation?.vehicle.name ?? '—'}
-              {request.allocation?.vehicle.assetNumber
-                ? ` · ${request.allocation.vehicle.assetNumber}`
+              {request.allocation?.vehicle.registrationNumber
+                ? ` · ${request.allocation.vehicle.registrationNumber}`
                 : ''}
             </dd>
           </div>

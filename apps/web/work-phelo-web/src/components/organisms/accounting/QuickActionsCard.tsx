@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { ArrowLeftRight, BookOpen, Scale, UserPlus } from 'lucide-react';
+import { ArrowLeftRight, BookOpen, PiggyBank, Scale, UserPlus } from 'lucide-react';
 import { Button } from '@/components/atoms/Button';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import {
@@ -14,7 +14,7 @@ import { useCashAccountOptions } from '@/hooks/accounting/useCashAccounts';
 import { useAnyPermissionRules } from '@/hooks/hr/usePermission';
 import { useLoadingRouter as useRouter } from '@/hooks/useLoadingRouter';
 
-type Action = 'transaction' | 'journal' | 'entity' | 'reconcile';
+type Action = 'transaction' | 'journal' | 'entity' | 'budget' | 'reconcile';
 
 /** Where each action goes, under the tenant's accounting module. */
 const PATHS: Record<Exclude<Action, 'reconcile'>, string> = {
@@ -22,6 +22,7 @@ const PATHS: Record<Exclude<Action, 'reconcile'>, string> = {
   transaction: 'transactions?new=1',
   journal: 'journalentry/new',
   entity: 'entities?new=1',
+  budget: 'budget-forecast?new=1',
 };
 
 /** Picks the cash or bank account to reconcile. Mounted only while open, so the accounts are
@@ -66,7 +67,7 @@ function ReconcileAccountPicker({
 }
 
 /** The accounting dashboard's shortcuts: add a transaction, add a journal, create an entity,
- *  reconcile a cash or bank account. */
+ *  add a budget, reconcile a cash or bank account. */
 export function QuickActionsCard({
   className,
   fillCell = false,
@@ -82,6 +83,7 @@ export function QuickActionsCard({
   const canViewCashAccounts = useAnyPermissionRules(['accounting.cash-accounts:VIEW']);
   const canManageReconciliations = useAnyPermissionRules(['accounting.bank-reconciliations:EDIT']);
   const canReconcile = canViewCashAccounts && canManageReconciliations;
+  const canAddBudget = useAnyPermissionRules(['accounting.budgets:CREATE']);
 
   const entries = useMemo<QuickActionEntry<Action>[]>(
     () => [
@@ -95,6 +97,13 @@ export function QuickActionsCard({
       { key: 'journal', label: 'Add Journal', icon: BookOpen, color: '#1baf7a', allowed: true },
       { key: 'entity', label: 'Create Entity', icon: UserPlus, color: '#7c3aed', allowed: true },
       {
+        key: 'budget',
+        label: 'Add Budget',
+        icon: PiggyBank,
+        color: '#d4a017',
+        allowed: canAddBudget,
+      },
+      {
         key: 'reconcile',
         label: 'Reconcile',
         icon: Scale,
@@ -102,7 +111,7 @@ export function QuickActionsCard({
         allowed: canReconcile,
       },
     ],
-    [canReconcile],
+    [canReconcile, canAddBudget],
   );
 
   return (

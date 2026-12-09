@@ -16,6 +16,8 @@ export interface QuickActionEntry<K extends string> {
 }
 
 const MAX_INLINE = 9;
+/** The narrowest a tile gets in the 'auto' layout; fits a two-line label. */
+const MIN_TILE_WIDTH = '5.5rem';
 
 const TILE_CLASS =
   'group relative flex flex-col items-center gap-1 rounded-xl border border-(--qa-tile-border,rgba(255,255,255,0.4)) bg-(--qa-tile-bg,rgba(255,255,255,0.95)) p-1.5 shadow-sm transition-[transform,box-shadow,background-color] duration-200 hover:-translate-y-1 hover:bg-(--tint) hover:shadow-lg';
@@ -29,8 +31,12 @@ interface Props<K extends string> {
   className?: string;
   /** On wide screens, fill the grid cell instead of adding to its height. */
   fillCell?: boolean;
-  /** Tiles per row (default 4). Use fewer in a narrow card so the tiles aren't squeezed. */
-  columns?: 3 | 4;
+  /**
+   * Tiles per row (default 4). Use fewer in a narrow card so the tiles aren't squeezed.
+   * 'auto' sizes by the tiles instead: each is at least `MIN_TILE_WIDTH` wide and the row wraps
+   * when the card is too narrow, rather than squeezing a fixed count into it.
+   */
+  columns?: 3 | 4 | 'auto';
 }
 
 /**
@@ -62,8 +68,14 @@ export function QuickActionTiles<K extends string>({
         <div
           className={cn(
             'grid gap-1.5 min-h-0 overflow-y-auto',
-            columns === 3 ? 'grid-cols-3' : 'grid-cols-4',
+            columns === 3 && 'grid-cols-3',
+            columns === 4 && 'grid-cols-4',
           )}
+          style={
+            columns === 'auto'
+              ? { gridTemplateColumns: `repeat(auto-fill, minmax(${MIN_TILE_WIDTH}, 1fr))` }
+              : undefined
+          }
         >
           {shown.map(({ key, label, icon: Icon, color }) => (
             <button

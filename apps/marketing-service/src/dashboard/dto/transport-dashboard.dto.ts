@@ -86,6 +86,7 @@ export interface TransportVehicleDocument {
   assetId: string;
   name: string;
   assetNumber: string;
+  registrationNumber: string | null;
   alerts: Array<{
     label: string;
     state: 'EXPIRED' | 'EXPIRING_SOON';
@@ -98,6 +99,7 @@ export interface TransportMaintenanceVehicle {
   assetId: string;
   name: string;
   assetNumber: string;
+  registrationNumber: string | null;
 }
 
 export interface TransportFleetCounts {
