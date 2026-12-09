@@ -131,6 +131,18 @@ function raw(origin: string, wire: Wire): Promise<{ status: number; body: string
     call.end(wire.body);
   });
 }
+function expectSignedWindow(
+  deadlineAtMs: number,
+  {
+    gatewayReceivedAtMs,
+    authReceivedAtMs,
+  }: { gatewayReceivedAtMs: number; authReceivedAtMs: number },
+  timeoutMs: number,
+) {
+  // Gateway establishes the window after receiving the request and before calling Auth.
+  expect(deadlineAtMs - timeoutMs).toBeGreaterThanOrEqual(gatewayReceivedAtMs);
+  expect(deadlineAtMs - timeoutMs).toBeLessThanOrEqual(authReceivedAtMs);
+}
 async function harness(
   databaseUrl?: string,
   demo = false,
@@ -140,6 +152,8 @@ async function harness(
   const state = {
     denied: false,
     authDelay: 0,
+    gatewayReceivedAtMs: 0,
+    authReceivedAtMs: 0,
     relayDelay: 0,
     malicious: false,
     forcedReply: undefined as { status: number; retry?: string; code?: string } | undefined,
@@ -153,6 +167,7 @@ async function harness(
   let authCalls = 0;
   const auth = http.createServer((req, res) => {
     authCalls++;
+    state.authReceivedAtMs = Date.now();
     const reply = () => {
       if (res.destroyed) return;
       if (state.denied) {
@@ -363,6 +378,9 @@ async function harness(
   const gateway = gatewayModule.createNestApplication<INestApplication<http.Server>>({
     bodyParser: false,
     logger: false,
+  });
+  gateway.getHttpServer().prependListener('request', () => {
+    state.gatewayReceivedAtMs = Date.now();
   });
   gateway.use(cookieParser());
   gateway.use(aiConversationJsonBoundary());
@@ -695,7 +713,6 @@ describe('Real Gateway controller, /me HTTP stub, signer/adapter and real AI HTT
     }
   });
   it('keeps non-pilot append proofs on the five-second deadline', async () => {
-    const started = Date.now();
     await call(
       h,
       'POST',
@@ -706,8 +723,7 @@ describe('Real Gateway controller, /me HTTP stub, signer/adapter and real AI HTT
     const proof = jwt.decode(String(h.captured.at(-1)?.headers['x-ai-request-integrity']));
     expect(proof).toMatchObject({ v: 1 });
     const { deadlineAtMs } = proof as { deadlineAtMs: number };
-    expect(deadlineAtMs - started).toBeGreaterThanOrEqual(5000);
-    expect(deadlineAtMs - started).toBeLessThan(5500);
+    expectSignedWindow(deadlineAtMs, h.state, 5000);
   });
   it('keeps Auth lookup within the shared five-second AI budget', async () => {
     h.state.authDelay = 6000;
@@ -1770,13 +1786,11 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         h.values.AI_DEV_LIVE_PILOT_ENABLED = true;
         await call(h, 'POST', external, {}, randomUUID(), h.token()).expect(403);
         await call(h, 'POST', external, {}, randomUUID(), otherTenant).expect(403);
-        const creationStarted = Date.now();
         const created = await call(h, 'POST', external, {}, randomUUID(), token).expect(201);
         const creationProof = jwt.decode(
           String(h.captured.at(-1)?.headers['x-ai-request-integrity']),
         ) as { deadlineAtMs: number };
-        expect(creationProof.deadlineAtMs - creationStarted).toBeGreaterThanOrEqual(5000);
-        expect(creationProof.deadlineAtMs - creationStarted).toBeLessThan(5500);
+        expectSignedWindow(creationProof.deadlineAtMs, h.state, 5000);
         const conversationId = (created.body as { id: string }).id;
         const target = external + '/' + conversationId;
         await call(
@@ -1799,7 +1813,6 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         const turnKey = randomUUID();
         const append = () =>
           call(h!, 'POST', target + '/messages', { content: input.question }, turnKey, token);
-        const appendStarted = Date.now();
         const first = await append().expect(201);
         const proof = jwt.decode(String(h.captured.at(-1)?.headers['x-ai-request-integrity'])) as {
           v: number;
@@ -1807,8 +1820,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           deadlineAtMs: number;
         };
         expect(proof).toMatchObject({ v: 2, livePilotIntent: true });
-        expect(proof.deadlineAtMs - appendStarted).toBeGreaterThanOrEqual(10000);
-        expect(proof.deadlineAtMs - appendStarted).toBeLessThan(10500);
+        expectSignedWindow(proof.deadlineAtMs, h.state, 10000);
         const persisted = await db.aiConversationMessage.findMany({ where: { conversationId } });
         expect(persisted).toHaveLength(2);
         expect(JSON.stringify(persisted)).not.toContain(providerAnswer);
