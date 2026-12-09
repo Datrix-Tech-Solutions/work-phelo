@@ -1,0 +1,43 @@
+name: DEV AI bootstrap inventory
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/dev-ai-bootstrap.yml
+      - .github/scripts/dev-ai-bootstrap-inventory.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-ai-bootstrap-inventory
+  cancel-in-progress: false
+
+jobs:
+  inventory:
+    if: github.repository == 'Datrix-Tech-Solutions/work-phelo' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: dev
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Read the existing DEV AI inventory
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ vars.DEV_SERVER_HOST }}
+          username: ${{ vars.DEV_SERVER_USER }}
+          key: ${{ secrets.DEV_SSH_KEY }}
+          fingerprint: ${{ vars.DEV_AI_BOOTSTRAP_SSH_FINGERPRINT }}
+          port: 22
+          command_timeout: 2m
+          script_path: .github/scripts/dev-ai-bootstrap-inventory.sh
+        if: vars.DEV_AI_BOOTSTRAP_SSH_FINGERPRINT != ''
+      - name: Require a pinned host key
+        if: vars.DEV_AI_BOOTSTRAP_SSH_FINGERPRINT == ''
+        run: |
+          echo 'Set DEV_AI_BOOTSTRAP_SSH_FINGERPRINT to the trusted DEV server host key fingerprint.' >&2
+          exit 1

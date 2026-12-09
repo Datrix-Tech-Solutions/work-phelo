@@ -263,3 +263,23 @@ Use the GitHub Actions `dev` environment. Set `AI_DEV_LIVE_PILOT_ENABLED` only a
 5. Verify authenticated eligibility for the one approved account, one genuine browser response, encrypted persistence and reload, duplicate replay, and denial for a non-allowlisted user. Internal readiness stays a foundation check. Use the authenticated endpoint to verify pilot eligibility.
 
 For rollback, block provider egress or revoke the key and stop AI to terminate active connections. Disable the DEV flag, remove the provider credential from the deployment inputs, and recreate the existing services with the eligibility-only configuration. Verify `inferenceAvailable: false`, conversation creation `503`, and ordinary ERP health. Keep persisted Redis and PostgreSQL state, the encryption keys under restricted custody, retention access, and all unresolved holds. Never reset the ledger to rearm the same attempt.
+
+### DEV AI bootstrap inventory
+
+The separate **DEV AI bootstrap inventory** workflow uses the existing DEV
+deployment SSH identity and pins the DEV host key. Set the DEV environment
+variable `DEV_AI_BOOTSTRAP_SSH_FINGERPRINT` to the SHA-256 fingerprint from a
+trusted DEV host-key record. Keep `AI_DEV_LIVE_PILOT_ENABLED=false` during
+inventory and provisioning. The workflow runs when its definition or script
+changes on `dev`. For another inventory of the same revision, rerun its
+completed job. The workflow also supports manual dispatch when GitHub has
+registered that trigger on the default branch.
+
+The workflow reports service presence, AI configuration presence and a
+read-only ledger summary when the existing runtime identifies the dedicated AI
+database and role. It probes certificate-validated TLS from AI without an HTTP
+request or credential. An unconfigured database cannot be inventoried through
+AI. TLS reachability alone does not verify host egress restrictions or project
+entitlement. The workflow does not create storage, migrate data, start services,
+pass the provider key, or activate inference. Provision or reuse storage using
+the existing DEV pipeline activation instructions after reviewing the inventory.
