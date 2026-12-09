@@ -143,7 +143,7 @@ async function inspect() {
   const url = new URL(process.env.DATABASE_URL);
   if (process.env.DEPLOY_ENV !== 'dev' || !['postgres:', 'postgresql:'].includes(url.protocol) ||
       url.searchParams.get('schema') !== 'w_auth') throw new Error();
-  const { PrismaClient } = require('@prisma/client');
+  const { PrismaClient } = require('./prisma/generated/client');
   const db = new PrismaClient({ log: [], errorFormat: 'minimal' });
   try {
     await db.$transaction(async (tx) => {
