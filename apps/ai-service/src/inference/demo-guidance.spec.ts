@@ -1,3 +1,5 @@
+import type { Request } from 'express';
+import { TrustedContextService } from '../auth/trusted-context.service';
 import { createHash } from 'node:crypto';
 import {
   DEMO_DISCLAIMER,
@@ -49,12 +51,22 @@ describe('Isolated scripted product demo', () => {
     }
   });
   it('discovers the catalog without claiming real inference or dependency readiness', () => {
-    expect(new EligibilityController(new ConfigService(config)).eligibility()).toMatchObject({
+    expect(
+      new EligibilityController(
+        new ConfigService(config),
+        new TrustedContextService(new ConfigService(config)),
+      ).eligibility({} as Request),
+    ).toMatchObject({
       eligible: true,
       inferenceAvailable: false,
       demo: { configured: true, mode: 'scripted-demo', questions: Object.keys(DEMO_GUIDANCE) },
     });
-    expect(new EligibilityController(new ConfigService({})).eligibility()).toEqual({
+    expect(
+      new EligibilityController(
+        new ConfigService({}),
+        new TrustedContextService(new ConfigService({})),
+      ).eligibility({} as Request),
+    ).toEqual({
       eligible: true,
       inferenceAvailable: false,
     });

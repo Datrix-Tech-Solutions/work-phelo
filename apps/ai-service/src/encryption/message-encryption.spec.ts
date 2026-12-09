@@ -121,11 +121,15 @@ describe('AI authenticated message encryption', () => {
     );
     expect(nonces.size).toBe(100);
   });
-  it('authenticates demo reply role and cannot relabel ciphertext as a user message', () => {
+  it('authenticates scripted and live reply roles independently', () => {
     const demo = factory.forMessage(ownership(), { ...metadata, role: 'DEMO_ASSISTANT' });
     const envelope = service.encryptMessage('Scripted demo reply', demo);
     expect(service.decryptMessage(envelope, demo)).toBe('Scripted demo reply');
     expectCode(() => service.decryptMessage(envelope, context), 'AUTHENTICATION_FAILED');
+    const live = factory.forMessage(ownership(), { ...metadata, role: 'ASSISTANT' });
+    const liveEnvelope = service.encryptMessage('Generated pilot reply', live);
+    expect(service.decryptMessage(liveEnvelope, live)).toBe('Generated pilot reply');
+    expectCode(() => service.decryptMessage(liveEnvelope, demo), 'AUTHENTICATION_FAILED');
   });
   it.each(['ciphertext', 'nonce', 'authenticationTag'] as const)(
     'rejects %s tampering',
@@ -153,7 +157,7 @@ describe('AI authenticated message encryption', () => {
     expectCode(() => service.decryptMessage(envelope, other), 'AUTHENTICATION_FAILED');
   });
   it.each([
-    { role: 'ASSISTANT' },
+    { role: 'SYSTEM' },
     { role: 'USER ' },
     { sequence: 0 },
     { sequence: 2147483648 },

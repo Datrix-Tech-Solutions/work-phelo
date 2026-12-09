@@ -36,6 +36,8 @@ export class AiDatabaseService implements OnModuleInit, OnModuleDestroy {
       if (!url) throw new Error();
       this.client = this.factory(url);
       await this.client.$connect();
+      if (this.config.get<boolean>('AI_DEV_LIVE_PILOT_ENABLED') === true)
+        await this.client.aiDevPilotAttempt.findFirst({ select: { operationId: true } });
     } catch {
       await this.onModuleDestroy();
       throw new ServiceUnavailableException('Persistence unavailable');

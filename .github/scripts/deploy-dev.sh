@@ -62,6 +62,48 @@ write_env_file "$COMPOSE_ENV_FILE" \
   "WEB_PUBLIC_APP_BASE_URL=${WEB_PUBLIC_APP_BASE_URL:-https://dev-app.workphelo.com}"
 log "✓ ${COMPOSE_ENV_FILE}"
 
+# Execution is opt-in. Keep deployment-only values out of shared Compose inputs.
+ai_live="${AI_DEV_LIVE_PILOT_ENABLED:-false}"
+case "$ai_live" in
+  false) unset COMPOSE_PROFILES ;;
+  true) export COMPOSE_PROFILES=ai-live ;;
+  *) die "Invalid DEV AI live flag" ;;
+esac
+
+ai_gateway_values=()
+ai_service_values=()
+if [[ "$ai_live" == true ]]; then
+  for name in DEV_AI_DATABASE_URL DEV_AI_ADMISSION_REDIS_IMAGE DEV_AI_ADMISSION_REDIS_ACL_FILE \
+    AI_DEV_OPENAI_API_KEY AI_DEV_LIVE_PILOT_POLICY AI_REQUEST_SIGNING_KEY AI_REQUEST_SIGNING_KEY_ID \
+    AI_REQUEST_VERIFICATION_KEYS AI_MESSAGE_ENCRYPTION_KEYS AI_MESSAGE_ENCRYPTION_ACTIVE_KEY_ID \
+    AI_FINGERPRINT_KEYS AI_FINGERPRINT_ACTIVE_KEY_ID AI_ADMISSION_REDIS_URL AI_ADMISSION_KEY_HMAC_SECRET; do
+    value="${!name:-}"
+    if [[ -z "$value" || "$value" == *$'\n'* || "$value" == *$'\r'* || "$value" == *'$'* ]]; then
+      die "Missing or invalid DEV AI input: $name"
+    fi
+  done
+  unset value
+  [[ "$DEV_AI_ADMISSION_REDIS_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || die "Pin DEV AI admission Redis by digest"
+  [[ "$DEV_AI_ADMISSION_REDIS_ACL_FILE" == /* && -f "$DEV_AI_ADMISSION_REDIS_ACL_FILE" ]] || die "Missing host Redis ACL file"
+  ai_gateway_values=(
+    "AI_REQUEST_SIGNING_KEY=${AI_REQUEST_SIGNING_KEY}"
+    "AI_REQUEST_SIGNING_KEY_ID=${AI_REQUEST_SIGNING_KEY_ID}"
+    "AI_ADMISSION_REDIS_URL=${AI_ADMISSION_REDIS_URL}"
+    "AI_ADMISSION_KEY_HMAC_SECRET=${AI_ADMISSION_KEY_HMAC_SECRET}"
+  )
+  ai_service_values=(
+    "AI_DEV_LIVE_PILOT_POLICY=${AI_DEV_LIVE_PILOT_POLICY}"
+    "AI_DEV_OPENAI_PROJECT=proj_7rmM2YsAWT2cG22kfp0e5p42"
+    "AI_DEV_OPENAI_API_KEY=${AI_DEV_OPENAI_API_KEY}"
+    "DATABASE_URL=${DEV_AI_DATABASE_URL}"
+    "AI_REQUEST_VERIFICATION_KEYS=${AI_REQUEST_VERIFICATION_KEYS}"
+    "AI_MESSAGE_ENCRYPTION_KEYS=${AI_MESSAGE_ENCRYPTION_KEYS}"
+    "AI_MESSAGE_ENCRYPTION_ACTIVE_KEY_ID=${AI_MESSAGE_ENCRYPTION_ACTIVE_KEY_ID}"
+    "AI_FINGERPRINT_KEYS=${AI_FINGERPRINT_KEYS}"
+    "AI_FINGERPRINT_ACTIVE_KEY_ID=${AI_FINGERPRINT_ACTIVE_KEY_ID}"
+  )
+fi
+
 section "Service Env Files"
 write_env_file "${DEPLOY_PATH}/apps/api-gateway/.env.dev" \
   "PORT=4000" \
@@ -79,29 +121,34 @@ write_env_file "${DEPLOY_PATH}/apps/api-gateway/.env.dev" \
   "ACCOUNTING_SERVICE_URL=http://accounting-service:4008" \
   "INVENTORY_SERVICE_URL=http://inventory-service:4009" \
   "AI_SERVICE_URL=http://ai-service:4011" \
-  "AI_REQUEST_SIGNING_ENABLED=false" \
-  "AI_RESOURCE_SAFEGUARDS_ENABLED=false" \
-  "AI_INTERNAL_DEMO_ENABLED=false"
+  "AI_DEV_LIVE_PILOT_ENABLED=${ai_live}" \
+  "AI_REQUEST_SIGNING_ENABLED=${ai_live}" \
+  "AI_RESOURCE_SAFEGUARDS_ENABLED=${ai_live}" \
+  "AI_INTERNAL_DEMO_ENABLED=false" \
+  "${ai_gateway_values[@]}"
 
-# Availability is not execution authorization. Deliberately omit all DB/Redis/keyring credentials.
+# Availability is not execution authorization. Inject execution inputs only when opted in.
 write_env_file "${DEPLOY_PATH}/apps/ai-service/.env.dev" \
+  "DEPLOY_ENV=${DEPLOY_ENV}" \
   "NODE_ENV=production" \
   "AI_SERVICE_PORT=4011" \
   "AI_PROVIDER=mock" \
   "AI_POLICY_VERSION=dev-eligibility-v1" \
   "JWT_SECRET=${JWT_SECRET}" \
   "AI_AUTHENTICATED_ROUTES_ENABLED=true" \
+  "AI_DEV_LIVE_PILOT_ENABLED=${ai_live}" \
   "AI_ENABLED=false" \
   "AI_MOCK_ENABLED=false" \
   "AI_INTERNAL_DEMO_ENABLED=false" \
-  "AI_PERSISTENCE_ENABLED=false" \
-  "AI_MESSAGE_ENCRYPTION_ENABLED=false" \
-  "AI_MESSAGE_OPERATIONS_ENABLED=false" \
-  "AI_REQUEST_VERIFICATION_ENABLED=false" \
-  "AI_CONVERSATION_HTTP_ENABLED=false" \
-  "AI_RESOURCE_SAFEGUARDS_ENABLED=false" \
-  "AI_RETENTION_CLEANUP_ENABLED=false" \
-  "AI_RETENTION_SCHEDULER_ENABLED=false"
+  "AI_PERSISTENCE_ENABLED=${ai_live}" \
+  "AI_MESSAGE_ENCRYPTION_ENABLED=${ai_live}" \
+  "AI_MESSAGE_OPERATIONS_ENABLED=${ai_live}" \
+  "AI_REQUEST_VERIFICATION_ENABLED=${ai_live}" \
+  "AI_CONVERSATION_HTTP_ENABLED=${ai_live}" \
+  "AI_RESOURCE_SAFEGUARDS_ENABLED=${ai_live}" \
+  "AI_RETENTION_CLEANUP_ENABLED=${ai_live}" \
+  "AI_RETENTION_SCHEDULER_ENABLED=${ai_live}" \
+  "${ai_service_values[@]}"
 
 write_env_file "${DEPLOY_PATH}/apps/auth-service/.env.dev" \
   "PORT=4001" \
@@ -264,7 +311,7 @@ write_env_file "${DEPLOY_PATH}/apps/inventory-service/.env.dev" \
 log "✓ Service env files written"
 
 section "Compose Validation"
-validate_compose_render
+docker_compose config --quiet
 log "✓ docker compose config"
 
 section "Registry Auth"
@@ -295,15 +342,85 @@ preflight_runtime_env "$MARKETING_SERVICE_IMAGE" "${DEPLOY_PATH}/apps/marketing-
 preflight_runtime_env "$REINSURANCE_SERVICE_IMAGE" "${DEPLOY_PATH}/apps/reinsurance-service/.env.dev" "dist/config/runtime-env.js" "reinsurance-service"
 preflight_runtime_env "$ACCOUNTING_SERVICE_IMAGE" "${DEPLOY_PATH}/apps/accounting-service/.env.dev" "dist/config/runtime-env.js" "accounting-service"
 preflight_runtime_env "$INVENTORY_SERVICE_IMAGE" "${DEPLOY_PATH}/apps/inventory-service/.env.dev" "dist/config/runtime-env.js" "inventory-service"
-# AI exports a parser rather than a CLI; invoke it explicitly, without a network.
+# Validate both ends and the key ID before either service is replaced.
+docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/api-gateway/.env.dev" \
+  "$API_GATEWAY_IMAGE" node -e '
+    const {devLivePilotEnabled, parseAiSigningConfig} = require("./dist/proxy/ai-request-integrity.js");
+    try {
+      if (devLivePilotEnabled() !== (process.env.AI_DEV_LIVE_PILOT_ENABLED === "true") ||
+          parseAiSigningConfig(process.env).enabled !== devLivePilotEnabled()) process.exit(1);
+    } catch { process.exit(1); }'
 docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/ai-service/.env.dev" \
-  "$AI_SERVICE_IMAGE" node -e 'const c=require("./dist/config/runtime-env.js").parseRuntimeEnv(process.env);if(!c.AI_AUTHENTICATED_ROUTES_ENABLED||Object.entries(c).some(([k,v])=>k.endsWith("_ENABLED")&&k!=="AI_AUTHENTICATED_ROUTES_ENABLED"&&v!==false))process.exit(1);'
+  -e "EXPECTED_AI_SIGNING_KEY_ID=${AI_REQUEST_SIGNING_KEY_ID:-}" "$AI_SERVICE_IMAGE" node -e '
+    try {
+      const {parseRuntimeEnv}=require("./dist/config/runtime-env.js");
+      const c=parseRuntimeEnv(process.env);
+      if (!c.AI_AUTHENTICATED_ROUTES_ENABLED || c.AI_ENABLED || c.AI_MOCK_ENABLED || c.AI_INTERNAL_DEMO_ENABLED) process.exit(1);
+      if (c.AI_DEV_LIVE_PILOT_ENABLED) {
+        const db=new URL(c.DATABASE_URL);
+        if (db.pathname !== "/workphelo_ai_dev_pilot" || db.username !== "pilot_app") process.exit(1);
+        const keys=JSON.parse(c.AI_REQUEST_VERIFICATION_KEYS);
+        if (!keys.some(key => key.id === process.env.EXPECTED_AI_SIGNING_KEY_ID)) process.exit(1);
+        const {matchesDevPilotEnvelope}=require("./dist/inference/dev-live-pilot.service.js");
+        const {PRODUCT_GUIDANCE_CATALOG}=require("./dist/inference/demo-guidance.js");
+        const policy=c.AI_DEV_LIVE_PILOT_POLICY;
+        if (policy.expiresAtMs <= Date.now() || policy.entries.some(({entryId}) => {
+          const entry=PRODUCT_GUIDANCE_CATALOG.entries.find(({id}) => id === entryId);
+          return !entry || !matchesDevPilotEnvelope(policy, entry.question);
+        })) process.exit(1);
+      } else if (Object.entries(c).some(([k,v])=>k.endsWith("_ENABLED")&&k!=="AI_AUTHENTICATED_ROUTES_ENABLED"&&v!==false)) {
+        process.exit(1);
+      }
+    } catch { process.exit(1); }'
 log "✓ Runtime env validation passed"
 
 section "Infrastructure Services"
 docker_compose up -d --no-build redis rabbitmq
 wait_for_container_health redis
 wait_for_container_health rabbitmq
+if [[ "$ai_live" == true ]]; then
+  # Operations initializes the ACL and current epoch before the opt-in rollout.
+  docker_compose run --rm --no-deps api-gateway node -e '
+    const {createHmac}=require("node:crypto");
+    const Redis=require("ioredis");
+    const timer=setTimeout(() => process.exit(1), 5000);
+    const check=async () => {
+      const url=new URL(process.env.AI_ADMISSION_REDIS_URL);
+      if (url.protocol !== "redis:" || url.hostname !== "ai-admission-redis" ||
+          url.username !== "ai-admission" || !url.password || url.port !== "6379" || url.pathname !== "/0") throw Error();
+      const key=Buffer.from(process.env.AI_ADMISSION_KEY_HMAC_SECRET,"base64");
+      if (key.length !== 32 || key.toString("base64") !== process.env.AI_ADMISSION_KEY_HMAC_SECRET) throw Error();
+      const redis=new Redis(url.toString(),{retryStrategy:()=>null,maxRetriesPerRequest:0});
+      redis.on("error",()=>undefined);
+      try {
+        const server=await redis.info("server");
+        const memory=await redis.info("memory");
+        const version=Number(server.match(/redis_version:(\d+)\./)?.[1] ?? 0);
+        const runId=server.match(/run_id:([a-f0-9]+)\r?\n/)?.[1];
+        const tag=createHmac("sha256",key).update("workphelo.ai.admission.v1").digest("hex");
+        if (version<7 || !runId || !/^maxmemory:67108864\r?$/m.test(memory) ||
+            !/^maxmemory_policy:noeviction\r?$/m.test(memory) ||
+            !/^aof_enabled:1\r?$/m.test(await redis.info("persistence")) ||
+            await redis.get("ai:admission:v1:epoch") !== runId+":"+tag) throw Error();
+      } finally { key.fill(0); redis.disconnect(); }
+    };
+    check().catch(()=>{process.exitCode=1;}).finally(()=>clearTimeout(timer));' \
+    || die "DEV AI admission Redis is not ready"
+  docker_compose run --rm --no-deps ai-service node -e '
+    const {PrismaClient}=require("./prisma/generated/client");
+    const db=new PrismaClient({log:[],errorFormat:"minimal"});
+    const timer=setTimeout(() => process.exit(1),5000);
+    const verify=async()=>{
+      const [target]=await db.$queryRaw`SELECT current_database() AS db, current_user AS role`;
+      if (target?.db !== "workphelo_ai_dev_pilot" || target?.role !== "pilot_app") throw Error();
+      await db.aiDevPilotAttempt.findFirst({select:{operationId:true}});
+      await db.$queryRaw`SELECT CAST(${"ASSISTANT"} AS ai."AiMessageRole")::text`;
+    };
+    verify().catch(()=>{process.exitCode=1;}).finally(async()=>{
+      await db.$disconnect().catch(()=>{process.exitCode=1;});
+      clearTimeout(timer);
+    });' || die "DEV AI database target or migration is not ready"
+fi
 log "✓ Infrastructure services healthy"
 
 section "Database Migrations"

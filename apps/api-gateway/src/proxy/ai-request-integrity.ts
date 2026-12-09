@@ -26,6 +26,18 @@ const text = (value: unknown): value is string =>
 export type AiSigningConfig = Readonly<
   { enabled: false } | { enabled: true; keyId: string; key: KeyObject }
 >;
+export function devLivePilotEnabled(
+  env: Record<string, unknown> = process.env,
+): boolean {
+  return (
+    env.DEPLOY_ENV === 'dev' &&
+    ['development', 'test', 'production'].includes(String(env.NODE_ENV)) &&
+    env.AI_DEV_LIVE_PILOT_ENABLED === 'true' &&
+    (env.AI_INTERNAL_DEMO_ENABLED === undefined ||
+      env.AI_INTERNAL_DEMO_ENABLED === 'false')
+  );
+}
+
 export function parseAiSigningConfig(
   env: Record<string, unknown>,
 ): AiSigningConfig {
@@ -36,7 +48,9 @@ export function parseAiSigningConfig(
     return Object.freeze({ enabled: false });
   if (
     env.AI_REQUEST_SIGNING_ENABLED !== 'true' ||
-    !['test', 'development'].includes(String(env.NODE_ENV))
+    ((!['test', 'development'].includes(String(env.NODE_ENV)) ||
+      env.AI_DEV_LIVE_PILOT_ENABLED === 'true') &&
+      !devLivePilotEnabled(env))
   )
     throw new AiRequestIntegrityError(503);
   let material: Buffer | undefined;
@@ -190,6 +204,7 @@ export interface SignedAiForwardingDescriptor {
 }
 interface Snapshot {
   demoIntent: boolean;
+  livePilotIntent: boolean;
   method: 'GET' | 'POST' | 'DELETE';
   path: string;
   rawQuery: string;
@@ -212,6 +227,7 @@ const signedDescriptors = new WeakMap<
 export interface AiForwardingInput {
   // Trusted Gateway configuration only, never populated from browser headers/body.
   demoIntent?: boolean;
+  livePilotIntent?: boolean;
   method: string;
   externalTarget: string;
   headers: http.IncomingHttpHeaders;
@@ -257,6 +273,11 @@ export function buildAiForwardingDescriptor(
 ): AiForwardingDescriptor {
   try {
     if (input.demoIntent !== undefined && typeof input.demoIntent !== 'boolean')
+      throw new AiRequestIntegrityError();
+    if (
+      input.livePilotIntent !== undefined &&
+      typeof input.livePilotIntent !== 'boolean'
+    )
       throw new AiRequestIntegrityError();
     const target = input.externalTarget;
     validateAiConversationTarget(input.method, target);
@@ -381,6 +402,7 @@ export function buildAiForwardingDescriptor(
       throw new AiRequestIntegrityError();
     const snapshot: Snapshot = {
       demoIntent: input.demoIntent ?? false,
+      livePilotIntent: input.livePilotIntent === true,
       method: input.method as Snapshot['method'],
       path: '/api' + suffix,
       rawQuery,
@@ -436,10 +458,17 @@ export class AiRequestIntegritySigner {
     }
   }
   seal(descriptor: AiForwardingDescriptor): SignedAiForwardingDescriptor {
-    if (!this.config.enabled || process.env.NODE_ENV === 'production')
-      throw new AiRequestIntegrityError(503);
+    if (!this.config.enabled) throw new AiRequestIntegrityError(503);
     const snapshot = descriptors.get(descriptor);
     if (!snapshot) throw new AiRequestIntegrityError();
+    if (
+      ((process.env.NODE_ENV === 'production' ||
+        process.env.AI_DEV_LIVE_PILOT_ENABLED === 'true') &&
+        !snapshot.livePilotIntent) ||
+      snapshot.livePilotIntent !== devLivePilotEnabled() ||
+      (snapshot.livePilotIntent && snapshot.demoIntent)
+    )
+      throw new AiRequestIntegrityError(503);
     const now = Math.floor(Date.now() / 1000);
     const exp = Math.min(now + 10, Math.ceil(snapshot.deadlineAtMs / 1000));
     if (
@@ -450,7 +479,8 @@ export class AiRequestIntegritySigner {
       throw new AiRequestIntegrityError();
     const proof = jwt.sign(
       {
-        v: 1,
+        v: snapshot.livePilotIntent ? 2 : 1,
+        ...(snapshot.livePilotIntent ? { livePilotIntent: true } : {}),
         demoIntent: snapshot.demoIntent,
         method: snapshot.method,
         pathHash: fieldHash('path', snapshot.path),

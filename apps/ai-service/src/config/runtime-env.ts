@@ -2,9 +2,111 @@ import { KeyRingConfigurationError, parseEncryptionKeys } from '../encryption/ke
 import { parseFingerprintKeys } from '../persistence/submission-fingerprint.service';
 import { parseVerificationKeys } from '../request-integrity/verification-keys';
 
+export const DEV_LIVE_PROJECT = 'proj_7rmM2YsAWT2cG22kfp0e5p42';
+
+export interface DevLivePilotPolicy {
+  readonly revision: number;
+  readonly validFromMs: number;
+  readonly expiresAtMs: number;
+  readonly budgetMicros: number;
+  readonly principals: readonly Readonly<{ tenantId: string; userId: string }>[];
+  readonly entries: readonly Readonly<{ entryId: string; envelopeSha256: string }>[];
+}
+
+export function isDevPilotPrincipal(
+  policy: DevLivePilotPolicy | undefined,
+  tenantId: string,
+  userId: string,
+  now = Date.now(),
+): boolean {
+  return (
+    !!policy &&
+    now >= policy.validFromMs &&
+    now < policy.expiresAtMs &&
+    policy.principals.some((entry) => entry.tenantId === tenantId && entry.userId === userId)
+  );
+}
+
+function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
+  const invalid = () => new RuntimeConfigurationError('AI_DEV_LIVE_PILOT_POLICY');
+  if (typeof raw !== 'string' || Buffer.byteLength(raw) > 4096) throw invalid();
+  const exact = (value: unknown, keys: string[]): value is Record<string, unknown> =>
+    !!value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).sort().join(',') === keys.sort().join(',');
+  const id = (value: unknown): value is string =>
+    typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
+  const positive = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw invalid();
+  }
+  if (
+    !exact(value, [
+      'revision',
+      'validFromMs',
+      'expiresAtMs',
+      'budgetMicros',
+      'principals',
+      'entries',
+    ]) ||
+    !positive(value.revision) ||
+    !positive(value.validFromMs) ||
+    !positive(value.expiresAtMs) ||
+    value.expiresAtMs <= value.validFromMs ||
+    value.expiresAtMs - value.validFromMs > 8 * 3600_000 ||
+    !positive(value.budgetMicros) ||
+    value.budgetMicros > 10_000 ||
+    !Array.isArray(value.principals) ||
+    value.principals.length < 1 ||
+    value.principals.length > 10 ||
+    !Array.isArray(value.entries) ||
+    value.entries.length < 1 ||
+    value.entries.length > 4
+  )
+    throw invalid();
+  const principals = value.principals.map((item: unknown) => {
+    if (!exact(item, ['tenantId', 'userId']) || !id(item.tenantId) || !id(item.userId))
+      throw invalid();
+    return Object.freeze({ tenantId: item.tenantId, userId: item.userId });
+  });
+  const entries = value.entries.map((item: unknown) => {
+    if (
+      !exact(item, ['entryId', 'envelopeSha256']) ||
+      !id(item.entryId) ||
+      typeof item.envelopeSha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(item.envelopeSha256)
+    )
+      throw invalid();
+    return Object.freeze({ entryId: item.entryId, envelopeSha256: item.envelopeSha256 });
+  });
+  if (
+    new Set(principals.map(({ tenantId, userId }) => JSON.stringify([tenantId, userId]))).size !==
+      principals.length ||
+    new Set(entries.map(({ entryId }) => entryId)).size !== entries.length
+  )
+    throw invalid();
+  return Object.freeze({
+    revision: value.revision,
+    validFromMs: value.validFromMs,
+    expiresAtMs: value.expiresAtMs,
+    budgetMicros: value.budgetMicros,
+    principals: Object.freeze(principals),
+    entries: Object.freeze(entries),
+  });
+}
+
 export interface AiRuntimeConfig {
   NODE_ENV: 'development' | 'test' | 'production';
+  DEPLOY_ENV?: 'dev';
   AI_PROVIDER: 'mock';
+  AI_DEV_LIVE_PILOT_ENABLED: boolean;
+  AI_DEV_LIVE_PILOT_POLICY?: DevLivePilotPolicy;
+  AI_DEV_OPENAI_API_KEY?: string;
   AI_ENABLED: boolean;
   AI_MOCK_ENABLED: boolean;
   AI_INTERNAL_DEMO_ENABLED: boolean;
@@ -109,12 +211,29 @@ export function parseRuntimeEnv(env: Record<string, unknown>): AiRuntimeConfig {
       !conversationHttpEnabled)
   )
     throw new RuntimeConfigurationError('AI_INTERNAL_DEMO_ENABLED/AI_RUNTIME_SCOPE');
+  const livePilot = booleanValue(env, 'AI_DEV_LIVE_PILOT_ENABLED');
+  if (
+    livePilot &&
+    (env.DEPLOY_ENV !== 'dev' ||
+      demoEnabled ||
+      enabled ||
+      mockEnabled ||
+      !conversationHttpEnabled ||
+      !cleanupEnabled ||
+      !schedulerEnabled ||
+      env.AI_DEV_OPENAI_PROJECT !== DEV_LIVE_PROJECT ||
+      typeof env.AI_DEV_OPENAI_API_KEY !== 'string' ||
+      !/^[!-~]{1,512}$/.test(env.AI_DEV_OPENAI_API_KEY))
+  ) {
+    throw new RuntimeConfigurationError('AI_DEV_LIVE_PILOT_ENABLED/configuration');
+  }
+  const pilotPolicy = livePilot ? parseDevLivePolicy(env.AI_DEV_LIVE_PILOT_POLICY) : undefined;
   const safeguards = booleanValue(env, 'AI_RESOURCE_SAFEGUARDS_ENABLED');
   if (safeguards && !persistenceEnabled)
     throw new RuntimeConfigurationError('AI_RESOURCE_SAFEGUARDS_ENABLED');
   if (
     conversationHttpEnabled &&
-    (nodeEnv === 'production' ||
+    ((nodeEnv === 'production' && !livePilot) ||
       !safeguards ||
       !authenticatedRoutes ||
       !persistenceEnabled ||
@@ -133,7 +252,7 @@ export function parseRuntimeEnv(env: Record<string, unknown>): AiRuntimeConfig {
     }
   }
   if (
-    (cleanupEnabled && (!persistenceEnabled || nodeEnv === 'production')) ||
+    (cleanupEnabled && (!persistenceEnabled || (nodeEnv === 'production' && !livePilot))) ||
     (schedulerEnabled && !cleanupEnabled)
   )
     throw new RuntimeConfigurationError(
@@ -192,6 +311,14 @@ export function parseRuntimeEnv(env: Record<string, unknown>): AiRuntimeConfig {
   return {
     NODE_ENV: nodeEnv as AiRuntimeConfig['NODE_ENV'],
     AI_PROVIDER: 'mock',
+    AI_DEV_LIVE_PILOT_ENABLED: livePilot,
+    ...(pilotPolicy
+      ? {
+          DEPLOY_ENV: 'dev' as const,
+          AI_DEV_LIVE_PILOT_POLICY: pilotPolicy,
+          AI_DEV_OPENAI_API_KEY: env.AI_DEV_OPENAI_API_KEY as string,
+        }
+      : {}),
     AI_ENABLED: enabled,
     AI_MOCK_ENABLED: mockEnabled,
     AI_INTERNAL_DEMO_ENABLED: demoEnabled,

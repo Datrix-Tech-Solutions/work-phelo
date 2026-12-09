@@ -4,7 +4,7 @@ import type {
   AiConversation,
   AiConversationDetail,
   AiCreatedConversation,
-  AiDemoTurn,
+  AiSubmittedTurn,
   AiEligibility,
   AiPage,
 } from '@/types/ai';
@@ -14,7 +14,7 @@ export interface AiConversationsClient {
   list(cursor?: string): Promise<AiPage<AiConversation>>;
   detail(id: string, cursor?: string): Promise<AiConversationDetail>;
   create(idempotencyKey: string): Promise<AiCreatedConversation>;
-  send(id: string, content: string, idempotencyKey: string): Promise<AiDemoTurn>;
+  send(id: string, content: string, idempotencyKey: string): Promise<AiSubmittedTurn>;
   remove(id: string): Promise<void>;
 }
 
@@ -35,11 +35,14 @@ export const apiConversations: AiConversationsClient = {
     api.post<AiCreatedConversation>('/ai/conversations', {}, keyHeader(key)).then((r) => r.data),
   send: (id, content, key) =>
     api
-      .post<AiDemoTurn>(`/ai/conversations/${id}/messages`, { content }, keyHeader(key))
+      .post<AiSubmittedTurn>(`/ai/conversations/${id}/messages`, { content }, keyHeader(key))
       .then((r) => r.data),
   remove: (id) => api.delete(`/ai/conversations/${id}`).then(() => undefined),
 };
 
-// The UI is being built first, so it runs on fake data. Change this to apiConversations to connect
-// the back-end. Until then this must not be released: every user would see the fake chat.
-export const aiConversations: AiConversationsClient = mockConversations;
+// Use the authenticated client for hosted DEV and the local Compose upstream.
+export const aiConversations: AiConversationsClient =
+  process.env.NEXT_PUBLIC_API_URL === 'https://dev-api.workphelo.com/api/v1' ||
+  process.env.NEXT_PUBLIC_API_URL === 'http://api-gateway:4000/api/v1'
+    ? apiConversations
+    : mockConversations;

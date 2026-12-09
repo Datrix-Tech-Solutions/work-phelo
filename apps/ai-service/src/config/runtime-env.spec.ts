@@ -25,6 +25,7 @@ describe('AI runtime configuration', () => {
       AI_ENABLED: false,
       AI_MOCK_ENABLED: false,
       AI_INTERNAL_DEMO_ENABLED: false,
+      AI_DEV_LIVE_PILOT_ENABLED: false,
       AI_AUTHENTICATED_ROUTES_ENABLED: false,
       AI_PERSISTENCE_ENABLED: false,
       AI_MESSAGE_ENCRYPTION_ENABLED: false,
@@ -47,6 +48,20 @@ describe('AI runtime configuration', () => {
       AI_REQUEST_TIMEOUT_MS: 5000,
     });
   });
+
+  it.each(['production', 'development', 'test'])(
+    'rejects live pilot activation under NODE_ENV %s outside DEV',
+    (NODE_ENV) => {
+      expect(() =>
+        parseRuntimeEnv({
+          ...valid,
+          NODE_ENV,
+          DEPLOY_ENV: 'prod',
+          AI_DEV_LIVE_PILOT_ENABLED: 'true',
+        }),
+      ).toThrow('AI_DEV_LIVE_PILOT_ENABLED');
+    },
+  );
 
   it('accepts explicit non-production flags and boundary values', () => {
     expect(

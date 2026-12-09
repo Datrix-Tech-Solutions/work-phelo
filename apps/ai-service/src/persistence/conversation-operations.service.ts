@@ -2,7 +2,9 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { INFERENCE_PROVIDER, InferenceProvider } from '../inference/inference-provider';
 import { demoGuidance, matchGuidanceCandidate } from '../inference/demo-guidance';
-import { randomUUID } from 'crypto';
+import { DevLivePilotService } from '../inference/dev-live-pilot.service';
+import type { ConversationGrant } from '../security/conversation-authorization.service';
+import { createHash, randomUUID } from 'crypto';
 import { Prisma } from '../../prisma/generated/client';
 import { MessageContextFactory } from '../encryption/message-context';
 import {
@@ -44,6 +46,7 @@ export class ConversationOperationsService {
     private readonly contexts: MessageContextFactory,
     @Optional() private readonly config?: ConfigService,
     @Optional() @Inject(INFERENCE_PROVIDER) private readonly provider?: InferenceProvider,
+    @Optional() private readonly livePilot?: DevLivePilotService,
   ) {}
 
   private async lock(tx: Prisma.TransactionClient, owner: Owner, id: string, write = true) {
@@ -74,6 +77,7 @@ export class ConversationOperationsService {
     conversationId: string,
     content: string,
     idempotencyKey: string,
+    grant?: ConversationGrant<'append'>,
   ) {
     const owner = requireOwnership(context);
     this.fingerprints.requireEnabled();
@@ -97,20 +101,36 @@ export class ConversationOperationsService {
       )
         throw new ConversationOperationError(503);
     }
-    return this.database.transaction(async (tx) => {
+    const live = this.config?.get<boolean>('AI_DEV_LIVE_PILOT_ENABLED') === true;
+    const deadline = ownershipDeadline(context);
+    const scope = appendReceiptLockScope(owner.tenantId, owner.ownerUserId, idempotencyKey);
+    const receiptWhere = {
+      tenantId_ownerUserId_operation_idempotencyKey: {
+        ...owner,
+        operation: 'APPEND_MESSAGE' as const,
+        idempotencyKey,
+      },
+    };
+    const lockTurn = async (tx: Prisma.TransactionClient) => {
       // The receipt scope spans conversations. Acquire this lock before the parent lock.
-      const scope = appendReceiptLockScope(owner.tenantId, owner.ownerUserId, idempotencyKey);
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${scope}, 0))::text`;
       const conversation = await this.lock(tx, owner, conversationId);
-      const receipt = await tx.aiSubmissionReceipt.findUnique({
-        where: {
-          tenantId_ownerUserId_operation_idempotencyKey: {
-            ...owner,
-            operation: 'APPEND_MESSAGE',
-            idempotencyKey,
-          },
-        },
-      });
+      const receipt = await tx.aiSubmissionReceipt.findUnique({ where: receiptWhere });
+      return { conversation, receipt };
+    };
+    const operationId = createHash('sha256').update(scope).digest('hex');
+    const liveReply = live
+      ? await this.generateLiveTurn({
+          context,
+          content,
+          operationId,
+          deadline,
+          grant,
+          lockTurn,
+        })
+      : undefined;
+    return this.database.transaction(async (tx) => {
+      const { conversation, receipt } = await lockTurn(tx);
       if (receipt) {
         const now = await this.live(tx, conversation);
         if (receipt.expiresAt <= now) throw new ConversationOperationError(404);
@@ -149,6 +169,14 @@ export class ConversationOperationsService {
             demo: { mode: 'scripted-demo' as const, synthetic: true as const, reply: storedReply },
           };
         }
+        if (
+          live &&
+          !(await tx.aiConversationMessage.findFirst({
+            where: { ...owner, conversationId, sequence: result.sequence + 1, role: 'ASSISTANT' },
+            select: { id: true },
+          }))
+        )
+          throw new ConversationOperationError(503);
         await this.live(tx, conversation);
         return result;
       }
@@ -157,7 +185,8 @@ export class ConversationOperationsService {
       const fingerprint = this.fingerprints.create(input);
       // The local mock receives only the server-owned question. Candidates are
       // pending Product review and cannot be used for external inference.
-      let reply: string | undefined;
+      if (live && !liveReply) throw new ConversationOperationError(503);
+      let reply = liveReply?.answer;
       if (demo) {
         if (!this.provider) throw new ConversationOperationError(503);
         const request = {
@@ -181,7 +210,8 @@ export class ConversationOperationsService {
         reply = generated.text;
       }
       const sequence = conversation.nextMessageSequence;
-      if (sequence >= 2147483647 - (demo ? 1 : 0)) throw new ConversationOperationError(503);
+      if (sequence >= 2147483647 - (reply !== undefined ? 1 : 0))
+        throw new ConversationOperationError(503);
       const id = randomUUID();
       const envelope = this.encryption.encryptMessage(
         candidate.question,
@@ -197,14 +227,15 @@ export class ConversationOperationsService {
         select: resultSelect,
       });
       let assistant;
-      if (demo) {
+      if (reply !== undefined) {
+        const assistantRole = live ? 'ASSISTANT' : 'DEMO_ASSISTANT';
         const assistantId = randomUUID();
         const encrypted = this.encryption.encryptMessage(
-          reply!,
+          reply,
           this.contexts.forMessage(context, {
             conversationId,
             messageId: assistantId,
-            role: 'DEMO_ASSISTANT',
+            role: assistantRole,
             sequence: sequence + 1,
           }),
         );
@@ -214,14 +245,14 @@ export class ConversationOperationsService {
             conversationId,
             ...owner,
             sequence: sequence + 1,
-            role: 'DEMO_ASSISTANT',
+            role: assistantRole,
             ...encrypted,
           },
         });
       }
       await tx.aiConversation.update({
         where: { id: conversationId },
-        data: { nextMessageSequence: sequence + (demo ? 2 : 1) },
+        data: { nextMessageSequence: sequence + (assistant ? 2 : 1) },
       });
       const receiptCreatedAt = await this.live(tx, conversation);
       await tx.aiSubmissionReceipt.create({
@@ -239,7 +270,20 @@ export class ConversationOperationsService {
         },
       });
       await this.live(tx, conversation);
-      if (assistant)
+      if (liveReply) {
+        const usage = liveReply.usage;
+        await tx.aiDevPilotAttempt.update({
+          where: { operationId },
+          data: {
+            completedAt: receiptCreatedAt,
+            ...(usage.status === 'reported'
+              ? { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }
+              : {}),
+            ...liveReply.ids,
+          },
+        });
+      }
+      if (demo && assistant)
         return {
           ...message,
           demo: {
@@ -249,7 +293,97 @@ export class ConversationOperationsService {
           },
         };
       return message;
-    }, ownershipDeadline(context));
+    }, deadline);
+  }
+
+  private async generateLiveTurn({
+    context,
+    content,
+    operationId,
+    deadline,
+    grant,
+    lockTurn,
+  }: {
+    context: OwnershipContext;
+    content: string;
+    operationId: string;
+    deadline: number | undefined;
+    grant: ConversationGrant<'append'> | undefined;
+    lockTurn: (tx: Prisma.TransactionClient) => Promise<{ receipt: object | null }>;
+  }) {
+    if (!this.livePilot || !grant || !deadline) throw new ConversationOperationError(503);
+    const owner = requireOwnership(context);
+    // First serve committed idempotency replays. The write transaction verifies their binding.
+    if (await this.database.transaction(async (tx) => !!(await lockTurn(tx)).receipt, deadline))
+      return;
+    if (!matchGuidanceCandidate(content)) throw new ConversationOperationError(400);
+    let budgetDenied = false;
+    const result = await this.livePilot.generate({
+      grant,
+      ...owner,
+      operationId,
+      question: content,
+      deadlineAtMs: deadline,
+      recheck: () => {
+        requireOwnership(context);
+      },
+      reserve: (revision, costMicros, budgetMicros, until) =>
+        this.database.transaction(async (tx) => {
+          // Serialize across the dedicated pilot DB. Holds never reset by process or policy revision.
+          await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('workphelo.ai.dev-live-budget.v1', 0))::text`;
+          if (
+            (await lockTurn(tx)).receipt ||
+            (await tx.aiDevPilotAttempt.findUnique({ where: { operationId } }))
+          )
+            return false;
+          const [limits] = await tx.$queryRaw<
+            { held: bigint; inflight: boolean; revision: number }[]
+          >`
+            SELECT COALESCE(SUM("costMicros"), 0)::bigint AS held,
+              COALESCE(bool_or("completedAt" IS NULL AND "inFlightUntil" > clock_timestamp()), false) AS inflight,
+              COALESCE(MAX("policyRevision"), 0) AS revision FROM ai."AiDevPilotAttempt"`;
+          if (revision < limits.revision) return false;
+          if (limits.inflight || limits.held + BigInt(costMicros) > BigInt(budgetMicros)) {
+            budgetDenied = true;
+            return false;
+          }
+          if (Date.now() >= until) return false;
+          await tx.aiDevPilotAttempt.create({
+            data: {
+              operationId,
+              policyRevision: revision,
+              costMicros,
+              inFlightUntil: new Date(until),
+            },
+          });
+          return true;
+        }, deadline),
+      atSubmission: async (revision, start) => {
+        const admitted = await this.database.transaction(async (tx) => {
+          if ((await lockTurn(tx)).receipt) return false;
+          const [claim] = await tx.$queryRaw<{ valid: boolean }[]>`
+            SELECT EXISTS(
+              SELECT 1 FROM ai."AiDevPilotAttempt" WHERE "operationId"=${operationId}
+              AND "policyRevision"=${revision} AND "completedAt" IS NULL
+              AND "inFlightUntil">clock_timestamp()
+            ) AND NOT EXISTS(
+              SELECT 1 FROM ai."AiDevPilotAttempt" WHERE "policyRevision">${revision}
+            ) AS valid`;
+          return claim.valid;
+        }, deadline);
+        // Never start external I/O inside the retryable DB transaction.
+        if (admitted && Date.now() < deadline) start();
+      },
+    });
+    if (result.status === 'completed') return result;
+    // A concurrent request may have committed between the receipt read and reservation.
+    if (
+      result.submissionState === 'NOT_SUBMITTED' &&
+      (await this.database.transaction(async (tx) => !!(await lockTurn(tx)).receipt, deadline))
+    )
+      return;
+    if (budgetDenied || result.code === 'RATE_LIMITED') throw new ConversationOperationError(429);
+    throw new ConversationOperationError(result.code === 'DEADLINE_EXCEEDED' ? 504 : 503);
   }
 
   private demoReply(
@@ -318,7 +452,7 @@ export class ConversationOperationsService {
         id: string;
         conversationId: string;
         sequence: number;
-        role: 'USER' | 'DEMO_ASSISTANT';
+        role: 'USER' | 'DEMO_ASSISTANT' | 'ASSISTANT';
         createdAt: Date;
         content: string;
       }[] = [];

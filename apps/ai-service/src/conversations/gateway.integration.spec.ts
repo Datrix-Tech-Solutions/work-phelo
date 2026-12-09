@@ -20,7 +20,7 @@ import * as jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { AppModule } from '../app.module';
 import { configureApplication } from '../app.setup';
-import { parseRuntimeEnv } from '../config/runtime-env';
+import { DEV_LIVE_PROJECT, DevLivePilotPolicy, parseRuntimeEnv } from '../config/runtime-env';
 import {
   AI_CLIENT_FACTORY,
   AiDatabaseService,
@@ -29,6 +29,9 @@ import {
 import { RequestNonceStore } from '../persistence/request-nonce.store';
 import { AuthorizedConversationOperations } from '../security/conversation-authorization.service';
 import * as guidance from '../inference/demo-guidance';
+import * as disclosure from '../inference/approved-guidance-input';
+import { DEV_LIVE_HTTP } from '../inference/dev-live-pilot.service';
+import { serializeOpenAiResponsesBody } from '../inference/openai-responses.adapter';
 import { INFERENCE_PROVIDER, InferenceProvider } from '../inference/inference-provider';
 
 // Load actual Gateway TS recursively in memory, not stale dist or a cross-workspace production dependency.
@@ -126,7 +129,11 @@ function raw(origin: string, wire: Wire): Promise<{ status: number; body: string
     call.end(wire.body);
   });
 }
-async function harness(databaseUrl?: string, demo = false) {
+async function harness(
+  databaseUrl?: string,
+  demo = false,
+  pilot?: { policy: DevLivePilotPolicy; transport: typeof fetch },
+) {
   const original = process.env;
   const state = {
     denied: false,
@@ -176,7 +183,18 @@ async function harness(databaseUrl?: string, demo = false) {
   });
   const authOrigin = await listen(auth);
   const base = {
-    NODE_ENV: 'test',
+    NODE_ENV: pilot ? 'production' : 'test',
+    ...(pilot
+      ? {
+          DEPLOY_ENV: 'dev',
+          AI_DEV_LIVE_PILOT_ENABLED: 'true',
+          AI_DEV_LIVE_PILOT_POLICY: JSON.stringify(pilot.policy),
+          AI_DEV_OPENAI_PROJECT: DEV_LIVE_PROJECT,
+          AI_DEV_OPENAI_API_KEY: 'synthetic-fixture-only',
+          AI_RETENTION_CLEANUP_ENABLED: 'true',
+          AI_RETENTION_SCHEDULER_ENABLED: 'true',
+        }
+      : {}),
     AI_PROVIDER: 'mock',
     AI_POLICY_VERSION: 'full-http-test',
     ...(demo
@@ -230,6 +248,7 @@ async function harness(databaseUrl?: string, demo = false) {
         values[name] = value;
       },
     });
+  if (pilot) builder = builder.overrideProvider(DEV_LIVE_HTTP).useValue(pilot.transport);
   if (!databaseUrl)
     builder = builder
       .overrideProvider(AI_CLIENT_FACTORY)
@@ -1532,5 +1551,236 @@ const databaseUrl = process.env.AI_TEST_DATABASE_URL;
         process.env.AI_REQUEST_SIGNING_KEY_ID = signing.id;
       }
     });
+  },
+);
+
+const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseUrl;
+(livePilotDatabase ? describe : describe.skip)(
+  'DEV live pilot through signed Gateway and disposable PostgreSQL',
+  () => {
+    it('persists provider-generated output, blocks unauthorized input and charges each attempt at most once', async () => {
+      const url = new URL(livePilotDatabase!);
+      if (
+        url.hostname !== '127.0.0.1' ||
+        !['/workphelo_ai_dev_live_test', '/workphelo_ai_2b1'].includes(url.pathname) ||
+        url.searchParams.get('schema') !== 'ai'
+      )
+        throw new Error('Disposable pilot database only');
+      const db = createAiClient(livePilotDatabase!);
+      // Only the disposable, pilot-specific database is allowed above.
+      await db.aiDevPilotAttempt.deleteMany();
+      const candidate = guidance.PRODUCT_GUIDANCE_CATALOG.entries.find(
+        ({ id }) => id === 'getting-started',
+      )!;
+      const input = { question: candidate.question, answer: candidate.answer };
+      const tenantId = randomUUID();
+      const userId = randomUUID();
+      const otherUserId = randomUUID();
+      const expiresAtMs = Date.now() + 60_000;
+      // Synthetic test-only disclosure decision. The shipped manifest is never changed.
+      const approved = jest.spyOn(disclosure, 'authorizeGuidance').mockImplementation((question) =>
+        question === input.question
+          ? {
+              input,
+              expiresAtMs,
+              binding: {
+                catalogVersion: guidance.PRODUCT_GUIDANCE_CATALOG.version,
+                entryId: candidate.id,
+                purpose: 'external-product-guidance',
+                contentSha256: 'a'.repeat(64),
+              },
+            }
+          : undefined,
+      );
+      const body = serializeOpenAiResponsesBody(input, 128, true);
+      const providerAnswer = 'Sign into your organization’s workspace to view your modules.';
+      const verifiedCalls: string[] = [];
+      let failed = false;
+      const send: typeof fetch = async (endpoint, init) => {
+        expect(endpoint).toBe('https://api.openai.com/v1/responses');
+        expect(init?.redirect).toBe('error');
+        expect(init?.body).toBe(body);
+        verifiedCalls.push('one attempt');
+        if (failed) {
+          await new Promise<never>((_resolve, reject) => {
+            if (init?.signal?.aborted) reject(new Error('fixture aborted'));
+            else
+              init?.signal?.addEventListener('abort', () => reject(new Error('fixture aborted')), {
+                once: true,
+              });
+          });
+        }
+        return Response.json(
+          {
+            object: 'response',
+            model: 'gpt-6-luna',
+            status: 'completed',
+            id: 'resp_dev_fixture',
+            usage: { input_tokens: 147, output_tokens: 12, total_tokens: 159 },
+            output: [
+              {
+                type: 'message',
+                role: 'assistant',
+                status: 'completed',
+                content: [
+                  {
+                    type: 'output_text',
+                    text: JSON.stringify({ answer: providerAnswer }),
+                    annotations: [],
+                  },
+                ],
+              },
+            ],
+          },
+          { headers: { 'x-request-id': 'req_dev_fixture' } },
+        );
+      };
+      let h: Awaited<ReturnType<typeof harness>> | undefined;
+      try {
+        const pilotHarness = {
+          transport: send,
+          policy: {
+            revision: 1,
+            validFromMs: Date.now() - 1000,
+            expiresAtMs,
+            budgetMicros: 4352,
+            principals: [
+              { tenantId, userId },
+              { tenantId, userId: otherUserId },
+            ],
+            entries: [{ entryId: candidate.id, envelopeSha256: hash(Buffer.from(body)) }],
+          },
+        };
+        h = await harness(livePilotDatabase, false, pilotHarness);
+        const token = h.token(userId, tenantId);
+        const otherTenant = h.token(userId, randomUUID());
+        h.values.AI_DEV_LIVE_PILOT_ENABLED = false;
+        await call(h, 'POST', external, {}, randomUUID(), token).expect(503);
+        h.values.AI_DEV_LIVE_PILOT_ENABLED = true;
+        await call(h, 'POST', external, {}, randomUUID(), h.token()).expect(403);
+        await call(h, 'POST', external, {}, randomUUID(), otherTenant).expect(403);
+        const created = await call(h, 'POST', external, {}, randomUUID(), token).expect(201);
+        const conversationId = (created.body as { id: string }).id;
+        const target = external + '/' + conversationId;
+        await call(
+          h,
+          'POST',
+          target + '/messages',
+          { content: 'PRIVATE PAYROLL TEST FIXTURE' },
+          randomUUID(),
+          token,
+        ).expect(400);
+        await call(
+          h,
+          'POST',
+          target + '/messages',
+          { content: 'What can this demo do?' },
+          randomUUID(),
+          token,
+        ).expect(503);
+        expect(verifiedCalls).toHaveLength(0);
+        const turnKey = randomUUID();
+        const append = () =>
+          call(h!, 'POST', target + '/messages', { content: input.question }, turnKey, token);
+        const first = await append().expect(201);
+        await append().expect(201, first.body);
+        const detail = await call(h, 'GET', target, undefined, undefined, token).expect(200);
+        expect(detail.body).toMatchObject({
+          messages: {
+            items: [
+              { role: 'USER', sequence: 1, content: input.question },
+              { role: 'ASSISTANT', sequence: 2, content: providerAnswer },
+            ],
+          },
+        });
+        await call(h, 'GET', target, undefined, undefined, otherTenant).expect(403);
+        await call(h, 'GET', target, undefined, undefined, h.token(otherUserId, tenantId)).expect(
+          404,
+        );
+        const webSource = readFileSync(
+          join(__dirname, '../../../web/work-phelo-web/src/lib/ai/conversations.ts'),
+          'utf8',
+        );
+        const webJs = transpileModule(webSource, {
+          compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 },
+        }).outputText;
+        const webModule = {
+          exports: {} as { aiConversations: { detail(id: string): Promise<unknown> } },
+        };
+        const loadWeb = new Script(`(function(require,exports,process){${webJs}
+})`).runInThisContext() as (
+          dependencies: (name: string) => unknown,
+          exports: object,
+          env: { env: Record<string, string> },
+        ) => void;
+        const browserMock = Object.freeze({
+          detail: () => {
+            throw new Error('unexpected browser mock');
+          },
+        });
+        loadWeb(
+          (name) => {
+            if (name === '@/lib/ai/mockConversations') return { mockConversations: browserMock };
+            if (name !== '@/lib/api') throw new Error('Unexpected web client dependency');
+            return {
+              api: {
+                get: async (path: string) => ({
+                  data: (
+                    await call(h!, 'GET', '/api/v1' + path, undefined, undefined, token).expect(200)
+                  ).body as unknown,
+                }),
+              },
+            };
+          },
+          webModule.exports,
+          { env: { NEXT_PUBLIC_API_URL: 'https://dev-api.workphelo.com/api/v1' } },
+        );
+        expect(webModule.exports.aiConversations).not.toBe(browserMock);
+        await expect(webModule.exports.aiConversations.detail(conversationId)).resolves.toEqual(
+          detail.body,
+        );
+        const messages = await db.aiConversationMessage.findMany({ where: { conversationId } });
+        expect(messages).toHaveLength(2);
+        expect(JSON.stringify(messages)).not.toContain(providerAnswer);
+        expect(await db.aiDevPilotAttempt.findMany()).toMatchObject([
+          {
+            costMicros: 2176,
+            inputTokens: 147,
+            outputTokens: 12,
+            providerResponseId: 'resp_dev_fixture',
+          },
+        ]);
+        expect(verifiedCalls).toHaveLength(1);
+
+        failed = true;
+        const uncertainKey = randomUUID();
+        const uncertain = () =>
+          call(h!, 'POST', target + '/messages', { content: input.question }, uncertainKey, token);
+        await uncertain().expect(504);
+        await uncertain().expect(503);
+        await call(
+          h,
+          'POST',
+          target + '/messages',
+          { content: input.question },
+          randomUUID(),
+          token,
+        ).expect(429);
+        expect(verifiedCalls).toHaveLength(2);
+        expect(await db.aiDevPilotAttempt.count({ where: { completedAt: null } })).toBe(1);
+        await call(h, 'GET', target, undefined, undefined, token).expect(200, detail.body);
+
+        await h.dispose();
+        h = undefined;
+        failed = false;
+        h = await harness(livePilotDatabase, false, pilotHarness);
+        await uncertain().expect(503);
+        expect(verifiedCalls).toHaveLength(2);
+      } finally {
+        approved.mockRestore();
+        await h?.dispose();
+        await db.$disconnect();
+      }
+    }, 25_000);
   },
 );

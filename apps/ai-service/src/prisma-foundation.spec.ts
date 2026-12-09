@@ -26,6 +26,7 @@ describe('AI Prisma persistence foundation', () => {
       'AiConversation',
       'AiConversationMessage',
       'AiConversationUsage',
+      'AiDevPilotAttempt',
       'AiExecutionSlot',
       'AiOwnerUsage',
       'AiRequestNonce',
@@ -37,6 +38,9 @@ describe('AI Prisma persistence foundation', () => {
         model.fields.some((f) => /^(content|prompt|text|body|jwt|token|plaintext)$/i.test(f.name)),
       ).toBe(false);
     }
+    const attempt = Prisma.dmmf.datamodel.models.find((m) => m.name === 'AiDevPilotAttempt')!;
+    expect(attempt.fields.some((field) => field.kind === 'object')).toBe(false);
+    expect(attempt.fields.find((field) => field.name === 'operationId')?.isId).toBe(true);
     const message = Prisma.dmmf.datamodel.models.find((m) => m.name === 'AiConversationMessage')!;
     const relation = message.fields.find((f) => f.name === 'conversation')!;
     expect(relation.relationFromFields).toEqual(['conversationId', 'tenantId', 'ownerUserId']);
