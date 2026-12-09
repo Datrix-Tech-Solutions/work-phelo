@@ -551,6 +551,66 @@ export interface FleetDocumentAlert {
   daysLeft: number;
 }
 
+/** How the vehicle stands against its service interval. Informational: it never blocks a request. */
+export type FleetMaintenanceState = 'OK' | 'DUE_SOON' | 'OVERDUE';
+
+export type FleetIntervalUnit = 'DAYS' | 'WEEKS' | 'MONTHS';
+
+export interface FleetMaintenanceSchedule {
+  /** The service interval is this many days, weeks or months. */
+  intervalValue: number | null;
+  intervalUnit: FleetIntervalUnit | null;
+  /** YYYY-MM-DD of the latest maintenance service (repairs don't count). */
+  lastServiceDate: string | null;
+  /** YYYY-MM-DD; null with no interval or no service on record. */
+  nextDueDate: string | null;
+  /** Negative once overdue. */
+  daysLeft: number | null;
+  /** Null when there is nothing to judge. */
+  state: FleetMaintenanceState | null;
+}
+
+export type FleetServiceKind = 'MAINTENANCE' | 'REPAIR';
+
+/** One completed maintenance service or repair. */
+export interface FleetServiceRecord {
+  id: string;
+  kind: FleetServiceKind;
+  /** YYYY-MM-DD */
+  serviceDate: string;
+  cost: number;
+  description: string | null;
+  vendor: string | null;
+  odometer: number | null;
+  createdAt: string;
+}
+
+/** Counts and costs across all of a vehicle's records, plus its service schedule. */
+export interface FleetServiceSummary {
+  maintenanceCount: number;
+  maintenanceCost: number;
+  repairCount: number;
+  repairCost: number;
+  totalCost: number;
+  schedule: FleetMaintenanceSchedule;
+}
+
+export interface FleetServiceRecordsResponse {
+  data: FleetServiceRecord[];
+  meta: { page: number; limit: number; total: number; totalPages: number };
+  summary: FleetServiceSummary;
+}
+
+export interface CreateFleetServiceRecordPayload {
+  kind: FleetServiceKind;
+  /** YYYY-MM-DD, not in the future. */
+  serviceDate: string;
+  cost: number;
+  description?: string;
+  vendor?: string;
+  odometer?: number;
+}
+
 export type TripState = 'BOOKED' | 'ON_ROUTE';
 
 /** A booked or running approved trip, as shown on a vehicle. */
@@ -576,6 +636,8 @@ export interface FleetVehicle {
   id: string;
   assetId: string;
   assetNumber: string;
+  /** The plate number, kept on the HR asset. Null when none was entered. */
+  registrationNumber: string | null;
   name: string;
   vehicleType: string | null;
   make: string | null;
@@ -589,6 +651,8 @@ export interface FleetVehicle {
   safetyCertificateIssuedOn: string | null;
   safetyCertificateExpiresOn: string | null;
   documentAlerts: FleetDocumentAlert[];
+  /** Service interval and when the next service falls due. */
+  maintenance: FleetMaintenanceSchedule;
   branch: { id: string; name: string | null } | null;
   assignedDriver: { id: string; name: string | null } | null;
   status: FleetStatus;
@@ -623,6 +687,8 @@ export interface FleetOptions {
 }
 
 export interface FleetDetailsPayload {
+  /** The plate number, kept on the HR asset. On update an empty string clears it. */
+  registrationNumber?: string;
   vehicleType: string;
   make: string;
   model: string;
@@ -635,6 +701,9 @@ export interface FleetDetailsPayload {
   insuranceExpiryDate?: string | null;
   safetyCertificateIssuedOn?: string | null;
   safetyCertificateExpiresOn?: string | null;
+  /** Optional service interval: a number and its unit, sent together; null on both clears it. */
+  maintenanceIntervalValue?: number | null;
+  maintenanceIntervalUnit?: FleetIntervalUnit | null;
 }
 
 export interface CreateFleetVehiclePayload extends FleetDetailsPayload {
@@ -765,7 +834,13 @@ export interface TransportRequest {
   } | null;
   /** Set once approved: who is driving what. */
   allocation: {
-    vehicle: { assetId: string; name: string | null; assetNumber: string | null };
+    vehicle: {
+      assetId: string;
+      name: string | null;
+      assetNumber: string | null;
+      /** The plate number from the HR asset. Null when none was entered. */
+      registrationNumber: string | null;
+    };
     driver: { employeeId: string | null; name: string | null; selfDriven: boolean };
   } | null;
   cancelledAt: string | null;
@@ -802,7 +877,12 @@ export interface TransportRequestFormOptions {
   };
   employees: TransportRequestPerson[];
   /** Vehicles that can be asked for. Availability is the approver's call. */
-  vehicles: { assetId: string; name: string; assetNumber: string }[];
+  vehicles: {
+    assetId: string;
+    name: string;
+    assetNumber: string;
+    registrationNumber: string | null;
+  }[];
   /** Active transport officers who can be asked to drive. */
   drivers: { employeeId: string; name: string; department: string | null }[];
 }
@@ -851,6 +931,7 @@ export interface TransportRequestAllocationOptions {
     assetId: string;
     name: string;
     assetNumber: string;
+    registrationNumber: string | null;
     available: boolean;
     unavailableKind: AllocationBlock | null;
     unavailableReason: string | null;
@@ -894,7 +975,8 @@ export interface TransportRequestStartOptions {
 export interface StartTransportRequestPayload {
   /** HH:mm the vehicle actually left. */
   actualDepartureTime: string;
-  startingMileage: number;
+  /** Optional odometer reading at departure. */
+  startingMileage?: number;
   startingCondition: VehicleCondition;
   notes?: string;
 }
@@ -932,6 +1014,7 @@ export interface OfficerTrip {
   requesterName: string;
   vehicleName: string | null;
   vehicleAssetNumber: string | null;
+  vehicleRegistrationNumber: string | null;
   selfDriven: boolean;
 }
 
@@ -993,6 +1076,7 @@ export interface CompletedTrip {
   requesterName: string;
   vehicleName: string | null;
   vehicleAssetNumber: string | null;
+  vehicleRegistrationNumber: string | null;
   driverName: string | null;
   selfDriven: boolean;
   completedAt: string | null;
@@ -1736,9 +1820,15 @@ export interface TransportDashboardSummary {
       assetId: string;
       name: string;
       assetNumber: string;
+      registrationNumber: string | null;
       alerts: Pick<FleetDocumentAlert, 'label' | 'state' | 'expiresOn' | 'daysLeft'>[];
     }[];
-    maintenance: { assetId: string; name: string; assetNumber: string }[];
+    maintenance: {
+      assetId: string;
+      name: string;
+      assetNumber: string;
+      registrationNumber: string | null;
+    }[];
   };
   /** Null when the fleet could not be read. */
   fleet: {

@@ -395,15 +395,16 @@ export class StartTransportRequestDto {
   })
   actualDepartureTime!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 48210,
-    description: 'Odometer reading at departure.',
+    description: 'Odometer reading at departure. Optional.',
   })
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
   @Max(9_999_999)
-  startingMileage!: number;
+  startingMileage?: number;
 
   @ApiProperty({ enum: MarketingVehicleCondition })
   @IsEnum(MarketingVehicleCondition)

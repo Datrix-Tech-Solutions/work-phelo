@@ -129,7 +129,7 @@ export default function TransportOfficerDetailsPage() {
                 with: trip.selfDriven
                   ? 'Self-driven'
                   : trip.vehicleName
-                    ? `Vehicle: ${trip.vehicleName}${trip.vehicleAssetNumber ? ` · ${trip.vehicleAssetNumber}` : ''}`
+                    ? `Vehicle: ${trip.vehicleName}${trip.vehicleRegistrationNumber ? ` · ${trip.vehicleRegistrationNumber}` : ''}`
                     : null,
               }))
             : null
@@ -146,7 +146,7 @@ export default function TransportOfficerDetailsPage() {
             trip.selfDriven
               ? 'Self-driven'
               : trip.vehicleName
-                ? `Vehicle: ${trip.vehicleName}${trip.vehicleAssetNumber ? ` · ${trip.vehicleAssetNumber}` : ''}`
+                ? `Vehicle: ${trip.vehicleName}${trip.vehicleRegistrationNumber ? ` · ${trip.vehicleRegistrationNumber}` : ''}`
                 : null,
         }}
         onClose={() => setViewingTrips(null)}

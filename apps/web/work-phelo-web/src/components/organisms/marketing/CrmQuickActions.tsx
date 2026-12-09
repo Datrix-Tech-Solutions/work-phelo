@@ -113,6 +113,7 @@ export function CrmQuickActions({
         onSelect={setActive}
         className={className}
         fillCell={fillCell}
+        columns="auto"
       />
 
       <AddProspectPanel isOpen={active === 'prospect'} onClose={() => setActive(null)} />

@@ -134,6 +134,7 @@ export function InventoryQuickActionsCard({
       onSelect={(key) => router.push(`/${tenantSlug}/operations/inventory/${PATHS[key]}`)}
       className={className}
       fillCell={fillCell}
+      columns="auto"
     />
   );
 }

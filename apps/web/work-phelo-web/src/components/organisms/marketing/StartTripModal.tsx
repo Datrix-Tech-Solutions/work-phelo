@@ -55,7 +55,6 @@ function StartForm({ request, onClose }: { request: TransportRequest; onClose: (
   function handleStart() {
     const next: Errors = {};
     if (!departure) next.departure = 'Enter the time the vehicle left.';
-    if (!mileage) next.mileage = 'Enter the odometer reading.';
     if (!condition) next.condition = 'Select the vehicle condition.';
     setErrors(next);
     if (Object.keys(next).length) return;
@@ -64,7 +63,8 @@ function StartForm({ request, onClose }: { request: TransportRequest; onClose: (
       {
         id: request.id,
         actualDepartureTime: departure,
-        startingMileage: mileage,
+        // 0 means nothing entered: the starting mileage is optional.
+        ...(mileage > 0 ? { startingMileage: mileage } : {}),
         startingCondition: condition as VehicleCondition,
         ...(notes.trim() ? { notes: notes.trim() } : {}),
       },
@@ -124,7 +124,7 @@ function StartForm({ request, onClose }: { request: TransportRequest; onClose: (
         </div>
 
         <NumberField
-          label="Starting mileage"
+          label="Starting mileage (optional)"
           decimals={0}
           placeholder={options ? 'Odometer reading' : 'Loading…'}
           value={mileage}

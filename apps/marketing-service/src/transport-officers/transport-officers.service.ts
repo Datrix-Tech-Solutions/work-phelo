@@ -54,7 +54,7 @@ export class TransportOfficersService {
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       }),
       this.callHr(() => this.directory.list(user.tenantId)),
-      this.trips.activeTrips(user.tenantId),
+      this.trips.activeTrips(user.tenantId, {}, { withVehicleInfo: true }),
     ]);
     const peopleById = new Map(people.map((p) => [p.employeeId, p]));
 
@@ -154,9 +154,11 @@ export class TransportOfficersService {
     );
 
     const byId = new Map(people.map((p) => [p.employeeId, p]));
-    const trips = await this.trips.activeTrips(user.tenantId, {
-      driverEmployeeIds: saved.map((officer) => officer.employeeId),
-    });
+    const trips = await this.trips.activeTrips(
+      user.tenantId,
+      { driverEmployeeIds: saved.map((officer) => officer.employeeId) },
+      { withVehicleInfo: true },
+    );
     return saved.map((officer) =>
       this.toResponse(
         officer,
@@ -184,9 +186,11 @@ export class TransportOfficersService {
     // Deactivating never cancels trips already approved with this driver; say so.
     const [people, trips] = await Promise.all([
       this.callHr(() => this.directory.list(user.tenantId)),
-      this.trips.activeTrips(user.tenantId, {
-        driverEmployeeIds: [existing.employeeId],
-      }),
+      this.trips.activeTrips(
+        user.tenantId,
+        { driverEmployeeIds: [existing.employeeId] },
+        { withVehicleInfo: true },
+      ),
     ]);
     return {
       ...this.toResponse(
@@ -250,6 +254,7 @@ export class TransportOfficersService {
         requesterName: trip.requesterName,
         vehicleName: trip.vehicle?.name ?? null,
         vehicleAssetNumber: trip.vehicle?.assetNumber ?? null,
+        vehicleRegistrationNumber: trip.vehicle?.registrationNumber ?? null,
         selfDriven: trip.selfDriven,
       })),
       tripCount: trips.length,

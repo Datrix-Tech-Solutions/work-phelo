@@ -227,8 +227,8 @@ export function RequestDetailPanel({
                 <>
                   <Field label="Vehicle">
                     {request.allocation.vehicle.name ?? 'Unknown'}
-                    {request.allocation.vehicle.assetNumber
-                      ? ` · ${request.allocation.vehicle.assetNumber}`
+                    {request.allocation.vehicle.registrationNumber
+                      ? ` · ${request.allocation.vehicle.registrationNumber}`
                       : ''}
                   </Field>
                   <Field label="Driver">
