@@ -1746,10 +1746,18 @@ model Budget {
   updatedAt       DateTime     @updatedAt
   activatedAt     DateTime?
   closedAt        DateTime?
+  /// When true, a draft for the next period is created shortly before this one ends. Kept equal
+  /// across every period of a series.
+  repeats         Boolean      @default(false)
+  /// Shared by every period of a repeating budget (the first period's id). Null for a one-off budget.
+  seriesId        String?
   lines           BudgetLine[]
 
   @@unique([id, tenantId])
+  /// A series has at most one period per start date, so overlapping rollover runs cannot duplicate one.
+  @@unique([tenantId, seriesId, startDate])
   @@index([tenantId, status, startDate])
+  @@index([tenantId, seriesId])
   @@schema("accounting")
 }
 

@@ -310,6 +310,7 @@ export interface LeaveType {
   isCarryOver: boolean;
   maxCarryOverDays?: number | null;
   requiresApproval: boolean;
+  isAccrued?: boolean;
   requiresDocument?: boolean;
   documentTemplateUrl?: string;
   applicableTo?: LeaveApplicableTo[];
@@ -321,11 +322,13 @@ export interface LeaveType {
 
 export interface CreateLeaveTypeDto {
   name: string;
-  isPaid: boolean;
+  /** Omitted while the Paid Leave toggle is hidden; the server keeps or defaults it to paid. */
+  isPaid?: boolean;
   daysAllowed: number;
   isCarryOver: boolean;
   maxCarryOverDays?: number;
   requiresApproval: boolean;
+  isAccrued?: boolean;
   requiresDocument?: boolean;
   documentTemplateUrl?: string;
   applicableTo?: LeaveApplicableTo[];
@@ -430,8 +433,16 @@ export interface LeaveRequest {
   documentationUrl?: string;
   status: LeaveRequestStatus;
   reviewedBy?: string;
+  /** Display name of whoever approved or rejected; absent when it can't be resolved. */
+  reviewedByName?: string;
   reviewedAt?: string;
   reviewNote?: string;
+  /** Set when an approver ended an approved leave early; start/end/total then show what was taken. */
+  revokedAt?: string;
+  revocationNote?: string;
+  revokedByName?: string;
+  originalEndDate?: string;
+  originalTotalDays?: number;
   createdAt: string;
   updatedAt?: string;
   coverageEmployee?: { id: string; firstName: string; lastName: string };
@@ -444,6 +455,8 @@ export interface CreateLeaveRequestDto {
   reason?: string;
   coverageEmployeeId?: string;
   documentationUrl?: string;
+  /** Confirms going past the days accrued so far on an accrued leave type. */
+  confirmExceedsAccrued?: boolean;
 }
 
 /** Leave recorded by HR for another employee. It is saved as approved, with no review step. */
@@ -466,8 +479,12 @@ export interface LeaveBalance {
   entitled: number;
   used: number;
   pending: number;
+  /** What can be taken now. For accrued leave, what has been earned so far less used and pending. */
   remaining: number;
   carriedOver: number;
+  /** Accrued leave is earned monthly; `accrued` is the days earned so far. */
+  isAccrued?: boolean;
+  accrued?: number;
 }
 
 // ── Payroll ───────────────────────────────────────────────

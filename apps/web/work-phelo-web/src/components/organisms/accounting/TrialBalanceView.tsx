@@ -18,8 +18,12 @@ import {
 } from '@/components/molecules/accounting/TrialBalanceBlocks';
 import { useTenant } from '@/hooks';
 import { useTrialBalanceReport } from '@/hooks/accounting/useFinancialReports';
-import { formatCents, formatDate, toCents } from '@/lib/accounting/profitAndLoss';
-import { buildTrialCategories } from '@/lib/accounting/trialBalance';
+import { formatCents, formatDate } from '@/lib/accounting/profitAndLoss';
+import {
+  trialBalanceExport,
+  trialBalanceFigures,
+  trialBalanceScope,
+} from '@/lib/accounting/reportPayloads';
 import {
   exportTrialBalanceCsv,
   exportTrialBalancePdf,
@@ -62,34 +66,26 @@ export function TrialBalanceView() {
   };
 
   const data = report.data;
-  const categories = useMemo(() => (data ? buildTrialCategories(data) : []), [data]);
-  const totals = {
-    debit: toCents(data?.totalDebit ?? '0'),
-    credit: toCents(data?.totalCredit ?? '0'),
-  };
-  // Zero when the ledger balances; the warning below only appears otherwise.
-  const imbalance = totals.debit - totals.credit;
+  const figures = useMemo(() => trialBalanceFigures(data), [data]);
+  const { categories, totals, imbalance } = figures;
 
   const collapsed = applied !== null && !filtersOpen;
   const reportReady = applied !== null && !!data && !report.isFetching && !report.isError;
   const asAtText = applied
     ? `${applied.periodLabel ? `${applied.periodLabel} · ` : ''}As at ${formatDate(applied.asOfDate)}`
     : '';
-  const scopeText = `${currency ? `Amounts in ${currency} · ` : ''}Posted entries only${
-    applied?.includeZero ? ' · Zero balances included' : ''
-  }`;
+  const scopeText = trialBalanceScope(currency, applied?.includeZero ?? false);
 
   const buildExport = (): TrialBalanceExport | null => {
     if (!applied || !data) return null;
-    return {
+    return trialBalanceExport({
+      figures,
       companyName: tenant?.name ?? '',
       currency,
-      metaLines: [asAtText, scopeText],
-      categories,
-      totals,
-      imbalance,
-      filename: `trial-balance_${applied.asOfDate}`,
-    };
+      asOfDate: applied.asOfDate,
+      periodLabel: applied.periodLabel,
+      includeZero: applied.includeZero,
+    });
   };
 
   const downloadCsv = () => {

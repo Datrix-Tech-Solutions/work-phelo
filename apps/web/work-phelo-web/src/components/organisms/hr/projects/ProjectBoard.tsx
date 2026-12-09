@@ -121,7 +121,7 @@ function CardBody({ item, objectiveEdit }: { item: BoardItem; objectiveEdit?: Ob
           <TypeChipSelect
             value={item.objectiveId ?? ''}
             options={objectiveEdit.options}
-            emptyLabel="No objective"
+            emptyLabel="No objective/KPI"
             onChange={(id) => objectiveEdit.onChange(item.id, id)}
           />
         </div>

@@ -1,5 +1,7 @@
+import { createReportPdf, type ReportPdf } from '@/lib/documents/reportPdf';
 import { exportToCsv } from '@/lib/exportCsv';
 import { formatCents, toCents } from '@/lib/accounting/profitAndLoss';
+import type { ReportSheet } from '@/lib/accounting/reportSheet';
 import type { CashFlowStatementReport } from '@/types/accounting';
 
 export type CashFlowExport = {
@@ -103,40 +105,26 @@ export function exportCashFlowCsv(input: CashFlowExport) {
 }
 
 export async function exportCashFlowPdf(input: CashFlowExport) {
-  const { default: jsPDF } = await import('jspdf');
-  const { autoTable } = await import('jspdf-autotable');
+  const pdf = await createReportPdf({ orientation: 'portrait', template: null });
+  drawCashFlow(pdf, input);
+  pdf.save(input.filename);
+}
 
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const centre = pageWidth / 2;
-
-  let y = 16;
-  if (input.companyName) {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13);
-    doc.text(input.companyName, centre, y, { align: 'center' });
-    y += 7;
-  }
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text(TITLE, centre, y, { align: 'center' });
-  y += 6;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.setTextColor(90, 90, 90);
-  for (const line of input.metaLines) {
-    doc.text(line, centre, y, { align: 'center' });
-    y += 5;
-  }
+export function drawCashFlow(
+  { doc, autoTable, font, margin, heading }: ReportPdf,
+  input: CashFlowExport,
+) {
+  let startY = heading(TITLE, input.metaLines, input.companyName);
   const warning = reconciliationWarning(input);
   if (warning) {
-    const wrapped: string[] = doc.splitTextToSize(warning, pageWidth - 28);
+    const width = doc.internal.pageSize.getWidth() - margin.left - margin.right;
+    doc.setFontSize(10);
+    const wrapped: string[] = doc.splitTextToSize(warning, width);
     doc.setTextColor(185, 28, 28);
-    doc.text(wrapped, 14, y + 2);
-    y += wrapped.length * 5 + 2;
+    doc.text(wrapped, margin.left, startY - 1);
+    startY += wrapped.length * 5 + 2;
+    doc.setTextColor(0, 0, 0);
   }
-  doc.setTextColor(0, 0, 0);
 
   const rows = buildRows(input);
   const body = rows.map((row) => [
@@ -145,12 +133,12 @@ export async function exportCashFlowPdf(input: CashFlowExport) {
   ]);
 
   autoTable(doc, {
-    startY: y + 3,
+    startY,
     head: [['', input.currency || 'Amount']],
     body,
     theme: 'plain',
-    margin: { left: 14, right: 14, bottom: 16 },
-    styles: { fontSize: 9, cellPadding: { top: 1.3, bottom: 1.3, left: 2, right: 2 } },
+    margin,
+    styles: { font, fontSize: 9, cellPadding: { top: 1.3, bottom: 1.3, left: 2, right: 2 } },
     headStyles: {
       fontStyle: 'bold',
       fillColor: [243, 244, 246],
@@ -184,15 +172,23 @@ export async function exportCashFlowPdf(input: CashFlowExport) {
           break;
       }
     },
-    didDrawPage: ({ pageNumber }) => {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.setTextColor(140, 140, 140);
-      doc.text(`Generated ${new Date().toLocaleString()}`, 14, pageHeight - 8);
-      doc.text(`Page ${pageNumber}`, pageWidth - 14, pageHeight - 8, { align: 'right' });
-      doc.setTextColor(0, 0, 0);
-    },
   });
+}
 
-  doc.save(`${input.filename}.pdf`);
+export function cashFlowSheet(input: CashFlowExport): ReportSheet {
+  const warning = reconciliationWarning(input);
+  return {
+    name: 'Cash Flow',
+    title: TITLE,
+    companyName: input.companyName,
+    metaLines: [...input.metaLines, ...(warning ? [warning] : [])],
+    columns: ['Code', 'Account', input.currency ? `Amount (${input.currency})` : 'Amount'],
+    widths: [14, 52, 18],
+    indentColumn: 1,
+    rows: buildRows(input).map((row) => ({
+      cells: [row.code ?? '', row.label, row.cents === undefined ? null : row.cents / 100],
+      indent: INDENT[row.kind],
+      bold: row.kind !== 'line' && row.kind !== 'balance',
+    })),
+  };
 }

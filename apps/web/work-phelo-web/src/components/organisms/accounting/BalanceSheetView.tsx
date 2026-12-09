@@ -28,11 +28,11 @@ import {
   fiscalYearStart,
   type BalanceCompareMode,
 } from '@/lib/accounting/balanceSheet';
-import { formatCents, formatDate, mergeSection, toCents } from '@/lib/accounting/profitAndLoss';
+import { formatCents, formatDate } from '@/lib/accounting/profitAndLoss';
+import { balanceSheetExport, balanceSheetFigures } from '@/lib/accounting/reportPayloads';
 import {
   exportStatementCsv,
   exportStatementPdf,
-  type ExtraRow,
   type StatementExport,
 } from '@/lib/accounting/statementExport';
 import { extractError } from '@/lib/extractError';
@@ -54,8 +54,6 @@ type AppliedFilters = {
 const compareOptions = (Object.keys(BALANCE_COMPARE_LABELS) as BalanceCompareMode[]).map(
   (value) => ({ value, label: BALANCE_COMPARE_LABELS[value] }),
 );
-
-const PROFIT_LABEL = 'Current period profit / (loss)';
 
 export function BalanceSheetView() {
   const period = useReportPeriod({ asAt: true });
@@ -115,43 +113,23 @@ export function BalanceSheetView() {
   const comparativeData = comparativeReport.data;
   const compare = hasComparative;
 
-  const assets = data ? mergeSection(data, comparativeData, 'ASSET', false) : [];
-  const liabilities = data ? mergeSection(data, comparativeData, 'LIABILITY', false) : [];
-  const equity = data ? mergeSection(data, comparativeData, 'EQUITY', false) : [];
-
-  const profitFigures = {
-    current: toCents(profit.data?.netProfitOrLoss ?? '0'),
-    previous: toCents(comparativeProfit.data?.netProfitOrLoss ?? '0'),
-  };
-  const equityExtraRows: ExtraRow[] =
-    profitFigures.current !== 0 || profitFigures.previous !== 0
-      ? [{ label: PROFIT_LABEL, ...profitFigures }]
-      : [];
-
-  const totals = {
-    assets: {
-      current: toCents(data?.totalAssets ?? '0'),
-      previous: toCents(comparativeData?.totalAssets ?? '0'),
-    },
-    liabilities: {
-      current: toCents(data?.totalLiabilities ?? '0'),
-      previous: toCents(comparativeData?.totalLiabilities ?? '0'),
-    },
-    equity: {
-      current: toCents(data?.totalEquity ?? '0') + profitFigures.current,
-      previous: toCents(comparativeData?.totalEquity ?? '0') + profitFigures.previous,
-    },
-  };
-  const liabilitiesAndEquity = {
-    current: totals.liabilities.current + totals.equity.current,
-    previous: totals.liabilities.previous + totals.equity.previous,
-  };
-  // Assets less liabilities and equity: zero when the books balance.
-  const imbalance = {
-    current: totals.assets.current - liabilitiesAndEquity.current,
-    previous: totals.assets.previous - liabilitiesAndEquity.previous,
-  };
-  const balanced = imbalance.current === 0 && (!compare || imbalance.previous === 0);
+  const figures = balanceSheetFigures({
+    data,
+    comparativeData,
+    profit: profit.data,
+    comparativeProfit: comparativeProfit.data,
+    compare,
+  });
+  const {
+    assets,
+    liabilities,
+    equity,
+    equityExtraRows,
+    totals,
+    liabilitiesAndEquity,
+    imbalance,
+    balanced,
+  } = figures;
 
   const isFetching =
     report.isFetching ||
@@ -181,53 +159,16 @@ export function BalanceSheetView() {
 
   const buildExport = (): StatementExport | null => {
     if (!applied || !data) return null;
-    return {
-      title: 'Balance Sheet',
+    return balanceSheetExport({
+      figures,
       companyName: tenant?.name ?? '',
       currency,
-      metaLines: [
-        periodText,
-        ...(comparativeText ? [comparativeText] : []),
-        `${currency ? `Amounts in ${currency} · ` : ''}Posted entries only`,
-      ],
-      columnLabels,
-      sections: [
-        {
-          title: 'Assets',
-          classifications: assets,
-          totalLabel: 'Total Assets',
-          emphasizeTotal: true,
-          totals: totals.assets,
-        },
-        {
-          title: 'Liabilities',
-          classifications: liabilities,
-          totalLabel: 'Total Liabilities',
-          totals: totals.liabilities,
-        },
-        {
-          title: 'Equity',
-          classifications: equity,
-          totalLabel: 'Total Equity',
-          totals: totals.equity,
-          extraRows: equityExtraRows,
-        },
-      ],
-      closing: [
-        {
-          label: 'Total Liabilities and Equity',
-          figures: liabilitiesAndEquity,
-          tone: 'neutral',
-        },
-        {
-          label: 'Balance check (assets − liabilities − equity)',
-          figures: imbalance,
-          tone: balanced ? 'positive' : 'negative',
-        },
-      ],
-      compare,
-      filename: `balance-sheet_${applied.asOfDate}`,
-    };
+      asOfDate: applied.asOfDate,
+      periodLabel: applied.periodLabel,
+      comparative: applied.comparativeAsOf
+        ? { asOfDate: applied.comparativeAsOf, label: BALANCE_COMPARE_LABELS[applied.compare] }
+        : null,
+    });
   };
 
   const downloadCsv = () => {

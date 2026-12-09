@@ -7,17 +7,12 @@ import { Badge, type BadgeProps } from '@/components/atoms/Badge';
 import { Button } from '@/components/atoms/Button';
 import { TableButton } from '@/components/atoms/TableButton';
 import { Modal } from '@/components/organisms/shared/Modal';
-import { CompleteInterviewModal } from './CompleteInterviewModal';
+import { useLoadingRouter as useRouter } from '@/hooks/useLoadingRouter';
 import { useToast } from '@/hooks/useToast';
 import { useUpdateInterviewStatus } from '@/hooks/hr/useRecruitment';
 import { extractError } from '@/lib/extractError';
 import { formatDateTime } from './candidateUtils';
-import type {
-  CandidateInterview,
-  InterviewMode,
-  InterviewStatus,
-  RecruitmentStage,
-} from '@/types/recruitment';
+import type { CandidateInterview, InterviewMode, InterviewStatus } from '@/types/recruitment';
 
 const MODE_LABELS: Record<InterviewMode, { label: string; icon: LucideIcon }> = {
   IN_PERSON: { label: 'In person', icon: Users },
@@ -35,10 +30,11 @@ interface Props {
   candidateId: string;
   interviews: CandidateInterview[];
   isLoading?: boolean;
-  /** Whether the user may complete or cancel interviews. */
+  /** Where Start opens the interview: `/{tenant}/hr/recruitment/interviews/{vacancy}/{candidate}`. */
+  tenantSlug: string;
+  vacancyId: string;
+  /** Whether the user may start, edit or cancel interviews. */
   canManage?: boolean;
-  stages?: RecruitmentStage[];
-  currentStageId?: string | null;
   /** Opens the edit form for a scheduled interview. */
   onEdit?: (interview: CandidateInterview) => void;
 }
@@ -47,14 +43,14 @@ export function CandidateInterviewsTab({
   candidateId,
   interviews,
   isLoading,
+  tenantSlug,
+  vacancyId,
   canManage = false,
-  stages = [],
-  currentStageId = null,
   onEdit,
 }: Props) {
+  const router = useRouter();
   const toast = useToast();
   const { mutate: updateStatus, isPending: isCancelling } = useUpdateInterviewStatus();
-  const [completing, setCompleting] = useState<CandidateInterview | null>(null);
   const [cancelling, setCancelling] = useState<CandidateInterview | null>(null);
 
   const confirmCancel = () => {
@@ -99,8 +95,15 @@ export function CandidateInterviewsTab({
                             Edit
                           </TableButton>
                         )}
-                        <TableButton variant="green" onClick={() => setCompleting(iv)}>
-                          Complete
+                        <TableButton
+                          variant="green"
+                          onClick={() =>
+                            router.push(
+                              `/${tenantSlug}/hr/recruitment/interviews/${vacancyId}/${candidateId}?interview=${iv.id}`,
+                            )
+                          }
+                        >
+                          Start
                         </TableButton>
                         <TableButton variant="red" onClick={() => setCancelling(iv)}>
                           Cancel
@@ -165,14 +168,6 @@ export function CandidateInterviewsTab({
           </ul>
         )}
       </SectionCard>
-
-      <CompleteInterviewModal
-        candidateId={candidateId}
-        interview={completing}
-        stages={stages}
-        currentStageId={currentStageId}
-        onClose={() => setCompleting(null)}
-      />
 
       <Modal
         isOpen={!!cancelling}

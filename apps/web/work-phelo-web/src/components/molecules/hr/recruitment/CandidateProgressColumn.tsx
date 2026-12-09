@@ -5,8 +5,13 @@ import { SectionCard } from '@/components/molecules/shared/sectionCard';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/formatters';
 import { formatDateTime } from './candidateUtils';
-import { SCREENING_SHARE, overallScore } from '@/lib/hr/candidateMatch';
-import type { MatchCriterion, MatchResult } from '@/lib/hr/candidateMatch';
+import {
+  INTERVIEW_SHARE,
+  SCREENING_SHARE,
+  overallScore,
+  overallScoreWithInterviews,
+} from '@/lib/hr/candidateMatch';
+import type { InterviewScores, MatchCriterion, MatchResult } from '@/lib/hr/candidateMatch';
 import type {
   RecruitmentCandidateDetail,
   RecruitmentStage,
@@ -126,14 +131,26 @@ function scoreTone(score: number) {
   return { label: 'Weak match', text: 'text-red-600', bar: 'bg-red-500' };
 }
 
-function MatchScore({
+export function MatchScore({
   match,
   screening,
+  interviews,
 }: {
   match: MatchResult | null;
   screening: MatchCriterion | null;
+  /** Completed interviews; when given they carry half of the score. */
+  interviews?: InterviewScores | null;
 }) {
-  const score = overallScore(match, screening);
+  const score = interviews
+    ? overallScoreWithInterviews(match, screening, interviews.overall)
+    : overallScore(match, screening);
+  const rest = 100 - INTERVIEW_SHARE;
+  const applicationShare = interviews
+    ? screening
+      ? (rest * (100 - SCREENING_SHARE)) / 100
+      : rest
+    : 100 - SCREENING_SHARE;
+  const screeningShare = interviews ? (rest * SCREENING_SHARE) / 100 : SCREENING_SHARE;
   if (score === null) {
     return (
       <p className={EMPTY_CLASS}>
@@ -149,14 +166,24 @@ function MatchScore({
         <span className={cn('text-3xl font-bold', tone.text)}>{score}%</span>
         <span className="text-sm font-medium text-gray-500">{tone.label}</span>
       </div>
+      {interviews && (
+        <div className="flex flex-col gap-3 border-b border-gray-100 pb-4">
+          <ScoreGroupHeading
+            title="Interviews"
+            score={interviews.overall}
+            share={INTERVIEW_SHARE}
+          />
+          <ul className="flex flex-col gap-3">
+            {interviews.items.map((i) => (
+              <CriterionBar key={i.id} criterion={i} />
+            ))}
+          </ul>
+        </div>
+      )}
       {match && (
         <div className="flex flex-col gap-3">
-          {screening && (
-            <ScoreGroupHeading
-              title="Application"
-              score={match.score}
-              share={100 - SCREENING_SHARE}
-            />
+          {(screening || interviews) && (
+            <ScoreGroupHeading title="Application" score={match.score} share={applicationShare} />
           )}
           <ul className="flex flex-col gap-3">
             {match.criteria.map((c) => (
@@ -168,7 +195,7 @@ function MatchScore({
       {screening && (
         <div className="flex flex-col gap-3 border-t border-gray-100 pt-3">
           {match && (
-            <ScoreGroupHeading title="Screening" score={screening.score} share={SCREENING_SHARE} />
+            <ScoreGroupHeading title="Screening" score={screening.score} share={screeningShare} />
           )}
           <ul>
             <CriterionBar criterion={screening} />
@@ -199,7 +226,11 @@ function ScoreGroupHeading({
   );
 }
 
-function CriterionBar({ criterion: c }: { criterion: MatchCriterion }) {
+function CriterionBar({
+  criterion: c,
+}: {
+  criterion: Pick<MatchCriterion, 'label' | 'detail' | 'score'>;
+}) {
   return (
     <li className="list-none">
       <div className="mb-1 flex items-center justify-between text-xs">

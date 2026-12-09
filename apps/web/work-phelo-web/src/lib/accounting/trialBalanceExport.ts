@@ -1,7 +1,8 @@
 import type { DocumentTemplate } from '@/components/molecules/settings/document-template/templateConfig';
-import { createReportPdf } from '@/lib/documents/reportPdf';
+import { createReportPdf, type ReportPdf } from '@/lib/documents/reportPdf';
 import { exportToCsv } from '@/lib/exportCsv';
 import { formatCents } from '@/lib/accounting/profitAndLoss';
+import type { ReportSheet } from '@/lib/accounting/reportSheet';
 import type { TrialCategory } from '@/lib/accounting/trialBalance';
 
 export type TrialBalanceExport = {
@@ -64,7 +65,7 @@ function buildRows(input: TrialBalanceExport): Row[] {
   if (input.imbalance !== 0) {
     rows.push({
       kind: 'difference',
-      label: 'Out of balance (debit − credit)',
+      label: 'Out of balance (debit – credit)',
       debit: input.imbalance,
     });
   }
@@ -103,10 +104,15 @@ export async function exportTrialBalancePdf(
   input: TrialBalanceExport,
   template: DocumentTemplate | null,
 ) {
-  const { doc, autoTable, font, margin, heading, save } = await createReportPdf({
-    orientation: 'portrait',
-    template,
-  });
+  const pdf = await createReportPdf({ orientation: 'portrait', template });
+  drawTrialBalance(pdf, input);
+  pdf.save(input.filename);
+}
+
+export function drawTrialBalance(
+  { doc, autoTable, font, margin, heading }: ReportPdf,
+  input: TrialBalanceExport,
+) {
   const startY = heading(TITLE, input.metaLines, input.companyName);
 
   const rows = buildRows(input);
@@ -175,6 +181,27 @@ export async function exportTrialBalancePdf(
       }
     },
   });
+}
 
-  save(input.filename);
+export function trialBalanceSheet(input: TrialBalanceExport): ReportSheet {
+  const suffix = input.currency ? ` (${input.currency})` : '';
+  return {
+    name: TITLE,
+    title: TITLE,
+    companyName: input.companyName,
+    metaLines: input.metaLines,
+    columns: ['Code', 'Account', `Debit${suffix}`, `Credit${suffix}`],
+    widths: [14, 52, 18, 18],
+    indentColumn: 1,
+    rows: buildRows(input).map((row) => {
+      // As in the CSV, an account line leaves its unused side blank.
+      const cell = (cents: number | undefined) =>
+        cents === undefined || (row.kind === 'line' && cents === 0) ? null : cents / 100;
+      return {
+        cells: [row.code ?? '', row.label, cell(row.debit), cell(row.credit)],
+        indent: INDENT[row.kind],
+        bold: row.kind !== 'line',
+      };
+    }),
+  };
 }

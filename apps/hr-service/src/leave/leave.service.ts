@@ -16,6 +16,7 @@ import { CreateLeaveRequestDto } from './dto/create-leave-request.dto';
 import { CreateOnBehalfLeaveRequestDto } from './dto/create-on-behalf-leave-request.dto';
 import { CreatePublicHolidayDto } from './dto/create-public-holiday.dto';
 import { ReviewLeaveRequestDto } from './dto/review-leave-request.dto';
+import { RevokeLeaveRequestDto } from './dto/revoke-leave-request.dto';
 import { UpdatePublicHolidayDto } from './dto/update-public-holiday.dto';
 import { UpdateLeaveRequestSupportingDocumentDto } from './dto/update-leave-request-supporting-document.dto';
 import {
@@ -35,6 +36,7 @@ import {
   getSeededPublicHolidaysForLocation,
   SeededPublicHoliday,
 } from './public-holiday.catalog';
+import { accruedDaysToDate, availableAccruedDays } from './leave-accrual';
 
 const LEAVE_REQUEST_EMPLOYEE_SELECT = {
   id: true,
@@ -1065,7 +1067,38 @@ export class LeaveService {
       });
     }
 
-    return balances;
+    // `availableDays` is what can be taken now. For accrued leave that is what has been earned
+    // so far, less what is used or pending; for every other type it is the remaining days.
+    const hireDate = balances.some((b) => b.leaveType.isAccrued)
+      ? (
+          await this.prisma.employee.findFirst({
+            where: { id: employeeId, tenantId },
+            select: { hireDate: true },
+          })
+        )?.hireDate
+      : undefined;
+    return balances.map((balance) => {
+      if (!balance.leaveType.isAccrued || !hireDate) {
+        return {
+          ...balance,
+          accruedDays: balance.totalDays,
+          availableDays: balance.remainingDays,
+        };
+      }
+      const accruedDays = accruedDaysToDate({
+        daysAllowed: balance.totalDays,
+        year: balance.year,
+        hireDate,
+      });
+      return {
+        ...balance,
+        accruedDays,
+        availableDays: Math.min(
+          balance.remainingDays,
+          availableAccruedDays(balance, accruedDays),
+        ),
+      };
+    });
   }
 
   async getEmployeeByUserId(tenantId: string, userId: string) {
@@ -1132,6 +1165,18 @@ export class LeaveService {
     }
 
     return this.submitLeaveRequest(tenantId, actor, dto, empRecord, true);
+  }
+
+  /** A 409 the web turns into an "exceeds the accrued amount, proceed?" prompt. */
+  private exceedsAccrued(year: number, available: number, requested: number) {
+    return new ConflictException({
+      statusCode: 409,
+      code: 'EXCEEDS_ACCRUED',
+      message: `This leave exceeds the accrued amount for ${year}. Available so far: ${available} days, Requested: ${requested} days.`,
+      year,
+      availableDays: available,
+      requestedDays: requested,
+    });
   }
 
   private async submitLeaveRequest(
@@ -1281,7 +1326,7 @@ export class LeaveService {
 
     const balancesByYear = new Map<
       number,
-      { id: string; remainingDays: number }
+      { id: string; remainingDays: number; accrued: number | null }
     >();
 
     for (const year of years) {
@@ -1319,21 +1364,65 @@ export class LeaveService {
       }
 
       const requestedDays = yearlyBreakdown.get(year) ?? 0;
-      if (balance.remainingDays < requestedDays) {
-        throw new BadRequestException(
-          `Insufficient leave balance for ${year}. Available: ${balance.remainingDays} days, Requested: ${requestedDays} days.`,
-        );
+      // Accrued leave is earned monthly, so only what has been earned so far can be taken.
+      const accrued = leaveType.isAccrued
+        ? accruedDaysToDate({
+            daysAllowed: balance.totalDays,
+            year,
+            hireDate: empRecord.hireDate,
+          })
+        : null;
+      if (accrued === null) {
+        if (balance.remainingDays < requestedDays) {
+          throw new BadRequestException(
+            `Insufficient leave balance for ${year}. Available: ${balance.remainingDays} days, Requested: ${requestedDays} days.`,
+          );
+        }
+      } else {
+        // The full allowance is the hard limit; going past what is earned needs a confirmation.
+        if (balance.remainingDays < requestedDays) {
+          throw new BadRequestException(
+            `Insufficient leave balance for ${year}. Available: ${balance.remainingDays} days, Requested: ${requestedDays} days.`,
+          );
+        }
+        const available = availableAccruedDays(balance, accrued);
+        if (available < requestedDays && !dto.confirmExceedsAccrued) {
+          throw this.exceedsAccrued(year, available, requestedDays);
+        }
       }
 
       balancesByYear.set(year, {
         id: balance.id,
         remainingDays: balance.remainingDays,
+        accrued,
       });
     }
+
+    const actorName = onBehalf
+      ? await this.snapshotActorName(tenantId, actor)
+      : null;
 
     const request = await this.prisma.$transaction(async (tx) => {
       for (const [year, balance] of balancesByYear.entries()) {
         const requestedDays = yearlyBreakdown.get(year) ?? 0;
+        if (balance.accrued !== null) {
+          // The earned-so-far limit cannot be checked in the update below, so hold the balance
+          // row and check it again: two requests at once cannot both spend the same days.
+          await tx.$queryRaw`SELECT "id" FROM "hr"."LeaveBalance" WHERE "id" = ${balance.id} FOR UPDATE`;
+          const fresh = await tx.leaveBalance.findUnique({
+            where: { id: balance.id },
+            select: { usedDays: true, pendingDays: true },
+          });
+          if (!fresh) {
+            throw new BadRequestException(
+              'Leave balance changed while processing your request. Please try again.',
+            );
+          }
+          const available = availableAccruedDays(fresh, balance.accrued);
+          if (available < requestedDays && !dto.confirmExceedsAccrued) {
+            throw this.exceedsAccrued(year, available, requestedDays);
+          }
+        }
         const balanceUpdate = await tx.leaveBalance.updateMany({
           where: {
             id: balance.id,
@@ -1375,6 +1464,7 @@ export class LeaveService {
             ? {
                 status: 'APPROVED' as const,
                 approvedBy: actor.id,
+                approvedByName: actorName,
                 approvedAt: new Date(),
                 requestedByUserId: actor.id,
               }
@@ -1501,7 +1591,7 @@ export class LeaveService {
       where.employeeId = actorEmployee.id;
     }
 
-    return this.prisma.leaveRequest.findMany({
+    const requests = await this.prisma.leaveRequest.findMany({
       where,
       include: {
         leaveType: { select: { name: true, isPaid: true } },
@@ -1524,6 +1614,8 @@ export class LeaveService {
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    return this.withReviewerNames(tenantId, requests);
   }
 
   /**
@@ -1560,9 +1652,9 @@ export class LeaveService {
     const request = await this.prisma.leaveRequest.findFirst({
       where: { id: requestId, tenantId },
       include: {
-        employee: { select: { id: true } },
+        employee: { select: { id: true, hireDate: true } },
         leaveType: {
-          select: { requiresSupportingDocument: true },
+          select: { requiresSupportingDocument: true, isAccrued: true },
         },
       },
     });
@@ -1607,6 +1699,45 @@ export class LeaveService {
       location,
     );
 
+    // Accrued leave is earned monthly. Approving more than has been earned needs a confirmation.
+    // This request's days are already pending, so it is over when what was available before it
+    // (earned, less the other used and pending days) is short of its days.
+    if (
+      dto.action === 'APPROVED' &&
+      request.leaveType.isAccrued &&
+      !dto.confirmExceedsAccrued
+    ) {
+      for (const [year, affectedDays] of yearlyBreakdown.entries()) {
+        const balance = await this.prisma.leaveBalance.findUnique({
+          where: {
+            employeeId_leaveTypeId_year: {
+              employeeId: request.employeeId,
+              leaveTypeId: request.leaveTypeId,
+              year,
+            },
+          },
+        });
+        if (!balance) continue;
+        const accrued = accruedDaysToDate({
+          daysAllowed: balance.totalDays,
+          year,
+          hireDate: request.employee.hireDate,
+        });
+        const available = availableAccruedDays(
+          {
+            usedDays: balance.usedDays,
+            pendingDays: Math.max(0, balance.pendingDays - affectedDays),
+          },
+          accrued,
+        );
+        if (available < affectedDays) {
+          throw this.exceedsAccrued(year, available, affectedDays);
+        }
+      }
+    }
+
+    const reviewerName = await this.snapshotActorName(tenantId, reviewer);
+
     const { updated, balanceMissing } = await this.prisma.$transaction(
       async (tx) => {
         const reviewed = await tx.leaveRequest.updateMany({
@@ -1614,9 +1745,14 @@ export class LeaveService {
           data: {
             status: dto.action,
             ...(dto.action === 'APPROVED'
-              ? { approvedBy: reviewer.id, approvedAt: new Date() }
+              ? {
+                  approvedBy: reviewer.id,
+                  approvedByName: reviewerName,
+                  approvedAt: new Date(),
+                }
               : {
                   rejectedBy: reviewer.id,
+                  rejectedByName: reviewerName,
                   rejectedAt: new Date(),
                   rejectionNote: dto.note,
                 }),
@@ -2154,6 +2290,229 @@ export class LeaveService {
     );
 
     return { message: 'Leave request cancelled' };
+  }
+
+  /** Name stored with an approve/reject/revoke so it still reads right later (employee name, else first name). */
+  private async snapshotActorName(
+    tenantId: string,
+    actor: RequestUser,
+  ): Promise<string> {
+    const employee = await this.prisma.employee.findFirst({
+      where: { tenantId, userId: actor.id },
+      select: { firstName: true, lastName: true },
+    });
+    const full = employee
+      ? `${employee.firstName} ${employee.lastName}`.trim()
+      : '';
+    return full || actor.firstName?.trim() || actor.email;
+  }
+
+  /** Adds the approver/rejecter/revoker names; rows saved before names were stored are resolved in one query. */
+  private async withReviewerNames<
+    T extends {
+      approvedBy: string | null;
+      approvedByName: string | null;
+      rejectedBy: string | null;
+      rejectedByName: string | null;
+      revokedBy: string | null;
+      revokedByName: string | null;
+    },
+  >(tenantId: string, requests: T[]): Promise<T[]> {
+    const missing = new Set<string>();
+    for (const r of requests) {
+      if (r.approvedBy && !r.approvedByName) missing.add(r.approvedBy);
+      if (r.rejectedBy && !r.rejectedByName) missing.add(r.rejectedBy);
+      if (r.revokedBy && !r.revokedByName) missing.add(r.revokedBy);
+    }
+    if (missing.size === 0) return requests;
+
+    const employees = await this.prisma.employee.findMany({
+      where: { tenantId, userId: { in: [...missing] } },
+      select: { userId: true, firstName: true, lastName: true },
+    });
+    const names = new Map(
+      employees.map((e) => [e.userId, `${e.firstName} ${e.lastName}`.trim()]),
+    );
+    return requests.map((r) => ({
+      ...r,
+      approvedByName:
+        r.approvedByName ??
+        (r.approvedBy ? (names.get(r.approvedBy) ?? null) : null),
+      rejectedByName:
+        r.rejectedByName ??
+        (r.rejectedBy ? (names.get(r.rejectedBy) ?? null) : null),
+      revokedByName:
+        r.revokedByName ??
+        (r.revokedBy ? (names.get(r.revokedBy) ?? null) : null),
+    }));
+  }
+
+  /**
+   * Ends an approved leave early. The day of the request is the cut-off whatever the time:
+   * every working day before it stays used, that day and the rest are given back.
+   * "Today" is the UTC calendar date, which is Accra's date (the only payroll country).
+   */
+  async revokeRequest(
+    tenantId: string,
+    requestId: string,
+    actor: RequestUser,
+    dto: RevokeLeaveRequestDto,
+  ) {
+    assertHrAccess(
+      isCompanyAdminUser(actor) || hasPermissionRule(actor, 'leave:APPROVE'),
+    );
+
+    const request = await this.prisma.leaveRequest.findFirst({
+      where: { id: requestId, tenantId },
+      include: { leaveType: { select: { name: true } } },
+    });
+    if (!request) throw new NotFoundException('Leave request not found');
+    if (request.status !== 'APPROVED') {
+      throw new BadRequestException(
+        'Only approved leave requests can be revoked',
+      );
+    }
+
+    const today = new Date(
+      `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`,
+    );
+    const endDay = new Date(request.endDate);
+    endDay.setUTCHours(0, 0, 0, 0);
+    if (today > endDay) {
+      throw new BadRequestException(
+        'This leave has already ended, so there is nothing left to give back',
+      );
+    }
+
+    const effectiveDate = today < request.startDate ? request.startDate : today;
+
+    const location = await this.resolveEmployeeHolidayLocation(
+      tenantId,
+      request.employeeId,
+    );
+    const years: number[] = [];
+    for (
+      let year = effectiveDate.getFullYear();
+      year <= request.endDate.getFullYear();
+      year += 1
+    ) {
+      years.push(year);
+    }
+    await this.ensurePublicHolidaysSeededForLocation(tenantId, location, years);
+    const { totalDays: refundDays, yearlyBreakdown } =
+      await this.calculateWorkingDayBreakdown(
+        tenantId,
+        effectiveDate,
+        request.endDate,
+        location,
+      );
+
+    const keptDays = Math.max(0, request.totalDays - refundDays);
+    const fullyCancelled = keptDays === 0;
+    const newEndDate = new Date(effectiveDate);
+    newEndDate.setUTCDate(newEndDate.getUTCDate() - 1);
+
+    const actorName = await this.snapshotActorName(tenantId, actor);
+
+    const { updated, balanceMissing } = await this.prisma.$transaction(
+      async (tx) => {
+        const changed = await tx.leaveRequest.updateMany({
+          where: { id: requestId, tenantId, status: 'APPROVED' },
+          data: {
+            status: fullyCancelled ? 'CANCELLED' : 'APPROVED',
+            totalDays: keptDays,
+            ...(fullyCancelled ? {} : { endDate: newEndDate }),
+            revokedBy: actor.id,
+            revokedByName: actorName,
+            revokedAt: new Date(),
+            revocationNote: dto.note,
+            originalEndDate: request.endDate,
+            originalTotalDays: request.totalDays,
+          },
+        });
+        if (changed.count !== 1) {
+          throw new ConflictException(
+            'This request was changed by someone else. Refresh and try again.',
+          );
+        }
+
+        let anyBalanceMissing = false;
+        for (const [year, days] of yearlyBreakdown.entries()) {
+          const restored = await tx.leaveBalance.updateMany({
+            where: {
+              employeeId: request.employeeId,
+              leaveTypeId: request.leaveTypeId,
+              year,
+            },
+            data: {
+              usedDays: { decrement: days },
+              remainingDays: { increment: days },
+            },
+          });
+          if (restored.count !== 1) anyBalanceMissing = true;
+        }
+
+        const updatedRequest = await tx.leaveRequest.findUnique({
+          where: { id: requestId },
+        });
+        if (!updatedRequest) {
+          throw new NotFoundException('Leave request not found');
+        }
+        return { updated: updatedRequest, balanceMissing: anyBalanceMissing };
+      },
+    );
+
+    if (balanceMissing) {
+      this.logger.warn(
+        `Leave balance not found for employee=${request.employeeId} leaveType=${request.leaveTypeId} on one or more leave years — balance counters not fully restored for revoked request ${requestId}`,
+      );
+    }
+
+    void this.notifyEmployeeOfLeaveRevocation(
+      tenantId,
+      requestId,
+      request.employeeId,
+      request.leaveType.name,
+      effectiveDate,
+      refundDays,
+      dto.note,
+    );
+
+    return { ...updated, daysUsed: keptDays, daysRefunded: refundDays };
+  }
+
+  private async notifyEmployeeOfLeaveRevocation(
+    tenantId: string,
+    requestId: string,
+    employeeId: string,
+    leaveTypeName: string,
+    effectiveDate: Date,
+    refundedDays: number,
+    note: string,
+  ) {
+    try {
+      const employee = await this.prisma.employee.findUnique({
+        where: { id: employeeId },
+        select: { userId: true },
+      });
+      if (!employee?.userId) return;
+      await this.rabbitmq.notificationInAppCreate({
+        tenantId,
+        recipientUserId: employee.userId,
+        type: 'LEAVE_REVIEWED',
+        title: 'Leave Ended Early',
+        message: `Your ${leaveTypeName} leave was ended from ${effectiveDate.toLocaleDateString('en-GB')}. ${refundedDays} day(s) were returned to your balance. Reason: ${note}`,
+        link: this.buildLeaveRequestAppLink(requestId),
+        entityType: 'leaveRequest',
+        entityId: requestId,
+        sourceService: 'hr-service',
+      });
+    } catch (err) {
+      this.logger.error(
+        `Failed to emit leave revoked notification for employee ${employeeId}`,
+        err,
+      );
+    }
   }
 
   private async notifyStakeholdersOfLeaveCancellation(

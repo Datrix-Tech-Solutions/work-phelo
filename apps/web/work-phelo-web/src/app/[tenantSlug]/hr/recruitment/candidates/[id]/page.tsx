@@ -165,9 +165,9 @@ export default function CandidateDetailPage({
               candidateId={candidate.id}
               interviews={interviews}
               isLoading={interviewsLoading}
+              tenantSlug={tenantSlug}
+              vacancyId={candidate.vacancyId}
               canManage={!isOnboarded && canScheduleInterview === true}
-              stages={stages}
-              currentStageId={candidate.currentStageId}
               onEdit={setEditingInterview}
             />
           )}

@@ -210,7 +210,12 @@ export const ACCOUNTING_PERMISSION_TAG_MAPPING: Record<string, PermissionPair[]>
   view_cost_centres: pairs('accounting.cost-centres', ['VIEW']),
   manage_cost_centres: pairs('accounting.cost-centres', ['VIEW', 'CREATE', 'EDIT', 'DEACTIVATE']),
 
-  view_financial_reports: pairs('accounting.ledger', ['VIEW']),
+  // Aged Receivable and Aged Payable are financial reports, but the backend guards them separately.
+  view_financial_reports: [
+    ...pairs('accounting.ledger', ['VIEW']),
+    ...pairs('accounting.receivables', ['VIEW']),
+    ...pairs('accounting.payables', ['VIEW']),
+  ],
 
   view_budgets: pairs('accounting.budgets', ['VIEW']),
   manage_budgets: pairs('accounting.budgets', [...CRUD, 'APPROVE']),
@@ -250,7 +255,15 @@ export function buildAccountingPermissionResources(
 export function inferAccountingTagsFromResources(
   resources: Array<{ resource: { name: string }; action: string }>,
 ): string[] {
-  return inferTagsFromResources(ACCOUNTING_PERMISSION_TAG_MAPPING, resources);
+  // Roles saved before this pill covered the ageing reports hold only the ledger permission. It must
+  // still show as selected, otherwise saving such a role again would drop its report access.
+  return inferTagsFromResources(
+    {
+      ...ACCOUNTING_PERMISSION_TAG_MAPPING,
+      view_financial_reports: pairs('accounting.ledger', ['VIEW']),
+    },
+    resources,
+  );
 }
 
 interface AccountingPermissionSectionsProps {

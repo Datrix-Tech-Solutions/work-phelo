@@ -1,5 +1,5 @@
 import type { DocumentTemplate } from '@/components/molecules/settings/document-template/templateConfig';
-import { createReportPdf } from '@/lib/documents/reportPdf';
+import { createReportPdf, type ReportPdf } from '@/lib/documents/reportPdf';
 import { exportToCsv } from '@/lib/exportCsv';
 import {
   formatCents,
@@ -7,6 +7,7 @@ import {
   variancePercent,
   type StatementClassification,
 } from '@/lib/accounting/profitAndLoss';
+import type { ReportSheet } from '@/lib/accounting/reportSheet';
 
 export type Figures = { current: number; previous: number };
 
@@ -176,10 +177,18 @@ export async function exportStatementPdf(
   input: StatementExport,
   template: DocumentTemplate | null,
 ) {
-  const { doc, autoTable, font, margin, heading, save } = await createReportPdf({
-    orientation: input.compare ? 'landscape' : 'portrait',
-    template,
-  });
+  const pdf = await createReportPdf({ orientation: statementOrientation(input), template });
+  drawStatement(pdf, input);
+  pdf.save(input.filename);
+}
+
+export const statementOrientation = (input: StatementExport) =>
+  input.compare ? ('landscape' as const) : ('portrait' as const);
+
+export function drawStatement(
+  { doc, autoTable, font, margin, heading }: ReportPdf,
+  input: StatementExport,
+) {
   const startY = heading(input.title, input.metaLines, input.companyName);
 
   const rows = buildRows(input);
@@ -257,6 +266,33 @@ export async function exportStatementPdf(
       }
     },
   });
+}
 
-  save(input.filename);
+export function statementSheet(input: StatementExport, name: string): ReportSheet {
+  const amounts = amountHeads(input);
+  return {
+    name,
+    title: input.title,
+    companyName: input.companyName,
+    metaLines: input.metaLines,
+    columns: ['Code', 'Account', ...amounts],
+    widths: [14, 52, ...amounts.map(() => 18)],
+    indentColumn: 1,
+    rows: buildRows(input).map((row) => {
+      const { figures } = row;
+      const cells: ReportSheet['rows'][number]['cells'] = [row.code ?? '', row.label];
+      if (figures) {
+        cells.push(figures.current / 100);
+        if (input.compare) {
+          const percent = variancePercent(figures.current, figures.previous);
+          cells.push(
+            figures.previous / 100,
+            (figures.current - figures.previous) / 100,
+            percent === null ? null : { percent },
+          );
+        }
+      }
+      return { cells, indent: INDENT[row.kind], bold: !['line', 'extra'].includes(row.kind) };
+    }),
+  };
 }

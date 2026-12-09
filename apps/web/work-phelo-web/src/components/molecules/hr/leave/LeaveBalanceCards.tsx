@@ -135,7 +135,7 @@ export function LeaveBalanceCards({ eligible, requests, onSelect }: LeaveBalance
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-gray-500">
                     <span className="font-semibold text-gray-900">{balance.remaining}</span>{' '}
-                    remaining
+                    {balance.isAccrued ? 'available' : 'remaining'}
                   </span>
                   <span className="text-gray-400">{balance.used} used</span>
                 </div>

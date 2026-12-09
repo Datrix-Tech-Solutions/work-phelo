@@ -61,6 +61,10 @@ const budget = (overrides: Record<string, unknown> = {}) => ({
   endDate: new Date('2026-12-31T00:00:00.000Z'),
   currency: 'GHS',
   status: 'DRAFT',
+  repeats: false,
+  seriesId: null,
+  createdByUserId: 'user-1',
+  updatedByUserId: 'user-1',
   createdAt: new Date('2026-01-01'),
   updatedAt: new Date('2026-01-01'),
   lines: [line(expenseAccount, 1000, salesCc)],
@@ -74,6 +78,7 @@ const setup = () => {
     },
     budget: {
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(1),
       findFirst: jest.fn().mockResolvedValue(budget()),
       create: jest.fn().mockResolvedValue({ id: 'budget-1' }),
       update: jest.fn().mockResolvedValue({}),
@@ -129,6 +134,10 @@ const createDto = (overrides: Record<string, unknown> = {}) => ({
   ],
   ...overrides,
 });
+
+/** The first argument of a mock's n-th call, typed by the caller. */
+const callArg = <T>(fn: jest.Mock, call = 0): T =>
+  (fn.mock.calls[call] as [T])[0];
 
 describe('BudgetsService', () => {
   describe('create', () => {
@@ -503,6 +512,433 @@ describe('BudgetsService', () => {
         ConflictException,
       );
       expect(prisma.budget.delete).toHaveBeenCalledTimes(1);
+    });
+  });
+  describe('repeating budgets', () => {
+    const monthly = (id: string, start: string, end: string, extra = {}) =>
+      budget({
+        id,
+        period: 'MONTHLY',
+        startDate: new Date(`${start}T00:00:00.000Z`),
+        endDate: new Date(`${end}T00:00:00.000Z`),
+        repeats: true,
+        seriesId: 'series-1',
+        ...extra,
+      });
+    const nov = () => monthly('nov', '2026-11-01', '2026-11-30');
+    const p2002 = () =>
+      new Prisma.PrismaClientKnownRequestError('dup', {
+        code: 'P2002',
+        clientVersion: 'test',
+      });
+
+    describe('create / update', () => {
+      it('starts a series on the budget itself when it repeats', async () => {
+        const { prisma, service } = setup();
+        await service.create(actor, createDto({ repeats: true }));
+        const { data } = callArg<{ data: { id: string; seriesId: string } }>(
+          prisma.budget.create,
+        );
+        expect(data).toMatchObject({ repeats: true });
+        expect(data.seriesId).toBe(data.id);
+      });
+
+      it('keeps a one-off budget out of any series', async () => {
+        const { prisma, service } = setup();
+        await service.create(actor, createDto());
+        expect(callArg(prisma.budget.create)).toMatchObject({
+          data: { repeats: false, seriesId: null },
+        });
+      });
+
+      it('turning repeat on for an existing budget makes it the series start', async () => {
+        const { prisma, service } = setup();
+        await service.update(actor, 'budget-1', { repeats: true });
+        expect(callArg(prisma.budget.update)).toMatchObject({
+          data: { repeats: true, seriesId: 'budget-1' },
+        });
+      });
+
+      it('applies the repeat switch to the whole series', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findFirst.mockResolvedValue(nov());
+        await service.update(actor, 'nov', { repeats: false });
+        expect(prisma.budget.updateMany).toHaveBeenCalledWith({
+          where: { tenantId: actor.tenantId, seriesId: 'series-1' },
+          data: { repeats: false },
+        });
+      });
+
+      it('blocks changing period or start date once a series has several periods', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findFirst.mockResolvedValue(nov());
+        prisma.budget.count.mockResolvedValue(2);
+        await expect(
+          service.update(actor, 'nov', { period: 'QUARTERLY' }),
+        ).rejects.toThrow(ConflictException);
+        await expect(
+          service.update(actor, 'nov', { startDate: '2026-11-02' }),
+        ).rejects.toThrow(ConflictException);
+        expect(prisma.budget.update).not.toHaveBeenCalled();
+      });
+
+      it('allows editing the period of a series that has only one period', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findFirst.mockResolvedValue(nov());
+        prisma.budget.count.mockResolvedValue(1);
+        await service.update(actor, 'nov', { period: 'QUARTERLY' });
+        expect(prisma.budget.update).toHaveBeenCalled();
+      });
+    });
+
+    describe('delete', () => {
+      it('stops the series when its newest period is deleted', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findFirst
+          .mockResolvedValueOnce(nov())
+          .mockResolvedValueOnce(null);
+        await service.remove(actor, 'nov');
+        expect(prisma.budget.updateMany).toHaveBeenCalledWith({
+          where: { tenantId: actor.tenantId, seriesId: 'series-1' },
+          data: { repeats: false },
+        });
+      });
+
+      it('leaves the series repeating when an older period is deleted', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findFirst
+          .mockResolvedValueOnce(nov())
+          .mockResolvedValueOnce(monthly('dec', '2026-12-01', '2026-12-31'));
+        await service.remove(actor, 'nov');
+        expect(prisma.budget.updateMany).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('list', () => {
+      it('shows one row per series: the latest period that has started', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findMany.mockResolvedValue([
+          monthly('dec', '2026-12-01', '2026-12-31'),
+          nov(),
+          monthly('oct', '2026-10-01', '2026-10-31'),
+          budget({ id: 'one-off' }),
+        ]);
+        const rows = await service.list(
+          actor.tenantId,
+          {},
+          new Date('2026-11-25T00:00:00.000Z'),
+        );
+        expect(rows.map((r) => r.id).sort()).toEqual(['nov', 'one-off']);
+      });
+
+      it('falls back to the first period when none has started', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findMany.mockResolvedValue([
+          monthly('dec', '2026-12-01', '2026-12-31'),
+          nov(),
+        ]);
+        const rows = await service.list(
+          actor.tenantId,
+          {},
+          new Date('2026-01-01T00:00:00.000Z'),
+        );
+        expect(rows.map((r) => r.id)).toEqual(['nov']);
+      });
+
+      it('applies the status filter to the current period', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findMany.mockResolvedValue([
+          monthly('dec', '2026-12-01', '2026-12-31', { status: 'DRAFT' }),
+          nov(),
+        ]);
+        const today = new Date('2026-12-15T00:00:00.000Z');
+        expect(
+          await service.list(actor.tenantId, { status: 'CLOSED' }, today),
+        ).toEqual([]);
+        expect(
+          (await service.list(actor.tenantId, { status: 'DRAFT' }, today)).map(
+            (r) => r.id,
+          ),
+        ).toEqual(['dec']);
+      });
+    });
+
+    describe('get', () => {
+      it("reads the previous period's actuals for this budget's lines", async () => {
+        const { prisma, service } = setup();
+        const dec = monthly('dec', '2026-12-01', '2026-12-31', {
+          lines: [line(expenseAccount, 1000, salesCc)],
+        });
+        prisma.budget.findFirst
+          .mockResolvedValueOnce(dec)
+          .mockResolvedValueOnce(nov());
+        // The previous window is read first, then the current one.
+        prisma.journalLine.groupBy
+          .mockResolvedValueOnce([
+            {
+              glAccountId: expenseAccount.id,
+              costCentreId: salesCc.id,
+              _sum: { baseDebit: new Prisma.Decimal(700), baseCredit: null },
+            },
+          ])
+          .mockResolvedValueOnce([
+            {
+              glAccountId: expenseAccount.id,
+              costCentreId: salesCc.id,
+              _sum: { baseDebit: new Prisma.Decimal(900), baseCredit: null },
+            },
+          ]);
+
+        const detail = await service.get(actor.tenantId, 'dec');
+
+        expect(detail.lines[0]).toMatchObject({
+          actual: 900,
+          previousActual: 700,
+        });
+        const previousWindow = callArg<{
+          where: { journalEntry: { transactionDate: { gte: Date } } };
+        }>(prisma.journalLine.groupBy, 0);
+        expect(previousWindow.where.journalEntry.transactionDate.gte).toEqual(
+          new Date('2026-11-01T00:00:00.000Z'),
+        );
+      });
+
+      it('has no previous actual for a one-off budget', async () => {
+        const { service } = setup();
+        const detail = await service.get(actor.tenantId, 'budget-1');
+        expect(detail.lines[0].previousActual).toBeNull();
+      });
+    });
+
+    describe('history', () => {
+      it('totals budgeted and actual per period, newest first', async () => {
+        const { prisma, service } = setup();
+        const dec = monthly('dec', '2026-12-01', '2026-12-31', {
+          lines: [line(revenueAccount, 5000), line(expenseAccount, 1000)],
+        });
+        prisma.budget.findFirst.mockResolvedValue(dec);
+        prisma.budget.findMany.mockResolvedValue([dec, nov()]);
+        prisma.journalLine.groupBy.mockResolvedValue([
+          {
+            glAccountId: revenueAccount.id,
+            costCentreId: null,
+            _sum: { baseDebit: null, baseCredit: new Prisma.Decimal(4200) },
+          },
+        ]);
+
+        const rows = await service.history(actor.tenantId, 'dec');
+
+        expect(rows.map((r) => r.id)).toEqual(['dec', 'nov']);
+        expect(rows[0]).toMatchObject({
+          status: 'DRAFT',
+          incomeBudgeted: 5000,
+          incomeActual: 4200,
+          expenseBudgeted: 1000,
+          expenseActual: 0,
+        });
+        expect(callArg(prisma.budget.findMany)).toMatchObject({ take: 24 });
+      });
+
+      it('returns just the budget when it is not part of a series', async () => {
+        const { prisma, service } = setup();
+        const rows = await service.history(actor.tenantId, 'budget-1');
+        expect(rows).toHaveLength(1);
+        expect(prisma.budget.findMany).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('comparison', () => {
+      const dec = () =>
+        monthly('dec', '2026-12-01', '2026-12-31', {
+          lines: [
+            line(expenseAccount, 1200, salesCc),
+            line(revenueAccount, 9000),
+          ],
+        });
+      const novWithRent = () =>
+        monthly('nov', '2026-11-01', '2026-11-30', {
+          lines: [line(expenseAccount, 1000, salesCc)],
+        });
+
+      it('lines the periods up oldest first, with null cells where a line was not budgeted', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findFirst.mockResolvedValue(dec());
+        prisma.budget.findMany.mockResolvedValue([dec(), novWithRent()]);
+        prisma.journalLine.groupBy
+          .mockResolvedValueOnce([
+            {
+              glAccountId: expenseAccount.id,
+              costCentreId: salesCc.id,
+              _sum: { baseDebit: new Prisma.Decimal(950), baseCredit: null },
+            },
+          ])
+          .mockResolvedValueOnce([]);
+
+        const report = await service.comparison(actor.tenantId, 'dec', 2);
+
+        expect(report.periods.map((p) => p.id)).toEqual(['nov', 'dec']);
+        expect(report.rows.map((r) => r.accountCode)).toEqual(['4000', '5100']);
+        const [revenue, expense] = report.rows;
+        expect(revenue.cells).toEqual([null, { budgeted: 9000, actual: null }]);
+        expect(expense.cells).toEqual([
+          { budgeted: 1000, actual: 950 },
+          { budgeted: 1200, actual: null },
+        ]);
+      });
+
+      it('asks only for periods up to the requested one, bounded by the count', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findFirst.mockResolvedValue(dec());
+        prisma.budget.findMany.mockResolvedValue([dec()]);
+        await service.comparison(actor.tenantId, 'dec', 3);
+        expect(callArg(prisma.budget.findMany)).toMatchObject({
+          where: {
+            tenantId: actor.tenantId,
+            seriesId: 'series-1',
+            startDate: { lte: new Date('2026-12-01T00:00:00.000Z') },
+          },
+          take: 3,
+        });
+      });
+
+      it('defaults to six periods', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findFirst.mockResolvedValue(dec());
+        prisma.budget.findMany.mockResolvedValue([dec()]);
+        await service.comparison(actor.tenantId, 'dec');
+        expect(callArg(prisma.budget.findMany)).toMatchObject({ take: 6 });
+      });
+
+      it('returns a one-off budget as a single period', async () => {
+        const { prisma, service } = setup();
+        const report = await service.comparison(actor.tenantId, 'budget-1');
+        expect(report.periods).toHaveLength(1);
+        expect(prisma.budget.findMany).not.toHaveBeenCalled();
+      });
+
+      it('404s for an unknown budget', async () => {
+        const { prisma, service } = setup();
+        prisma.budget.findFirst.mockResolvedValue(null);
+        await expect(
+          service.comparison(actor.tenantId, 'missing'),
+        ).rejects.toThrow(NotFoundException);
+      });
+    });
+
+    describe('rolloverDue', () => {
+      const run = (
+        today: string,
+        latest = nov(),
+        prismaTweaks?: (p: ReturnType<typeof setup>['prisma']) => void,
+      ) => {
+        const ctx = setup();
+        ctx.prisma.budget.findMany.mockResolvedValue([latest]);
+        let n = 0;
+        ctx.prisma.budget.create.mockImplementation(() =>
+          Promise.resolve({ id: `new-${++n}` }),
+        );
+        prismaTweaks?.(ctx.prisma);
+        return {
+          ...ctx,
+          result: ctx.service.rolloverDue(new Date(`${today}T00:00:00.000Z`)),
+        };
+      };
+
+      it('creates a contiguous draft with the same lines a week before the new period', async () => {
+        const { prisma, result } = run('2026-11-24');
+        expect(await result).toEqual({ created: 1, failed: 0 });
+
+        const { data } = callArg<{ data: Record<string, unknown> }>(
+          prisma.budget.create,
+        );
+        expect(data).toMatchObject({
+          name: 'FY2026',
+          period: 'MONTHLY',
+          startDate: new Date('2026-12-01T00:00:00.000Z'),
+          endDate: new Date('2026-12-31T00:00:00.000Z'),
+          repeats: true,
+          seriesId: 'series-1',
+          currency: 'GHS',
+        });
+        expect(data).not.toHaveProperty('status');
+        const { data: lines } = callArg<{ data: unknown[] }>(
+          prisma.budgetLine.createMany,
+        );
+        expect(lines).toEqual([
+          expect.objectContaining({
+            budgetId: 'new-1',
+            glAccountId: expenseAccount.id,
+            costCentreId: salesCc.id,
+          }),
+        ]);
+        expect(callArg(prisma.accountingAuditLog.create)).toMatchObject({
+          data: { action: 'BUDGET_AUTO_CREATED' },
+        });
+      });
+
+      it('waits until the new period is within seven days', async () => {
+        const { prisma, result } = run('2026-11-23');
+        expect(await result).toEqual({ created: 0, failed: 0 });
+        expect(prisma.budget.create).not.toHaveBeenCalled();
+      });
+
+      it('catches up on periods missed while the service was down', async () => {
+        const { prisma, result } = run('2027-01-10');
+        expect(await result).toEqual({ created: 2, failed: 0 });
+        const starts = prisma.budget.create.mock.calls.map(
+          (c: unknown[]) =>
+            (c[0] as { data: { startDate: Date } }).data.startDate,
+        );
+        expect(starts).toEqual([
+          new Date('2026-12-01T00:00:00.000Z'),
+          new Date('2027-01-01T00:00:00.000Z'),
+        ]);
+      });
+
+      it('creates at most twelve periods per series in one run', async () => {
+        const { prisma, result } = run('2030-01-01');
+        expect(await result).toEqual({ created: 12, failed: 0 });
+        expect(prisma.budget.create).toHaveBeenCalledTimes(12);
+      });
+
+      it('is a no-op when another run already created the period', async () => {
+        const { prisma, result } = run('2026-11-24', nov(), (p) =>
+          p.budget.create.mockRejectedValue(p2002()),
+        );
+        expect(await result).toEqual({ created: 0, failed: 0 });
+        expect(prisma.accountingAuditLog.create).not.toHaveBeenCalled();
+      });
+
+      it('skips tenants without accounting configuration', async () => {
+        const { prisma, result } = run('2026-11-24', nov(), (p) =>
+          p.accountingTenantConfig.findUnique.mockResolvedValue(null),
+        );
+        expect(await result).toEqual({ created: 0, failed: 0 });
+        expect(prisma.budget.create).not.toHaveBeenCalled();
+      });
+
+      it('counts a failing series without stopping the others', async () => {
+        const ctx = setup();
+        const other = monthly('other-nov', '2026-11-01', '2026-11-30', {
+          seriesId: 'series-2',
+        });
+        ctx.prisma.budget.findMany.mockResolvedValue([nov(), other]);
+        ctx.prisma.budget.create
+          .mockRejectedValueOnce(new Error('db down'))
+          .mockResolvedValueOnce({ id: 'new-1' });
+        const result = await ctx.service.rolloverDue(
+          new Date('2026-11-24T00:00:00.000Z'),
+        );
+        expect(result).toEqual({ created: 1, failed: 1 });
+      });
+
+      it('only looks at repeating series', async () => {
+        const { prisma, result } = run('2026-11-24');
+        await result;
+        expect(callArg(prisma.budget.findMany)).toMatchObject({
+          where: { repeats: true, seriesId: { not: null } },
+        });
+      });
     });
   });
 });

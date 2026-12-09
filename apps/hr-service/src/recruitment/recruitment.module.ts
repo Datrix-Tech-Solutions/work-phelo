@@ -12,20 +12,33 @@ import {
 import { RabbitMQModule } from '../messaging/rabbitmq.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { RecruitmentNotifier } from './recruitment-notifier.service';
+import { CryptoModule } from '../crypto/crypto.module';
+import { RecruitmentInterviewNotesController } from './recruitment-interview-notes.controller';
+import { RecruitmentInterviewNotesService } from './recruitment-interview-notes.service';
+import { RecruitmentInterviewOverviewController } from './recruitment-interview-overview.controller';
+import { RecruitmentInterviewOverviewService } from './recruitment-interview-overview.service';
 import { EmployeeDocumentStorageService } from '../common/employee-document-storage.service';
 
 @Module({
-  imports: [forwardRef(() => RabbitMQModule), NotificationsModule],
+  imports: [
+    forwardRef(() => RabbitMQModule),
+    NotificationsModule,
+    CryptoModule,
+  ],
   controllers: [
     RecruitmentController,
     RecruitmentPublicController,
     RecruitmentPublicDocumentsController,
     RecruitmentCandidateDocumentsController,
+    RecruitmentInterviewNotesController,
+    RecruitmentInterviewOverviewController,
   ],
   providers: [
     RecruitmentService,
     RecruitmentNotifier,
     RecruitmentDocumentsService,
+    RecruitmentInterviewNotesService,
+    RecruitmentInterviewOverviewService,
     EmployeeDocumentStorageService,
   ],
   exports: [RecruitmentService],

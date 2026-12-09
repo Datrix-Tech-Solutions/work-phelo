@@ -136,7 +136,7 @@ export function QuickAddTaskRow({
         <TypeChipSelect
           value={objectiveId}
           options={objectiveOptions}
-          emptyLabel="Objective"
+          emptyLabel="Objective/KPI"
           onChange={setObjectiveId}
         />
       )}

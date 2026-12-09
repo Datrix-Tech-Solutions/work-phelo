@@ -11,6 +11,8 @@ import { TypeChip } from '@/components/atoms/TypeChip';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
 import { BudgetPanel } from '@/components/organisms/accounting/panels/BudgetPanel';
+import { TabBar } from '@/components/molecules/shared/TabBar';
+import { BudgetPeriodHistory } from '@/components/organisms/accounting/BudgetPeriodHistory';
 import { cardClass } from '@/lib/utils';
 import { formatDateRange } from '@/lib/formatters';
 import {
@@ -46,6 +48,8 @@ type AnalysisRow = {
   currency: string;
   budgeted: number;
   actual: number | null;
+  /** Same account over the previous period; null when the budget has no earlier period. */
+  previousActual: number | null;
   variance: number | null;
   variancePct: number | null;
   /** true = under expense / over income; false = the reverse; null = no actuals yet. */
@@ -132,6 +136,32 @@ const ANALYSIS_COLUMNS: Column<AnalysisRow>[] = [
     render: (row) => <AmountCell amount={row.actual} currency={row.currency} />,
   },
   {
+    key: 'previousActual',
+    label: 'Last Period',
+    width: '160px',
+    className: 'text-right',
+    render: (row) => <AmountCell amount={row.previousActual} currency={row.currency} />,
+  },
+  {
+    key: 'change',
+    label: 'Change',
+    width: '130px',
+    className: 'text-right',
+    render: (row) => {
+      if (row.actual == null || row.previousActual == null || row.previousActual === 0) {
+        return <span className="font-semibold text-gray-400">—</span>;
+      }
+      const pct = ((row.actual - row.previousActual) / row.previousActual) * 100;
+      const good = row.category === 'EXPENSE' ? pct <= 0 : pct >= 0;
+      return (
+        <span className={`font-medium ${good ? 'text-green-600' : 'text-red-600'}`}>
+          {pct >= 0 ? '+' : '−'}
+          {Math.abs(pct).toFixed(1)}%
+        </span>
+      );
+    },
+  },
+  {
     key: 'variance',
     label: 'Variance',
     width: '160px',
@@ -163,6 +193,11 @@ const ANALYSIS_COLUMNS: Column<AnalysisRow>[] = [
   },
 ];
 
+/** A one-off budget has no earlier period, so the comparison columns are left out. */
+const ONE_OFF_COLUMNS = ANALYSIS_COLUMNS.filter(
+  (c) => c.key !== 'previousActual' && c.key !== 'change',
+);
+
 export default function BudgetDetailPage({
   params,
 }: {
@@ -173,6 +208,7 @@ export default function BudgetDetailPage({
 
   const { data: budget, isLoading } = useBudget(budgetId);
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [tab, setTab] = useState<'overview' | 'history'>('overview');
   const [costCentreFilterChoice, setCostCentreFilter] = useState('');
 
   const costCentreOptions = useMemo(() => {
@@ -243,6 +279,7 @@ export default function BudgetDetailPage({
         currency: budget.currency,
         budgeted: line.budgeted,
         actual: line.actual,
+        previousActual: line.previousActual,
         variance,
         variancePct,
         favorable,
@@ -285,6 +322,7 @@ export default function BudgetDetailPage({
                   label={BUDGET_STATUS_LABELS[budget.status]}
                   variant={STATUS_VARIANT[budget.status]}
                 />
+                {budget.repeats && <Badge label="Repeats" variant="info" />}
               </div>
               <p className="text-sm text-gray-500">
                 {BUDGET_PERIOD_LABELS[budget.period]} ·{' '}
@@ -299,7 +337,21 @@ export default function BudgetDetailPage({
             )}
           </div>
 
-          {summary && (
+          {budget.seriesId && (
+            <TabBar
+              tabs={[
+                { key: 'overview', label: 'Overview' },
+                { key: 'history', label: 'History' },
+              ]}
+              activeTab={tab}
+              onTabChange={(k) => setTab(k as 'overview' | 'history')}
+              className="-ml-(--page-pl) pl-(--page-pl)"
+            />
+          )}
+
+          {budget.seriesId && tab === 'history' && <BudgetPeriodHistory budget={budget} />}
+
+          {(tab === 'overview' || !budget.seriesId) && summary && (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <StatCard
                 {...budgetVsActual(
@@ -331,28 +383,30 @@ export default function BudgetDetailPage({
             </div>
           )}
 
-          <DataTable
-            columns={ANALYSIS_COLUMNS}
-            extraFilters={
-              costCentreOptions.length > 0 ? (
-                <SearchSelect
-                  size="sm"
-                  placeholder="Cost centre"
-                  showAllOption
-                  allLabel="All cost centres"
-                  options={costCentreOptions}
-                  value={costCentreFilter}
-                  onChange={setCostCentreFilter}
-                />
-              ) : undefined
-            }
-            data={rows}
-            emptyMessage="No budget lines"
-            currentPage={1}
-            totalPages={0}
-            onPageChange={() => {}}
-            noInternalScroll
-          />
+          {tab === 'overview' && (
+            <DataTable
+              columns={budget.seriesId ? ANALYSIS_COLUMNS : ONE_OFF_COLUMNS}
+              extraFilters={
+                costCentreOptions.length > 0 ? (
+                  <SearchSelect
+                    size="sm"
+                    placeholder="Cost centre"
+                    showAllOption
+                    allLabel="All cost centres"
+                    options={costCentreOptions}
+                    value={costCentreFilter}
+                    onChange={setCostCentreFilter}
+                  />
+                ) : undefined
+              }
+              data={rows}
+              emptyMessage="No budget lines"
+              currentPage={1}
+              totalPages={0}
+              onPageChange={() => {}}
+              noInternalScroll
+            />
+          )}
 
           <BudgetPanel isOpen={isEditOpen} budget={budget} onClose={() => setIsEditOpen(false)} />
         </>

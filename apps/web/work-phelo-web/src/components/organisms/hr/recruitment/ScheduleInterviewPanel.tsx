@@ -8,9 +8,11 @@ import { Button } from '@/components/atoms/Button';
 import { DatePicker } from '@/components/atoms/DatePicker';
 import { Input } from '@/components/atoms/Input';
 import { PhoneInput } from '@/components/atoms/PhoneInput';
+import { MultiSelect } from '@/components/atoms/MultiSelect';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { candidateFullName } from '@/components/molecules/hr/recruitment/candidateUtils';
 import { useMultiEntryPanel } from '@/hooks/useMultiEntryPanel';
+import { useEmployeeOptions } from '@/hooks/hr/useEmployees';
 import { useScheduleInterview, useUpdateInterview } from '@/hooks/hr/useRecruitment';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
@@ -102,7 +104,8 @@ type Errors = Partial<
     | 'location'
     | 'date'
     | 'time'
-    | 'duration',
+    | 'duration'
+    | 'interviewers',
     string
   >
 >;
@@ -158,6 +161,20 @@ function ScheduleInterviewContent({
   const [startTime, setStartTime] = useState(initial?.time ?? '');
   const [duration, setDuration] = useState(interview ? String(interview.durationMinutes) : '');
   const [notes, setNotes] = useState(interview?.notes ?? '');
+  const [interviewerIds, setInterviewerIds] = useState<string[]>(interview?.interviewerIds ?? []);
+  const { data: employees = [] } = useEmployeeOptions();
+  const interviewerOptions = employees
+    .filter(
+      (e) =>
+        e.employmentStatus === 'ACTIVE' ||
+        e.employmentStatus === 'PROBATION' ||
+        interviewerIds.includes(e.id),
+    )
+    .map((e) => ({
+      value: e.id,
+      label: `${e.firstName} ${e.lastName}`,
+      sublabel: e.jobTitle || undefined,
+    }));
   const [errors, setErrors] = useState<Errors>({});
 
   const clear = (key: keyof Errors) => setErrors((e) => ({ ...e, [key]: undefined }));
@@ -178,6 +195,7 @@ function ScheduleInterviewContent({
       setStartTime('');
       setDuration('');
       setNotes('');
+      setInterviewerIds([]);
       setErrors({});
     },
   });
@@ -198,6 +216,7 @@ function ScheduleInterviewContent({
     if (!date) e.date = 'Date is required';
     if (!startTime) e.time = 'Start time is required';
     if (!duration) e.duration = 'Select a duration';
+    if (interviewerIds.length === 0) e.interviewers = 'Select at least one interviewer';
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -217,6 +236,7 @@ function ScheduleInterviewContent({
         startTime,
         durationMinutes: Number(duration),
         notes: notes.trim() || null,
+        interviewerEmployeeIds: interviewerIds,
       },
       {
         onSuccess: () => {
@@ -441,6 +461,20 @@ function ScheduleInterviewContent({
             />
             {fieldError(errors.duration)}
           </div>
+        </div>
+
+        <div>
+          <MultiSelect
+            label="Interviewers"
+            placeholder="Add the people interviewing"
+            options={interviewerOptions}
+            value={interviewerIds}
+            error={errors.interviewers}
+            onChange={(v) => {
+              setInterviewerIds(v);
+              clear('interviewers');
+            }}
+          />
         </div>
 
         <Input

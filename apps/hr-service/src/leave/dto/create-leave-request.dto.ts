@@ -1,4 +1,10 @@
-import { IsString, IsDateString, IsOptional, IsUUID } from 'class-validator';
+import {
+  IsString,
+  IsDateString,
+  IsOptional,
+  IsUUID,
+  IsBoolean,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateLeaveRequestDto {
@@ -57,4 +63,13 @@ export class CreateLeaveRequestDto {
   @IsOptional()
   @IsString()
   supportingDocumentUrl?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Confirms the request may go beyond the days accrued so far on an accrued leave type. Without it such a request is refused with EXCEEDS_ACCRUED.',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirmExceedsAccrued?: boolean;
 }

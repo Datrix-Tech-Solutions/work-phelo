@@ -30,6 +30,7 @@ import { AccountingPermission } from './accounting.permissions';
 import { BudgetsService } from './budgets.service';
 import {
   CreateBudgetDto,
+  QueryBudgetComparisonDto,
   QueryBudgetsDto,
   UpdateBudgetDto,
 } from './dto/budgets.dto';
@@ -62,7 +63,8 @@ export class BudgetsController {
   @ApiOperation({
     summary: 'List budgets',
     description:
-      'Returns every matching budget with its income, expense and net totals — no per-line detail.',
+      'Returns each matching budget with its income, expense and net totals — no per-line detail. ' +
+      'A repeating budget appears once, as its current period; the status filter applies to that period.',
   })
   @RequirePermissions(AccountingPermission.BUDGETS_VIEW)
   list(
@@ -87,6 +89,42 @@ export class BudgetsController {
     @Req() request: Request & { user: RequestUser },
   ) {
     return this.service.get(request.user.tenantId, budgetId);
+  }
+
+  @Get(':budgetId/history')
+  @ApiOperation({
+    summary: 'List every period of a budget',
+    description:
+      'For a repeating budget, each of its periods (newest first, at most 24) with its dates, status ' +
+      'and income / expense budgeted and actual totals. A one-off budget returns just itself.',
+  })
+  @RequirePermissions(AccountingPermission.BUDGETS_VIEW)
+  history(
+    @Param('budgetId', ParseUUIDPipe) budgetId: string,
+    @Req() request: Request & { user: RequestUser },
+  ) {
+    return this.service.history(request.user.tenantId, budgetId);
+  }
+
+  @Get(':budgetId/comparison')
+  @ApiOperation({
+    summary: 'Compare a budget across its periods',
+    description:
+      'The last `periods` periods of the budget series ending at this one (oldest first), with each ' +
+      "account / cost centre's budgeted and actual amount per period. A line that was not budgeted in a " +
+      'period has null for both. A one-off budget returns just itself.',
+  })
+  @RequirePermissions(AccountingPermission.BUDGETS_VIEW)
+  comparison(
+    @Param('budgetId', ParseUUIDPipe) budgetId: string,
+    @Query() query: QueryBudgetComparisonDto,
+    @Req() request: Request & { user: RequestUser },
+  ) {
+    return this.service.comparison(
+      request.user.tenantId,
+      budgetId,
+      query.periods,
+    );
   }
 
   @Patch(':budgetId')

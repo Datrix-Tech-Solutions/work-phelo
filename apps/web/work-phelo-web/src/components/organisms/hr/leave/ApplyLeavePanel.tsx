@@ -14,6 +14,7 @@ import { usePublicHolidays } from '@/hooks/hr/usePublicHolidays';
 import { useMyProfile, useEmployeeOptions } from '@/hooks';
 import { CreateLeaveRequestDto, LeaveBalance, PublicHoliday } from '@/types/hr';
 import { FileUpload } from '@/components/atoms/FileUpload';
+import { ConfirmModal } from '@/components/organisms/hr/payroll/pay-components/ConfirmModal';
 import { LeaveBalanceBar } from '@/components/molecules/hr/leave/LeaveBalanceBar';
 
 interface ApplyLeavePanelProps {
@@ -140,6 +141,27 @@ export function ApplyLeavePanel({
     selectedBalance != null && workingDays > 0 && workingDays > selectedBalance.remaining;
 
   const { mutate, isPending } = useCreateLeaveRequest();
+  // A request past the accrued days waits here until the person confirms.
+  const [awaitingConfirm, setAwaitingConfirm] = useState<CreateLeaveRequestDto | null>(null);
+
+  const send = (payload: CreateLeaveRequestDto) => {
+    mutate(payload, {
+      onSuccess: (result) => {
+        setAwaitingConfirm(null);
+        toast.success(result.message ?? 'Leave request submitted');
+        handleClose();
+      },
+      onError: (err: unknown) => {
+        // The server also asks, in case the figures moved since the form was filled in.
+        if (isExceedsAccrued(err)) {
+          setAwaitingConfirm(payload);
+          return;
+        }
+        setAwaitingConfirm(null);
+        toast.error(extractError(err, 'Something went wrong'));
+      },
+    });
+  };
 
   const onSubmit = (values: FormValues) => {
     if (!values.leaveTypeId) return;
@@ -158,15 +180,11 @@ export function ApplyLeavePanel({
       documentationUrl: documentFile ? documentFile.name : undefined,
     };
 
-    mutate(payload, {
-      onSuccess: (result) => {
-        toast.success(result.message ?? 'Leave request submitted');
-        handleClose();
-      },
-      onError: (err: unknown) => {
-        toast.error(extractError(err, 'Something went wrong'));
-      },
-    });
+    if (selectedBalance?.isAccrued && isOverBalance) {
+      setAwaitingConfirm(payload);
+      return;
+    }
+    send(payload);
   };
 
   return (
@@ -243,6 +261,18 @@ export function ApplyLeavePanel({
         />
       </div>
 
+      <ConfirmModal
+        isOpen={awaitingConfirm !== null}
+        title="Exceeds the accrued amount"
+        description="Your leave exceeds the accrued amount. Do you want to proceed?"
+        confirmLabel="Proceed"
+        isLoading={isPending}
+        onConfirm={() =>
+          awaitingConfirm && send({ ...awaitingConfirm, confirmExceedsAccrued: true })
+        }
+        onCancel={() => setAwaitingConfirm(null)}
+      />
+
       {/* Balance bar — shown as soon as a leave type is selected */}
       {selectedBalance && (
         <LeaveBalanceBar
@@ -313,4 +343,10 @@ export function ApplyLeavePanel({
       )}
     </SidePanel>
   );
+}
+
+/** True when the server refused a request for going past the days accrued so far. */
+export function isExceedsAccrued(err: unknown): boolean {
+  const data = (err as { response?: { status?: number; data?: { code?: string } } })?.response;
+  return data?.status === 409 && data.data?.code === 'EXCEEDS_ACCRUED';
 }
