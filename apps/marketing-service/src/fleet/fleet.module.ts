@@ -4,6 +4,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { TripScheduleModule } from '../trips/trip-schedule.module';
 import { TransportOfficersModule } from '../transport-officers/transport-officers.module';
 import { FleetController } from './fleet.controller';
+import { FleetServiceRecordsService } from './fleet-service-records.service';
 import { FleetService } from './fleet.service';
 import { HrFleetClient } from './hr-fleet.client';
 
@@ -15,7 +16,7 @@ import { HrFleetClient } from './hr-fleet.client';
     TripScheduleModule,
   ],
   controllers: [FleetController],
-  providers: [FleetService, HrFleetClient],
+  providers: [FleetService, FleetServiceRecordsService, HrFleetClient],
   exports: [FleetService],
 })
 export class FleetModule {}

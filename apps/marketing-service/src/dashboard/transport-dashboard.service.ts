@@ -298,6 +298,7 @@ export class TransportDashboardService {
             assetId: row.assetId,
             name: label(row),
             assetNumber: row.assetNumber,
+            registrationNumber: row.registrationNumber,
             alerts: row.documentAlerts.map((alert) => ({
               label: alert.label,
               state: alert.state,
@@ -312,6 +313,7 @@ export class TransportDashboardService {
             assetId: row.assetId,
             name: label(row),
             assetNumber: row.assetNumber,
+            registrationNumber: row.registrationNumber,
           })),
       };
     } catch (error) {

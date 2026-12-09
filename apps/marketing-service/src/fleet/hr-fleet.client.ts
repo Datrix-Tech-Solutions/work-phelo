@@ -10,6 +10,8 @@ export type HrAssetStatus =
 export interface HrVehicleAsset {
   id: string;
   assetNumber: string;
+  /** For a vehicle, HR's asset form labels this the registration (plate) number. */
+  serialNumber?: string | null;
   name: string;
   status: HrAssetStatus;
   branchId: string | null;
@@ -28,6 +30,8 @@ export interface HrFleetOptions {
 
 export interface CreateHrVehicleInput {
   name: string;
+  /** Registration (plate) number. */
+  serialNumber?: string;
   branchId?: string;
   notes?: string;
 }
@@ -78,6 +82,8 @@ export class HrFleetClient {
     input: {
       name?: string;
       branchId?: string | null;
+      /** Empty string clears the registration number. */
+      serialNumber?: string;
       condition?: 'NEW' | 'GOOD' | 'FAIR' | 'POOR';
     },
   ) {

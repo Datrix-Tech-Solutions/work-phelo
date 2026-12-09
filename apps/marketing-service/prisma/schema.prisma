@@ -526,6 +526,10 @@ model MarketingFleetVehicle {
   insuranceExpiryDate        DateTime?                 @db.Date
   safetyCertificateIssuedOn  DateTime?                 @db.Date
   safetyCertificateExpiresOn DateTime?                 @db.Date
+  // Service interval: a number and its unit. Both set or both null; null means no schedule, so the
+  // vehicle is never flagged as due.
+  maintenanceIntervalValue   Int?
+  maintenanceIntervalUnit    MarketingFleetIntervalUnit?
   createdByUserId            String?
   updatedByUserId            String?
   createdAt                  DateTime                  @default(now())
@@ -534,6 +538,42 @@ model MarketingFleetVehicle {
   @@unique([tenantId, assetId])
   @@index([tenantId, vehicleType])
   @@index([tenantId, fuelType])
+  @@schema("marketing")
+}
+
+enum MarketingFleetIntervalUnit {
+  DAYS
+  WEEKS
+  MONTHS
+
+  @@schema("marketing")
+}
+
+enum MarketingFleetServiceKind {
+  MAINTENANCE
+  REPAIR
+
+  @@schema("marketing")
+}
+
+/// One completed maintenance service or repair on a vehicle, with what it cost.
+/// Points at the HR asset by assetId (no foreign key: a vehicle created in HR may
+/// not have a MarketingFleetVehicle row yet).
+model MarketingFleetServiceRecord {
+  id              String                    @id @default(uuid())
+  tenantId        String
+  assetId         String
+  kind            MarketingFleetServiceKind
+  serviceDate     DateTime                  @db.Date
+  cost            Decimal                   @db.Decimal(14, 2)
+  description     String?
+  vendor          String?
+  odometer        Int?
+  createdByUserId String?
+  createdAt       DateTime                  @default(now())
+
+  @@index([tenantId, assetId, serviceDate])
+  @@index([tenantId, assetId, kind])
   @@schema("marketing")
 }
 

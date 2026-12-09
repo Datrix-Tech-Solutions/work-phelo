@@ -4,6 +4,7 @@ import { Truck } from 'lucide-react';
 import { DataCard, DataCardAction, DataCardDetail } from '@/components/organisms/shared/DataCard';
 import {
   FLEET_STATUS_STYLES,
+  MAINTENANCE_STATE_STYLES,
   FUEL_TYPE_OPTIONS,
   VEHICLE_TYPE_OPTIONS,
   labelFor,
@@ -14,8 +15,8 @@ import type { FleetVehicle } from '@/types/marketing';
 
 interface Props {
   vehicle: FleetVehicle;
-  /** Opens the list of this vehicle's booked trips. */
-  onViewTrips?: () => void;
+  /** Opens the vehicle's detail panel (trips, maintenance & repairs). */
+  onOpen?: () => void;
   /** Omit a handler to hide that action (e.g. when the user lacks the permission). */
   onEdit?: () => void;
   onAssignDriver?: () => void;
@@ -32,7 +33,7 @@ const value = (text: string | number | null | undefined, className = 'text-gray-
 
 export function FleetCard({
   vehicle,
-  onViewTrips,
+  onOpen,
   onEdit,
   onAssignDriver,
   onUnassignDriver,
@@ -82,14 +83,6 @@ export function FleetCard({
           label: 'Assign',
           onClick: onAssignDriver,
           className: 'bg-green-50 text-green-600 hover:bg-green-100',
-        });
-      }
-      // HR only allows maintenance once the driver is off, and not mid-trip.
-      if (onSetStatus && !onTrip) {
-        actions.push({
-          label: 'Service',
-          onClick: () => onSetStatus('MAINTENANCE'),
-          className: 'bg-yellow-50 text-yellow-700 hover:bg-yellow-100',
         });
       }
     }
@@ -175,19 +168,34 @@ export function FleetCard({
       alert.state === 'EXPIRED' ? 'text-red-600' : 'text-amber-600',
     ),
   }));
-  const details = [...baseDetails, ...documentRows];
+  // Due maintenance is a heads-up, not a block: the vehicle can still be requested.
+  // Tolerates an API that predates the schedule (e.g. mid-deploy): no schedule, no row.
+  const maintenance = vehicle.maintenance as FleetVehicle['maintenance'] | undefined;
+  const maintenanceRows: DataCardDetail[] =
+    maintenance?.state && maintenance.nextDueDate
+      ? [
+          {
+            label: 'Next service',
+            value: value(
+              `${MAINTENANCE_STATE_STYLES[maintenance.state].label} · ${formatTravelDate(maintenance.nextDueDate)}`,
+              MAINTENANCE_STATE_STYLES[maintenance.state].text,
+            ),
+          },
+        ]
+      : [];
+  const details = [...baseDetails, ...maintenanceRows, ...documentRows];
 
   return (
     <DataCard
       compact
-      onClick={onViewTrips}
+      onClick={onOpen}
       icon={
         <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 bg-orange-100">
           <Truck className="w-5 h-5 text-orange-700" />
         </div>
       }
       title={vehicle.make && vehicle.model ? `${vehicle.make} ${vehicle.model}` : vehicle.name}
-      subtitle={vehicle.assetNumber}
+      subtitle={vehicle.registrationNumber ?? 'No registration number'}
       badge={
         <span
           className={cn(

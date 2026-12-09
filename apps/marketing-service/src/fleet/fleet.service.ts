@@ -24,7 +24,9 @@ import {
   UpdateFleetVehicleDto,
 } from './dto/fleet.dto';
 import { HrFleetClient, HrVehicleAsset } from './hr-fleet.client';
+import { MAX_INTERVAL, maintenanceSchedule } from './fleet-service-records';
 import { documentAlerts } from './vehicle-documents';
+import { registrationOf } from './vehicle-directory.service';
 
 const EMPTY_PATCH_MESSAGE = 'At least one field is required';
 const ON_TRIP_MESSAGE =
@@ -40,6 +42,8 @@ const DETAIL_FIELDS = [
   'yearOfRegistration',
   'fuelType',
   'currentMileage',
+  'maintenanceIntervalValue',
+  'maintenanceIntervalUnit',
 ] as const;
 const DOCUMENT_FIELDS = [
   'insuranceStartDate',
@@ -56,9 +60,12 @@ const DOCUMENT_PAIRS = [
     'safetyCertificateExpiresOn',
   ],
 ] as const;
-/** Everything but mileage must be present the first time details are saved. */
+/** Everything but mileage and the service interval must be present the first time details are saved. */
 const REQUIRED_DETAIL_FIELDS = DETAIL_FIELDS.filter(
-  (key) => key !== 'currentMileage',
+  (key) =>
+    key !== 'currentMileage' &&
+    key !== 'maintenanceIntervalValue' &&
+    key !== 'maintenanceIntervalUnit',
 );
 
 type FleetDetails = Pick<MarketingFleetVehicle, (typeof DETAIL_FIELDS)[number]>;
@@ -90,12 +97,13 @@ export class FleetService {
     const limit = query.limit ?? 20;
     const search = query.search?.toLowerCase();
 
-    const [assets, details, trips] = await Promise.all([
+    const [assets, details, trips, lastService] = await Promise.all([
       this.callHr(() => this.hr.listVehicles(user.tenantId)),
       this.prisma.marketingFleetVehicle.findMany({
         where: { tenantId: user.tenantId },
       }),
       this.trips.activeTrips(user.tenantId),
+      this.lastMaintenanceDates(user.tenantId),
     ]);
     const detailsByAsset = new Map(details.map((row) => [row.assetId, row]));
 
@@ -105,6 +113,7 @@ export class FleetService {
           asset,
           detailsByAsset.get(asset.id),
           tripsForVehicle(trips, asset.id),
+          lastService.get(asset.id),
         ),
       )
       .filter((row) => {
@@ -119,6 +128,7 @@ export class FleetService {
           row.make,
           row.model,
           row.assetNumber,
+          row.registrationNumber,
           row.name,
           row.assignedDriver?.name,
         ].some((value) => value?.toLowerCase().includes(search));
@@ -182,11 +192,15 @@ export class FleetService {
 
     const documents = this.pickDocuments(dto);
     this.assertDocumentDates(null, documents);
+    this.assertInterval(null, this.pickDetails(dto));
 
     const asset = await this.callHr(() =>
       this.hr.createVehicle(user.tenantId, {
         name: this.vehicleName(dto.make, dto.model),
         branchId: dto.branchId,
+        ...(dto.registrationNumber
+          ? { serialNumber: dto.registrationNumber }
+          : {}),
       }),
     );
 
@@ -236,7 +250,11 @@ export class FleetService {
     const hasDetailChange =
       Object.keys(detailPatch).length > 0 ||
       Object.keys(documentPatch).length > 0;
-    if (!hasDetailChange && dto.branchId === undefined) {
+    if (
+      !hasDetailChange &&
+      dto.branchId === undefined &&
+      dto.registrationNumber === undefined
+    ) {
       throw new BadRequestException(EMPTY_PATCH_MESSAGE);
     }
 
@@ -245,6 +263,7 @@ export class FleetService {
     );
     const existing = await this.findDetails(user.tenantId, assetId);
     this.assertDocumentDates(existing, documentPatch);
+    this.assertInterval(existing, detailPatch);
 
     if (!existing) {
       const missing = REQUIRED_DETAIL_FIELDS.filter(
@@ -259,8 +278,15 @@ export class FleetService {
 
     // HR first: if the branch is rejected nothing has been saved here yet.
     let current = asset;
-    const hrPatch: { name?: string; branchId?: string | null } = {};
+    const hrPatch: {
+      name?: string;
+      branchId?: string | null;
+      serialNumber?: string;
+    } = {};
     if (dto.branchId !== undefined) hrPatch.branchId = dto.branchId;
+    if (dto.registrationNumber !== undefined) {
+      hrPatch.serialNumber = dto.registrationNumber;
+    }
     if (existing && (dto.make !== undefined || dto.model !== undefined)) {
       // Only follow make/model renames while the asset still has the name we generated.
       if (asset.name === this.vehicleName(existing.make, existing.model)) {
@@ -344,10 +370,46 @@ export class FleetService {
     return { success: true };
   }
 
+  /** Latest MAINTENANCE service day per vehicle (repairs don't count), for one vehicle or all. */
+  private async lastMaintenanceDates(tenantId: string, assetId?: string) {
+    const groups = await this.prisma.marketingFleetServiceRecord.groupBy({
+      by: ['assetId'],
+      where: { tenantId, kind: 'MAINTENANCE', ...(assetId ? { assetId } : {}) },
+      _max: { serviceDate: true },
+    });
+    return new Map(groups.map((g) => [g.assetId, g._max.serviceDate]));
+  }
+
   private findDetails(tenantId: string, assetId: string) {
     return this.prisma.marketingFleetVehicle.findUnique({
       where: { tenantId_assetId: { tenantId, assetId } },
     });
+  }
+
+  /** The interval stored after `patch` is applied must be a number with its unit, or neither. */
+  private assertInterval(
+    existing: Partial<FleetDetails> | null,
+    patch: Partial<FleetDetails>,
+  ) {
+    const value =
+      patch.maintenanceIntervalValue !== undefined
+        ? patch.maintenanceIntervalValue
+        : (existing?.maintenanceIntervalValue ?? null);
+    const unit =
+      patch.maintenanceIntervalUnit !== undefined
+        ? patch.maintenanceIntervalUnit
+        : (existing?.maintenanceIntervalUnit ?? null);
+    if (value == null && unit == null) return;
+    if (value == null || unit == null) {
+      throw new BadRequestException(
+        'The service interval needs both a number and a unit (days, weeks or months), or neither',
+      );
+    }
+    if (value > MAX_INTERVAL[unit]) {
+      throw new BadRequestException(
+        `The service interval can be at most ${MAX_INTERVAL[unit]} ${unit.toLowerCase()}`,
+      );
+    }
   }
 
   private vehicleName(make: string, model: string) {
@@ -407,11 +469,12 @@ export class FleetService {
     asset: HrVehicleAsset,
     details?: FleetRowDetails | null,
   ) {
-    const [resolvedDetails, trips] = await Promise.all([
+    const [resolvedDetails, trips, lastService] = await Promise.all([
       details === undefined ? this.findDetails(tenantId, asset.id) : details,
       this.trips.activeTrips(tenantId, { vehicleAssetIds: [asset.id] }),
+      this.lastMaintenanceDates(tenantId, asset.id),
     ]);
-    return this.toRow(asset, resolvedDetails, trips);
+    return this.toRow(asset, resolvedDetails, trips, lastService.get(asset.id));
   }
 
   /** A vehicle that is out on a trip can't be sent to maintenance or retired. */
@@ -447,6 +510,7 @@ export class FleetService {
     asset: HrVehicleAsset,
     details: FleetRowDetails | null | undefined,
     trips: ScheduledTrip[],
+    lastMaintenanceOn?: Date | null,
   ) {
     const alerts = documentAlerts(details);
     const day = (date: Date | null | undefined) =>
@@ -454,6 +518,8 @@ export class FleetService {
     return {
       assetId: asset.id,
       assetNumber: asset.assetNumber,
+      // The registration number is what fleet staff identify a vehicle by.
+      registrationNumber: registrationOf(asset),
       name: asset.name,
       vehicleType: details?.vehicleType ?? null,
       make: details?.make ?? null,
@@ -467,6 +533,12 @@ export class FleetService {
       safetyCertificateExpiresOn: day(details?.safetyCertificateExpiresOn),
       // Expired or expiring within the warning window, for the list to flag.
       documentAlerts: alerts,
+      // Service schedule. Informational only: a vehicle that is due can still be requested.
+      maintenance: maintenanceSchedule(
+        details?.maintenanceIntervalValue,
+        details?.maintenanceIntervalUnit,
+        lastMaintenanceOn,
+      ),
       branch: asset.branchId
         ? { id: asset.branchId, name: asset.branchName ?? null }
         : null,

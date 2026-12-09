@@ -13,6 +13,7 @@ import {
 } from '@/hooks/marketing/useRequests';
 import { useToast } from '@/hooks/useToast';
 import { apiErrorMessage } from '@/lib/apiError';
+import { NO_REGISTRATION } from '@/lib/fleetOptions';
 import { ALLOCATION_BLOCK_TAGS, formatTravelDate, formatWindow } from '@/lib/requestOptions';
 import { inputClass } from '@/lib/utils';
 import type { TransportRequest } from '@/types/marketing';
@@ -109,8 +110,8 @@ function ApproveForm({
           label: v.name,
           sublabel:
             v.available || v.unavailableKind === 'MAINTENANCE'
-              ? v.assetNumber
-              : `${v.assetNumber} · ${v.unavailableReason}`,
+              ? (v.registrationNumber ?? NO_REGISTRATION)
+              : `${v.registrationNumber ?? NO_REGISTRATION} · ${v.unavailableReason}`,
           disabled: !v.available,
           tag: v.unavailableKind ? ALLOCATION_BLOCK_TAGS[v.unavailableKind] : undefined,
         }))

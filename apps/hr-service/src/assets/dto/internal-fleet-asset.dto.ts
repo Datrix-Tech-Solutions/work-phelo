@@ -10,6 +10,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
@@ -104,6 +105,14 @@ export class InternalUpdateVehicleAssetDto extends InternalTenantDto {
   @IsOptional()
   @IsUUID()
   branchId?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Registration (plate) number. An empty string clears it.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  serialNumber?: string;
 
   @ApiPropertyOptional({
     enum: AssetCondition,

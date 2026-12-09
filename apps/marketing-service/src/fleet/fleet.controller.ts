@@ -40,6 +40,11 @@ import {
   SetFleetVehicleStatusDto,
   UpdateFleetVehicleDto,
 } from './dto/fleet.dto';
+import {
+  CreateFleetServiceRecordDto,
+  QueryFleetServiceRecordsDto,
+} from './dto/fleet-service-record.dto';
+import { FleetServiceRecordsService } from './fleet-service-records.service';
 import { TripHistoryQueryDto } from '../trips/dto/trip-history-query.dto';
 import { FleetService } from './fleet.service';
 
@@ -64,7 +69,10 @@ type AuthedRequest = Request & { user: RequestUser };
 @RequireModule('marketing')
 @RequireFeature('marketing', 'transport')
 export class FleetController {
-  constructor(private readonly service: FleetService) {}
+  constructor(
+    private readonly service: FleetService,
+    private readonly serviceRecords: FleetServiceRecordsService,
+  ) {}
 
   @Get()
   @RequireAnyPermission(FLEET_VIEW)
@@ -102,6 +110,51 @@ export class FleetController {
     @Req() request: AuthedRequest,
   ) {
     return this.service.tripHistory(request.user, assetId, query);
+  }
+
+  @Get(':assetId/service-records')
+  @RequireAnyPermission(FLEET_VIEW)
+  @ApiOperation({
+    summary: 'Maintenance and repair history of a vehicle',
+    description:
+      'Most recent first, with repair count, costs and the next-service schedule across all records.',
+  })
+  @ApiParam({ name: 'assetId', format: 'uuid' })
+  listServiceRecords(
+    @Param('assetId', ParseUUIDPipe) assetId: string,
+    @Query() query: QueryFleetServiceRecordsDto,
+    @Req() request: AuthedRequest,
+  ) {
+    return this.serviceRecords.list(request.user, assetId, query);
+  }
+
+  @Post(':assetId/service-records')
+  @RequireAnyPermission(FLEET_EDIT)
+  @ApiOperation({
+    summary: 'Record a completed maintenance service or repair, with its cost',
+    description:
+      'Does not change the vehicle status. A maintenance service restarts the service interval; a repair does not.',
+  })
+  @ApiParam({ name: 'assetId', format: 'uuid' })
+  createServiceRecord(
+    @Param('assetId', ParseUUIDPipe) assetId: string,
+    @Body() dto: CreateFleetServiceRecordDto,
+    @Req() request: AuthedRequest,
+  ) {
+    return this.serviceRecords.create(request.user, assetId, dto);
+  }
+
+  @Delete(':assetId/service-records/:recordId')
+  @RequireAnyPermission(FLEET_EDIT)
+  @ApiOperation({ summary: 'Delete a mistaken service record' })
+  @ApiParam({ name: 'assetId', format: 'uuid' })
+  @ApiParam({ name: 'recordId', format: 'uuid' })
+  removeServiceRecord(
+    @Param('assetId', ParseUUIDPipe) assetId: string,
+    @Param('recordId', ParseUUIDPipe) recordId: string,
+    @Req() request: AuthedRequest,
+  ) {
+    return this.serviceRecords.remove(request.user, assetId, recordId);
   }
 
   @Get(':assetId')

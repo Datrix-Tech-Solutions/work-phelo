@@ -24,6 +24,7 @@ import { useToast } from '@/hooks/useToast';
 import { apiErrorMessage } from '@/lib/apiError';
 import { formatAppointmentTime } from '@/lib/appointments';
 import { formatDate } from '@/lib/formatters';
+import { NO_REGISTRATION } from '@/lib/fleetOptions';
 import { ALLOCATION_BLOCK_TAGS, PURPOSE_OPTIONS } from '@/lib/requestOptions';
 import { cn, inputClass } from '@/lib/utils';
 import type {
@@ -230,7 +231,7 @@ export function RequestPanel({ isOpen, onClose, request, appointment, onApproved
       return {
         value: v.assetId,
         label: v.name,
-        sublabel: v.assetNumber,
+        sublabel: v.registrationNumber ?? NO_REGISTRATION,
         disabled: status ? !status.available : false,
         tag: status?.unavailableKind ? ALLOCATION_BLOCK_TAGS[status.unavailableKind] : undefined,
       };

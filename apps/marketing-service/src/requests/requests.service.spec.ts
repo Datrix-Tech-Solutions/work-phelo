@@ -168,6 +168,7 @@ describe('RequestsService', () => {
     rescheduled: jest.fn(),
     cancelled: jest.fn(),
   };
+  const vehicleDirectory = { describe: jest.fn() };
   const service = new RequestsService(
     prisma as never,
     directory as never,
@@ -175,10 +176,12 @@ describe('RequestsService', () => {
     officers as never,
     trips as never,
     notifier as never,
+    vehicleDirectory as never,
   );
 
   beforeEach(() => {
     jest.resetAllMocks();
+    vehicleDirectory.describe.mockResolvedValue(new Map());
     officers.assertActiveOfficer.mockResolvedValue(undefined);
     // By default the requester may drive themselves: an unexpired licence with its image on file.
     directory.driverLicence.mockResolvedValue({
@@ -797,6 +800,21 @@ describe('RequestsService', () => {
       });
     });
 
+    it('accepts an ending mileage when the trip had no starting mileage', async () => {
+      arrange(overdueTrip({ startingMileage: null, vehicleAssetId: 'veh-1' }));
+      fleet.updateVehicle.mockResolvedValue({});
+      tx.marketingFleetVehicle.updateMany.mockResolvedValue({ count: 1 });
+
+      await service.complete(user(), 'req-1', {
+        ...returnDetails,
+        actualReturnTime: '11:40',
+      });
+
+      expect(callArg(tx.marketingTransportRequest.updateMany)).toMatchObject({
+        data: { endingMileage: 48390 },
+      });
+    });
+
     it('rejects an ending mileage below the starting mileage', async () => {
       arrange(overdueTrip({ startingMileage: 50000 }));
 
@@ -969,6 +987,58 @@ describe('RequestsService', () => {
       expect(
         callArg(prisma.marketingTransportRequest.findFirst).where,
       ).toMatchObject({ requesterUserId: 'user-1' });
+    });
+  });
+
+  describe('vehicle shown on a request', () => {
+    const allocated = () =>
+      row({
+        status: 'APPROVED',
+        vehicleAssetId: 'veh-1',
+        vehicleName: 'Old name',
+        vehicleAssetNumber: 'VEH-OLD',
+        driverEmployeeId: 'e2',
+        driverName: 'Kofi Boateng',
+      });
+
+    it('reads the vehicle live from HR, including its registration number', async () => {
+      prisma.marketingTransportRequest.findFirst.mockResolvedValue(allocated());
+      vehicleDirectory.describe.mockResolvedValue(
+        new Map([
+          [
+            'veh-1',
+            {
+              assetId: 'veh-1',
+              name: 'Toyota Hilux',
+              assetNumber: 'VEH-1',
+              registrationNumber: 'GR 1234-24',
+            },
+          ],
+        ]),
+      );
+
+      const result = await service.findOne(user(), 'req-1');
+
+      expect(vehicleDirectory.describe).toHaveBeenCalledWith(TENANT, ['veh-1']);
+      expect(result.allocation?.vehicle).toEqual({
+        assetId: 'veh-1',
+        name: 'Toyota Hilux',
+        assetNumber: 'VEH-1',
+        registrationNumber: 'GR 1234-24',
+      });
+    });
+
+    it('still loads, from the saved snapshot, when HR cannot be reached', async () => {
+      prisma.marketingTransportRequest.findFirst.mockResolvedValue(allocated());
+
+      const result = await service.findOne(user(), 'req-1');
+
+      expect(result.allocation?.vehicle).toEqual({
+        assetId: 'veh-1',
+        name: 'Old name',
+        assetNumber: 'VEH-OLD',
+        registrationNumber: null,
+      });
     });
   });
 
@@ -1188,6 +1258,7 @@ describe('RequestsService', () => {
           assetId: 'veh-1',
           name: 'Toyota Hilux',
           assetNumber: 'VEH-0001',
+          registrationNumber: null,
         },
         driver: { employeeId: 'e5', name: 'Yaw Owusu', selfDriven: false },
       });
@@ -2611,6 +2682,20 @@ describe('RequestsService', () => {
       expect(result.status).toBe('ON_ROUTE');
     });
 
+    it('starts without a starting mileage and stores none', async () => {
+      arrange();
+
+      const result = await service.start(user(), 'req-1', {
+        actualDepartureTime: '08:10',
+        startingCondition: 'GOOD',
+      });
+
+      expect(
+        callArg(prisma.marketingTransportRequest.updateMany),
+      ).toMatchObject({ data: { startingMileage: null } });
+      expect(result.status).toBe('ON_ROUTE');
+    });
+
     it('cannot start a trip that is not approved', async () => {
       arrange(approved({ status: 'PENDING' }));
       await expect(service.start(user(), 'req-1', startDto)).rejects.toThrow(
@@ -2990,7 +3075,12 @@ describe('RequestsService', () => {
       const result = await service.formOptions(user());
 
       expect(result.vehicles).toEqual([
-        { assetId: 'v1', name: 'Toyota Hilux', assetNumber: 'VEH-1' },
+        {
+          assetId: 'v1',
+          name: 'Toyota Hilux',
+          assetNumber: 'VEH-1',
+          registrationNumber: null,
+        },
       ]);
       expect(result.drivers).toEqual([
         { employeeId: 'e2', name: 'Kofi Boateng', department: null },

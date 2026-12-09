@@ -12,11 +12,17 @@ import {
 } from '@/hooks/marketing/useFleet';
 import { useToast } from '@/hooks/useToast';
 import { apiErrorMessage } from '@/lib/apiError';
-import { FUEL_TYPE_OPTIONS, VEHICLE_TYPE_OPTIONS } from '@/lib/fleetOptions';
+import {
+  FUEL_TYPE_OPTIONS,
+  INTERVAL_UNIT_OPTIONS,
+  MAX_INTERVAL,
+  VEHICLE_TYPE_OPTIONS,
+} from '@/lib/fleetOptions';
 import { inputClass } from '@/lib/utils';
-import type { FleetVehicle } from '@/types/marketing';
+import type { FleetIntervalUnit, FleetVehicle } from '@/types/marketing';
 
 interface FormValues {
+  registrationNumber: string;
   vehicleType: string;
   make: string;
   model: string;
@@ -27,6 +33,8 @@ interface FormValues {
   insuranceExpiryDate: string;
   safetyCertificateIssuedOn: string;
   safetyCertificateExpiresOn: string;
+  maintenanceIntervalValue: string;
+  maintenanceIntervalUnit: FleetIntervalUnit;
   branchId: string;
   assignedDriverId: string;
   status: string;
@@ -34,6 +42,7 @@ interface FormValues {
 
 type FormErrors = Partial<
   Record<
+    | 'registrationNumber'
     | 'vehicleType'
     | 'make'
     | 'model'
@@ -43,12 +52,14 @@ type FormErrors = Partial<
     | 'insuranceStartDate'
     | 'insuranceExpiryDate'
     | 'safetyCertificateIssuedOn'
-    | 'safetyCertificateExpiresOn',
+    | 'safetyCertificateExpiresOn'
+    | 'maintenanceIntervalValue',
     string
   >
 >;
 
 const EMPTY: FormValues = {
+  registrationNumber: '',
   vehicleType: '',
   make: '',
   model: '',
@@ -59,12 +70,15 @@ const EMPTY: FormValues = {
   insuranceExpiryDate: '',
   safetyCertificateIssuedOn: '',
   safetyCertificateExpiresOn: '',
+  maintenanceIntervalValue: '',
+  maintenanceIntervalUnit: 'MONTHS',
   branchId: '',
   assignedDriverId: '',
   status: 'AVAILABLE',
 };
 
 const MIN_YEAR = 1950;
+const REGISTRATION_MAX_LENGTH = 20;
 const INITIAL_STATUS_OPTIONS = [
   { value: 'AVAILABLE', label: 'Available' },
   { value: 'MAINTENANCE', label: 'Under Maintenance' },
@@ -81,6 +95,7 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 function valuesFor(vehicle: FleetVehicle): FormValues {
   return {
     ...EMPTY,
+    registrationNumber: vehicle.registrationNumber ?? '',
     vehicleType: vehicle.vehicleType ?? '',
     make: vehicle.make ?? '',
     model: vehicle.model ?? '',
@@ -91,6 +106,8 @@ function valuesFor(vehicle: FleetVehicle): FormValues {
     insuranceExpiryDate: vehicle.insuranceExpiryDate ?? '',
     safetyCertificateIssuedOn: vehicle.safetyCertificateIssuedOn ?? '',
     safetyCertificateExpiresOn: vehicle.safetyCertificateExpiresOn ?? '',
+    maintenanceIntervalValue: vehicle.maintenance?.intervalValue?.toString() ?? '',
+    maintenanceIntervalUnit: vehicle.maintenance?.intervalUnit ?? 'MONTHS',
     branchId: vehicle.branch?.id ?? '',
   };
 }
@@ -142,6 +159,9 @@ export function FleetVehiclePanel({ isOpen, onClose, vehicle }: Props) {
     const next: FormErrors = {};
     const year = Number(values.yearOfRegistration);
     const mileage = Number(values.currentMileage);
+    if (values.registrationNumber.trim().length > REGISTRATION_MAX_LENGTH) {
+      next.registrationNumber = `Keep it to ${REGISTRATION_MAX_LENGTH} characters or fewer.`;
+    }
     if (!values.vehicleType) next.vehicleType = 'Vehicle type is required.';
     if (!values.make.trim()) next.make = 'Make is required.';
     if (!values.model.trim()) next.model = 'Model is required.';
@@ -152,6 +172,14 @@ export function FleetVehiclePanel({ isOpen, onClose, vehicle }: Props) {
     // Mileage is optional, but must be a valid reading when given.
     if (values.currentMileage.trim() !== '' && (!Number.isInteger(mileage) || mileage < 0)) {
       next.currentMileage = 'Enter a valid mileage in km, or leave it blank.';
+    }
+    const interval = Number(values.maintenanceIntervalValue);
+    const maxInterval = MAX_INTERVAL[values.maintenanceIntervalUnit];
+    if (
+      values.maintenanceIntervalValue.trim() !== '' &&
+      (!Number.isInteger(interval) || interval < 1 || interval > maxInterval)
+    ) {
+      next.maintenanceIntervalValue = `Enter a whole number from 1 to ${maxInterval}, or leave it blank.`;
     }
     // Insurance and the safety certificate are optional, but each needs both dates, in order.
     const pairs = [
@@ -172,7 +200,10 @@ export function FleetVehiclePanel({ isOpen, onClose, vehicle }: Props) {
 
   function details() {
     const hasMileage = values.currentMileage.trim() !== '';
+    const registrationNumber = values.registrationNumber.trim();
     return {
+      // Editing: a blank field clears the stored number. Creating: just omit it.
+      ...(registrationNumber ? { registrationNumber } : vehicle ? { registrationNumber: '' } : {}),
       vehicleType: values.vehicleType,
       make: values.make.trim(),
       model: values.model.trim(),
@@ -183,6 +214,15 @@ export function FleetVehiclePanel({ isOpen, onClose, vehicle }: Props) {
         ? { currentMileage: Number(values.currentMileage) }
         : vehicle
           ? { currentMileage: null }
+          : {}),
+      // Editing: a blank interval clears the schedule. Creating: just omit it.
+      ...(values.maintenanceIntervalValue.trim() !== ''
+        ? {
+            maintenanceIntervalValue: Number(values.maintenanceIntervalValue),
+            maintenanceIntervalUnit: values.maintenanceIntervalUnit,
+          }
+        : vehicle
+          ? { maintenanceIntervalValue: null, maintenanceIntervalUnit: null }
           : {}),
       ...documentDates(),
     };
@@ -246,7 +286,11 @@ export function FleetVehiclePanel({ isOpen, onClose, vehicle }: Props) {
     );
   }
 
-  const textField = (key: 'make' | 'model', label: string, placeholder: string) => (
+  const textField = (
+    key: 'registrationNumber' | 'make' | 'model',
+    label: string,
+    placeholder: string,
+  ) => (
     <div className="flex flex-col gap-(--field-label-gap,0.125rem)">
       <label className="text-sm font-bold text-gray-900">{label}</label>
       <input
@@ -261,7 +305,7 @@ export function FleetVehiclePanel({ isOpen, onClose, vehicle }: Props) {
   );
 
   const numberField = (
-    key: 'yearOfRegistration' | 'currentMileage',
+    key: 'yearOfRegistration' | 'currentMileage' | 'maintenanceIntervalValue',
     label: string,
     placeholder: string,
   ) => (
@@ -272,7 +316,7 @@ export function FleetVehiclePanel({ isOpen, onClose, vehicle }: Props) {
         inputMode="numeric"
         min={0}
         placeholder={placeholder}
-        value={values[key]}
+        value={values[key] ?? ''}
         onChange={(e) => set(key, e.target.value)}
         className={inputClass(errors[key])}
       />
@@ -307,8 +351,12 @@ export function FleetVehiclePanel({ isOpen, onClose, vehicle }: Props) {
         <SectionTitle>Vehicle Details</SectionTitle>
 
         <div className="grid grid-cols-3 gap-4">
+          {textField('registrationNumber', 'Registration Number — optional', 'eg; GR 1234-24')}
           {textField('make', 'Make', 'eg; Toyota')}
           {textField('model', 'Model', 'eg; Hilux')}
+        </div>
+
+        <div className="grid grid-cols-3 gap-4">
           <SearchSelect
             label="Vehicle Type"
             placeholder="Select vehicle type"
@@ -317,9 +365,6 @@ export function FleetVehiclePanel({ isOpen, onClose, vehicle }: Props) {
             onChange={(v) => set('vehicleType', v)}
             error={errors.vehicleType}
           />
-        </div>
-
-        <div className="grid grid-cols-3 gap-4">
           {numberField('yearOfRegistration', 'Year of Registration', 'eg; 2022')}
           <SearchSelect
             label="Fuel Type"
@@ -329,8 +374,24 @@ export function FleetVehiclePanel({ isOpen, onClose, vehicle }: Props) {
             onChange={(v) => set('fuelType', v)}
             error={errors.fuelType}
           />
-          {numberField('currentMileage', 'Current Mileage (km) — optional', 'eg; 45000')}
         </div>
+
+        <SectionTitle>Servicing — optional</SectionTitle>
+
+        <div className="grid grid-cols-3 gap-4">
+          {numberField('currentMileage', 'Current Mileage (km) — optional', 'eg; 45000')}
+          <SearchSelect
+            label="Unit"
+            options={INTERVAL_UNIT_OPTIONS}
+            value={values.maintenanceIntervalUnit}
+            onChange={(v) => set('maintenanceIntervalUnit', v as FleetIntervalUnit)}
+          />
+          {numberField('maintenanceIntervalValue', 'Service every', 'eg; 6')}
+        </div>
+        <p className="text-xs text-gray-500 -mt-1">
+          The vehicle is flagged as due for maintenance when this long has passed since its last
+          maintenance service. It can still be requested while due.
+        </p>
 
         <SectionTitle>Insurance — optional</SectionTitle>
 

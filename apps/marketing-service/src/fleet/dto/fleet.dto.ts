@@ -17,12 +17,15 @@ import {
 } from 'class-validator';
 import {
   MarketingFleetFuelType,
+  MarketingFleetIntervalUnit,
   MarketingFleetVehicleType,
 } from '../../../prisma/generated/client';
+import { MAX_INTERVAL } from '../fleet-service-records';
 
 const MIN_REGISTRATION_YEAR = 1950;
 const MAX_REGISTRATION_YEAR = new Date().getFullYear() + 1;
 const MAX_MILEAGE = 10_000_000;
+const REGISTRATION_MAX_LENGTH = 20;
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : value;
@@ -62,6 +65,16 @@ const OptionalDay = (description: string) =>
   );
 
 class FleetDetailsFields {
+  @ApiPropertyOptional({
+    example: 'GR 1234-24',
+    description: 'Registration (plate) number, kept on the HR asset.',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(REGISTRATION_MAX_LENGTH)
+  registrationNumber?: string;
+
   @ApiProperty({ enum: MarketingFleetVehicleType })
   @IsEnum(MarketingFleetVehicleType)
   vehicleType!: MarketingFleetVehicleType;
@@ -118,6 +131,29 @@ class FleetDetailsFields {
     'Vehicle safety certificate expiry date: the last day it is valid.',
   )
   safetyCertificateExpiresOn?: string | null;
+
+  @ApiPropertyOptional({
+    example: 6,
+    nullable: true,
+    description:
+      'Service interval: how many days, weeks or months (see maintenanceIntervalUnit) after the last maintenance service the next one falls due. Send with the unit; null on both clears the schedule.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(MAX_INTERVAL.DAYS)
+  maintenanceIntervalValue?: number | null;
+
+  @ApiPropertyOptional({
+    enum: MarketingFleetIntervalUnit,
+    nullable: true,
+    description:
+      'DAYS, WEEKS or MONTHS. Required with maintenanceIntervalValue.',
+  })
+  @IsOptional()
+  @IsEnum(MarketingFleetIntervalUnit)
+  maintenanceIntervalUnit?: MarketingFleetIntervalUnit | null;
 }
 
 export class CreateFleetVehicleDto extends FleetDetailsFields {
@@ -141,6 +177,17 @@ export class CreateFleetVehicleDto extends FleetDetailsFields {
 }
 
 export class UpdateFleetVehicleDto {
+  @ApiPropertyOptional({
+    example: 'GR 1234-24',
+    description:
+      'Registration (plate) number, kept on the HR asset. An empty string clears it.',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(REGISTRATION_MAX_LENGTH)
+  registrationNumber?: string;
+
   @ApiPropertyOptional({ enum: MarketingFleetVehicleType })
   @IsOptional()
   @IsEnum(MarketingFleetVehicleType)
@@ -201,6 +248,29 @@ export class UpdateFleetVehicleDto {
     'Vehicle safety certificate expiry date: the last day it is valid.',
   )
   safetyCertificateExpiresOn?: string | null;
+
+  @ApiPropertyOptional({
+    example: 6,
+    nullable: true,
+    description:
+      'Service interval: how many days, weeks or months (see maintenanceIntervalUnit) after the last maintenance service the next one falls due. Send with the unit; null on both clears the schedule.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(MAX_INTERVAL.DAYS)
+  maintenanceIntervalValue?: number | null;
+
+  @ApiPropertyOptional({
+    enum: MarketingFleetIntervalUnit,
+    nullable: true,
+    description:
+      'DAYS, WEEKS or MONTHS. Required with maintenanceIntervalValue.',
+  })
+  @IsOptional()
+  @IsEnum(MarketingFleetIntervalUnit)
+  maintenanceIntervalUnit?: MarketingFleetIntervalUnit | null;
 
   @ApiPropertyOptional({
     format: 'uuid',

@@ -165,7 +165,7 @@ export const vehicleDriverUsage: ReportDefinition = {
     for (const r of trips) {
       addUsage(
         vehicles,
-        `${r.allocation!.vehicle.name ?? 'Vehicle'}${r.allocation!.vehicle.assetNumber ? ` (${r.allocation!.vehicle.assetNumber})` : ''}`,
+        `${r.allocation!.vehicle.name ?? 'Vehicle'}${r.allocation!.vehicle.registrationNumber ? ` (${r.allocation!.vehicle.registrationNumber})` : ''}`,
         r,
       );
       addUsage(drivers, driverName(r), r);

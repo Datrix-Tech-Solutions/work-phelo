@@ -18,6 +18,15 @@ import { TabBar } from '@/components/molecules/shared/TabBar';
 import { useAnyPermissionRules } from '@/hooks/hr/usePermission';
 import { useLoadingRouter as useRouter } from '@/hooks/useLoadingRouter';
 import { MARKETING_REPORTS, REPORT_SECTIONS, type ReportSection } from '@/lib/marketing-reports';
+import type { MarketingTabKey } from '@/config/marketing-nav';
+import { useMarketingNavStore } from '@/store/marketingNav.store';
+
+/** The report tab that belongs to each of the marketing top-bar tabs. */
+const SECTION_FOR_TAB: Record<MarketingTabKey, ReportSection> = {
+  campaign: 'campaign',
+  prospecting: 'crm',
+  transport: 'transport',
+};
 
 const ICONS: Record<string, { icon: React.ReactNode; className: string }> = {
   'client-report': {
@@ -83,7 +92,14 @@ export default function MarketingReportsPage() {
   const visible = MARKETING_REPORTS.filter((r) => access[r.section] || r.open);
   const sections = REPORT_SECTIONS.filter((s) => visible.some((r) => r.section === s.key));
   const [picked, setPicked] = useState<ReportSection | null>(null);
-  const active = sections.find((s) => s.key === picked)?.key ?? sections[0]?.key;
+  // Opens on the tab matching the marketing tab the user came from (Reports sits outside all of
+  // them, so the top bar keeps the last one). Falls back to the first tab the user can see.
+  const lastTab = useMarketingNavStore((s) => s.lastTab);
+  const matching = lastTab ? SECTION_FOR_TAB[lastTab] : undefined;
+  const active =
+    sections.find((s) => s.key === picked)?.key ??
+    sections.find((s) => s.key === matching)?.key ??
+    sections[0]?.key;
 
   return (
     <div className="flex flex-col gap-6 py-6 pr-6 pl-(--page-pl) min-h-0 overflow-y-auto flex-1">

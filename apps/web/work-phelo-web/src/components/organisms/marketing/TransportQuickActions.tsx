@@ -78,6 +78,7 @@ export function TransportQuickActions({
         onSelect={handleSelect}
         className={className}
         fillCell={fillCell}
+        columns="auto"
       />
 
       <RequestPanel isOpen={active === 'request'} onClose={() => setActive(null)} />
