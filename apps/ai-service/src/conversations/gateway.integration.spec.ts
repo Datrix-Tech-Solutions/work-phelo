@@ -31,7 +31,6 @@ import {
 import { RequestNonceStore } from '../persistence/request-nonce.store';
 import { AuthorizedConversationOperations } from '../security/conversation-authorization.service';
 import * as guidance from '../inference/demo-guidance';
-import * as disclosure from '../inference/approved-guidance-input';
 import { DEV_LIVE_HTTP, DevLivePilotService } from '../inference/dev-live-pilot.service';
 import { serializeOpenAiResponsesBody } from '../inference/openai-responses.adapter';
 import { INFERENCE_PROVIDER, InferenceProvider } from '../inference/inference-provider';
@@ -1588,7 +1587,7 @@ const databaseUrl = process.env.AI_TEST_DATABASE_URL;
 );
 
 describe('DEV live provider deadline inside the authenticated execution window', () => {
-  it.each(['signed deadline', 'pilot policy expiry', 'Product approval expiry'])(
+  it.each(['signed deadline', 'pilot policy expiry'])(
     'honors the earlier %s without a second submission',
     async (limiter) => {
       const candidate = guidance.PRODUCT_GUIDANCE_CATALOG.entries.find(
@@ -1598,16 +1597,6 @@ describe('DEV live provider deadline inside the authenticated execution window',
       const input = { question, answer };
       const started = Date.now();
       const limitMs = 800;
-      const approval = jest.spyOn(disclosure, 'authorizeGuidance').mockReturnValue({
-        input,
-        expiresAtMs: started + (limiter === 'Product approval expiry' ? limitMs : 15000),
-        binding: {
-          catalogVersion: guidance.PRODUCT_GUIDANCE_CATALOG.version,
-          entryId: id,
-          purpose: 'external-product-guidance',
-          contentSha256: 'a'.repeat(64),
-        },
-      });
       const transport = jest.fn(async (_url: unknown, init?: RequestInit): Promise<Response> => {
         await delay(2500, undefined, { signal: init?.signal ?? undefined });
         throw new Error('Offline fixture must be aborted');
@@ -1634,33 +1623,29 @@ describe('DEV live provider deadline inside the authenticated execution window',
         }),
         transport,
       );
-      try {
-        const result = await service.generate({
-          grant: {} as Parameters<DevLivePilotService['generate']>[0]['grant'],
-          tenantId: 'fixture-tenant',
-          ownerUserId: 'fixture-user',
-          operationId: randomUUID(),
-          question,
-          deadlineAtMs: started + (limiter === 'signed deadline' ? 2000 + limitMs : 10000),
-          recheck: () => undefined,
-          reserve,
-          atSubmission: (_revision, start) => {
-            start();
-            return Promise.resolve();
-          },
-        });
-        expect(result).toMatchObject({
-          status: 'denied',
-          code: 'DEADLINE_EXCEEDED',
-          submissionState: 'UNKNOWN',
-        });
-        expect(transport).toHaveBeenCalledTimes(1);
-        expect(reserve).toHaveBeenCalledTimes(1);
-        expect(transport.mock.calls[0][1]?.signal?.aborted).toBe(true);
-        expect(Date.now() - started).toBeLessThan(1800);
-      } finally {
-        approval.mockRestore();
-      }
+      const result = await service.generate({
+        grant: {} as Parameters<DevLivePilotService['generate']>[0]['grant'],
+        tenantId: 'fixture-tenant',
+        ownerUserId: 'fixture-user',
+        operationId: randomUUID(),
+        question,
+        deadlineAtMs: started + (limiter === 'signed deadline' ? 2000 + limitMs : 10000),
+        recheck: () => undefined,
+        reserve,
+        atSubmission: (_revision, start) => {
+          start();
+          return Promise.resolve();
+        },
+      });
+      expect(result).toMatchObject({
+        status: 'denied',
+        code: 'DEADLINE_EXCEEDED',
+        submissionState: 'UNKNOWN',
+      });
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(reserve).toHaveBeenCalledTimes(1);
+      expect(transport.mock.calls[0][1]?.signal?.aborted).toBe(true);
+      expect(Date.now() - started).toBeLessThan(1800);
     },
   );
 });
@@ -1688,21 +1673,6 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       const userId = randomUUID();
       const otherUserId = randomUUID();
       const expiresAtMs = Date.now() + 60_000;
-      // Synthetic test-only disclosure decision. The shipped manifest is never changed.
-      const approved = jest.spyOn(disclosure, 'authorizeGuidance').mockImplementation((question) =>
-        question === input.question
-          ? {
-              input,
-              expiresAtMs,
-              binding: {
-                catalogVersion: guidance.PRODUCT_GUIDANCE_CATALOG.version,
-                entryId: candidate.id,
-                purpose: 'external-product-guidance',
-                contentSha256: 'a'.repeat(64),
-              },
-            }
-          : undefined,
-      );
       const body = serializeOpenAiResponsesBody(input, 128, true);
       const providerAnswer = 'Sign into your organization’s workspace to view your modules.';
       const verifiedCalls: string[] = [];
@@ -1766,6 +1736,20 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         h = await harness(livePilotDatabase, false, pilotHarness);
         const token = h.token(userId, tenantId);
         const otherTenant = h.token(userId, randomUUID());
+        const eligibilityPath = '/api/v1/ai/eligibility';
+        const eligibility = await call(
+          h,
+          'GET',
+          eligibilityPath,
+          undefined,
+          undefined,
+          token,
+        ).expect(200);
+        expect(eligibility.body).toEqual({
+          eligible: true,
+          inferenceAvailable: true,
+          livePilot: { questions: [input.question] },
+        });
         const capturedBeforeProd = h.captured.length;
         process.env.DEPLOY_ENV = 'prod';
         try {
@@ -1971,7 +1955,6 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         expect(verifiedCalls).toHaveLength(3);
       } finally {
         observations.mockRestore();
-        approved.mockRestore();
         await h?.dispose();
         await db.$disconnect();
       }

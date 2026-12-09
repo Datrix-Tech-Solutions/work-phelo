@@ -1,21 +1,20 @@
 import { BeforeApplicationShutdown, ConsoleLogger, Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { request } from 'node:https';
 import { Readable } from 'node:stream';
 import { DEV_LIVE_PROJECT, DevLivePilotPolicy, isDevPilotPrincipal } from '../config/runtime-env';
 import type { ConversationGrant } from '../security/conversation-authorization.service';
-import { authorizeGuidance } from './approved-guidance-input';
+import { DEV_LIVE_MAX_OUTPUT_TOKENS, resolveDevLiveGuidance } from './dev-live-guidance';
 import {
   createOpenAiResponsesAdapter,
   OPENAI_RESPONSES_ENDPOINT,
   OPENAI_RESPONSES_MODEL,
-  serializeOpenAiResponsesBody,
 } from './openai-responses.adapter';
 import { createDevLiveOutboundCoordinator, ExecutionPolicy } from './outbound-execution';
 
 export const DEV_LIVE_HTTP = Symbol('DEV_LIVE_HTTP');
-const outputTokens = 128;
+const outputTokens = DEV_LIVE_MAX_OUTPUT_TOKENS;
 const inputTokens = 2048;
 const maxRequestBytes = 2048;
 const maxResponseBytes = 16_384;
@@ -95,17 +94,11 @@ export const requestDevLiveResponses: typeof fetch = async (url, options) => {
   });
 };
 
-const digest = (body: string) => createHash('sha256').update(body).digest('hex');
-
 export function matchesDevPilotEnvelope(policy: DevLivePilotPolicy, question: string): boolean {
-  const guidance = authorizeGuidance(question);
+  const guidance = resolveDevLiveGuidance(question);
   const reviewed =
     guidance && policy.entries.find(({ entryId }) => entryId === guidance.binding.entryId);
-  return (
-    !!reviewed &&
-    reviewed.envelopeSha256 ===
-      digest(serializeOpenAiResponsesBody(guidance.input, outputTokens, true))
-  );
+  return !!guidance && reviewed?.envelopeSha256 === guidance.envelopeSha256;
 }
 
 type Attempt = {
@@ -150,7 +143,7 @@ export class DevLivePilotService implements BeforeApplicationShutdown {
       return policy;
     };
     const pilot = current();
-    const guidance = authorizeGuidance(attempt.question);
+    const guidance = resolveDevLiveGuidance(attempt.question);
     const entry =
       guidance && pilot?.entries.find(({ entryId }) => entryId === guidance.binding.entryId);
     if (!pilot || !guidance || !entry || !matchesDevPilotEnvelope(pilot, attempt.question))
