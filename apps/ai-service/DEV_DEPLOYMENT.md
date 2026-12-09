@@ -268,8 +268,9 @@ For rollback, block provider egress or revoke the key and stop AI to terminate a
 
 The separate **DEV AI bootstrap inventory** workflow uses the existing DEV
 deployment SSH identity and pins the DEV host key. Set the DEV environment
-variable `DEV_AI_BOOTSTRAP_SSH_FINGERPRINT` to the SHA-256 fingerprint from a
-trusted DEV host-key record. Keep `AI_DEV_LIVE_PILOT_ENABLED=false` during
+variables `DEV_AI_BOOTSTRAP_SSH_HOST_KEY` and
+`DEV_AI_BOOTSTRAP_SSH_FINGERPRINT` to the trusted DEV ED25519 public host key
+(`ssh-ed25519 <base64>`) and its SHA-256 fingerprint. Keep `AI_DEV_LIVE_PILOT_ENABLED=false` during
 inventory and provisioning. The workflow runs when its definition or script
 changes on `dev`. For another inventory of the same revision, rerun its
 completed job. The workflow also supports manual dispatch when GitHub has
