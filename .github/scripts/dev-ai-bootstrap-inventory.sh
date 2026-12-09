@@ -19,7 +19,7 @@ report_service() {
   docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' "$container"
 }
 
-for service in ai-service api-gateway ai-admission-redis; do
+for service in auth-service ai-service api-gateway ai-admission-redis; do
   report_service "$service"
 done
 
