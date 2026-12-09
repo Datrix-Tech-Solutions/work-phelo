@@ -281,6 +281,42 @@ read-only ledger summary when the existing runtime identifies the dedicated AI
 database and role. It probes certificate-validated TLS from AI without an HTTP
 request or credential. An unconfigured database cannot be inventoried through
 AI. TLS reachability alone does not verify host egress restrictions or project
-entitlement. The workflow does not create storage, migrate data, start services,
-pass the provider key, or activate inference. Provision or reuse storage using
-the existing DEV pipeline activation instructions after reviewing the inventory.
+entitlement. The inventory itself does not provision services or migrate data.
+
+To bootstrap an absent Redis after inventory, set `DEV_AI_BOOTSTRAP_REDIS=true`
+in the GitHub DEV environment and rerun the bootstrap inventory job. Keep the
+explicit `AI_DEV_LIVE_PILOT_ENABLED=false`. The optional operation runs only on
+a rerun or manual dispatch and shares the DEV deployment concurrency group.
+Set the pinned official Redis 7 image in `DEV_AI_ADMISSION_REDIS_IMAGE` and set
+`DEV_AI_ADMISSION_REDIS_ACL_FILE` to
+`/var/www/apps/dev.workphelo.datrixtechsolutions.com/work-phelo/.dev-ai-bootstrap/admission.acl`.
+Supply independently generated 64-character lowercase hex passwords as the
+password component of `AI_ADMISSION_REDIS_URL` and as
+`DEV_AI_BOOTSTRAP_REDIS_ADMIN_PASSWORD`. Use the existing admission HMAC secret.
+The bootstrap creates only the private Redis service, refuses unmatched
+existing ACL or volume state, and verifies the limits, admission ACL and epoch.
+It never starts the AI or Gateway service or accepts the OpenAI credential.
+Clear the bootstrap opt-in after the successful run. Continue database setup
+using the existing DEV activation instructions.
+
+### Shared PostgreSQL schema assessment
+
+The bootstrap inventory uses the running DEV Auth connection to query only
+PostgreSQL catalog metadata in a read-only transaction. It reports whether the
+shared database has an `ai` schema, migration history, attempt ledger and
+`pilot_app` login. Where that login exists, it reports effective cross-schema
+table access, schema creation, role membership and elevated privileges. A
+missing hosted schema does not imply that any other ledger may be reset.
+
+AI's Prisma datasource and all five migrations are scoped to `ai`. The
+current normal deployment additionally pins a separate database named
+`workphelo_ai_dev_pilot`. Keep inference off for a shared database until a
+reviewed deployment change explicitly verifies the shared database name,
+`schema=ai`, the AI runtime role and effective permissions. Use a separate
+migration role, prevent AI access to ERP schemas, and deny the runtime role
+DDL, access to migration history, ledger deletion and updates to reservation
+amounts. The first migration executes `CREATE SCHEMA IF NOT EXISTS ai` and
+requires the database-level CREATE privilege even when the schema exists.
+Restrict that privilege to a controlled migration session and revoke it after
+applying the chain. Never grant it to the runtime role. Retain existing holds, encryption keys, and migration history. This
+assessment does not authorize or run a hosted migration.
