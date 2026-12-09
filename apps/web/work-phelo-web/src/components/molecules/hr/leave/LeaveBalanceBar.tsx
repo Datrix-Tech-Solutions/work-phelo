@@ -41,7 +41,7 @@ export function LeaveBalanceBar({
       <div className="flex items-center justify-between">
         <span className="text-sm font-semibold text-gray-800">{leaveTypeName}</span>
         <span className={cn('text-xs font-medium', isOver ? 'text-orange-600' : 'text-gray-500')}>
-          {remaining} / {entitled} days remaining
+          {remaining} / {entitled} days {balance.isAccrued ? 'available now' : 'remaining'}
         </span>
       </div>
 
@@ -93,11 +93,18 @@ export function LeaveBalanceBar({
         </p>
       )}
 
+      {balance.isAccrued && !isOver && (
+        <p className="text-xs text-gray-500">
+          You can apply for up to {remaining} {remaining === 1 ? 'day' : 'days'} now.
+        </p>
+      )}
+
       {/* Over-balance warning */}
       {isOver && (
         <p className="text-xs text-orange-600 font-medium">
-          You only have {remaining} {remaining === 1 ? 'day' : 'days'} available — this request
-          needs {(overBy ?? 0) + remaining} days.
+          {balance.isAccrued
+            ? `You can apply for up to ${remaining} ${remaining === 1 ? 'day' : 'days'} now — this ${requestedNoun} needs ${(overBy ?? 0) + remaining} days and exceeds the accrued amount.`
+            : `You only have ${remaining} ${remaining === 1 ? 'day' : 'days'} available — this ${requestedNoun} needs ${(overBy ?? 0) + remaining} days.`}
         </p>
       )}
     </div>

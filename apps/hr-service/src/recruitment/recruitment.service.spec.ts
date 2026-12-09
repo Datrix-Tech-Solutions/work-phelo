@@ -2089,6 +2089,91 @@ describe('RecruitmentService', () => {
         expect(result.items[0].matchScore).toBe(75);
       });
 
+      describe('with completed interviews', () => {
+        const completed = (ratings: Array<number | null>) => ({
+          interviewers: ratings.map((rating) => ({ rating })),
+        });
+        const withInterviews = (interviews: unknown[]) => ({
+          ...listed([answer(null)]),
+          interviews,
+        });
+
+        it('gives the interviews half of the score', async () => {
+          prisma.recruitmentApplication.findMany.mockResolvedValue([
+            // 100% application; one interview rated 3 of 5 (60%).
+            withInterviews([completed([3, 3])]),
+          ]);
+          prisma.recruitmentApplication.count.mockResolvedValue(1);
+
+          const result = await service.listCandidates('tenant-1', {} as any);
+
+          expect(result.items[0].matchScore).toBe(80);
+        });
+
+        it('averages several interviews and splits the rest with the screening', async () => {
+          prisma.recruitmentApplication.findMany.mockResolvedValue([
+            {
+              ...listed([answer('ACCEPTED')]),
+              // Application 100 and screening 50 blend to 75; interviews 80% and 60% give 70.
+              interviews: [completed([4]), completed([3])],
+            },
+          ]);
+          prisma.recruitmentApplication.count.mockResolvedValue(1);
+
+          const result = await service.listCandidates('tenant-1', {} as any);
+
+          expect(result.items[0].matchScore).toBe(73);
+        });
+
+        it('ignores an interview nobody rated', async () => {
+          prisma.recruitmentApplication.findMany.mockResolvedValue([
+            withInterviews([completed([null])]),
+          ]);
+          prisma.recruitmentApplication.count.mockResolvedValue(1);
+
+          const result = await service.listCandidates('tenant-1', {} as any);
+
+          expect(result.items[0].matchScore).toBe(100);
+        });
+
+        it('only reads the submitted ratings of completed interviews', async () => {
+          prisma.recruitmentApplication.findMany.mockResolvedValue([]);
+          prisma.recruitmentApplication.count.mockResolvedValue(0);
+
+          await service.listCandidates('tenant-1', {} as any);
+
+          const select =
+            prisma.recruitmentApplication.findMany.mock.calls[0][0].select;
+          expect(select.interviews).toEqual({
+            where: { status: RecruitmentInterviewStatus.COMPLETED },
+            select: {
+              interviewers: {
+                where: { submittedAt: { not: null } },
+                select: { rating: true },
+              },
+            },
+          });
+        });
+
+        it('scores the candidate detail the same way and never returns the ratings', async () => {
+          prisma.recruitmentApplication.findFirst.mockResolvedValue({
+            ...candidate({
+              skills: ['Payroll'],
+              vacancy: vacancy({
+                details: { skills: { items: ['Payroll'] } },
+                _count: { applications: 1, questions: 0 },
+              }),
+            }),
+            interviews: [completed([3, 3])],
+          });
+
+          const result = await service.getCandidate('tenant-1', 'candidate-1');
+
+          expect(result.matchScore).toBe(80);
+          expect(result).not.toHaveProperty('interviews');
+        });
+      });
+
       it('ignores decisions on retired questions and hides the internal counts', async () => {
         prisma.recruitmentApplication.findMany.mockResolvedValue([
           listed([answer('ACCEPTED', new Date('2026-10-02T00:00:00Z'))]),

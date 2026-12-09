@@ -26,11 +26,14 @@ export const leaveKeys = {
 
 interface RawBalance {
   leaveTypeId: string;
-  leaveType?: { name: string };
+  leaveType?: { name: string; isAccrued?: boolean };
   totalDays: number;
   usedDays: number;
   pendingDays: number;
   remainingDays: number;
+  /** What can be taken now; for accrued leave, what has been earned so far less used and pending. */
+  availableDays?: number;
+  accruedDays?: number;
 }
 
 interface RawLeaveRequest {
@@ -47,9 +50,16 @@ interface RawLeaveRequest {
   status: string;
   approvedBy?: string;
   rejectedBy?: string;
+  approvedByName?: string | null;
+  rejectedByName?: string | null;
+  revokedByName?: string | null;
   approvedAt?: string;
   rejectedAt?: string;
   rejectionNote?: string;
+  revokedAt?: string;
+  revocationNote?: string;
+  originalEndDate?: string;
+  originalTotalDays?: number;
   createdAt: string;
   updatedAt?: string;
   coverageEmployee?: { id: string; firstName: string; lastName: string };
@@ -73,8 +83,10 @@ function transformBalance(b: RawBalance): LeaveBalance {
     entitled: b.totalDays,
     used: b.usedDays,
     pending: b.pendingDays,
-    remaining: b.remainingDays,
+    remaining: b.availableDays ?? b.remainingDays,
     carriedOver: 0,
+    isAccrued: b.leaveType?.isAccrued ?? false,
+    accrued: b.accruedDays,
   };
 }
 
@@ -96,8 +108,14 @@ function transformRequest(r: RawLeaveRequest): LeaveRequest {
     documentationUrl: r.documentationUrl,
     status: status as LeaveRequest['status'],
     reviewedBy: r.approvedBy ?? r.rejectedBy ?? undefined,
+    reviewedByName: r.approvedByName ?? r.rejectedByName ?? undefined,
     reviewedAt: r.approvedAt ?? r.rejectedAt ?? undefined,
     reviewNote: r.rejectionNote ?? undefined,
+    revokedAt: r.revokedAt ?? undefined,
+    revocationNote: r.revocationNote ?? undefined,
+    revokedByName: r.revokedByName ?? undefined,
+    originalEndDate: r.originalEndDate ?? undefined,
+    originalTotalDays: r.originalTotalDays ?? undefined,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     coverageEmployee: r.coverageEmployee,
@@ -265,16 +283,41 @@ export function useReviewLeaveRequest() {
       id,
       action,
       note,
+      confirmExceedsAccrued,
     }: {
       id: string;
       action: 'APPROVED' | 'REJECTED';
       note?: string;
+      /** Approve past the days accrued so far; without it the server asks first (EXCEEDS_ACCRUED). */
+      confirmExceedsAccrued?: boolean;
     }) => {
       const res = await api.patch<RawLeaveRequest>(`/hr/leave/requests/${id}/review`, {
         action,
         note,
+        confirmExceedsAccrued,
       });
       return transformRequest(res.data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: leaveKeys.requestsBase() });
+      queryClient.invalidateQueries({ queryKey: leaveKeys.myRequests() });
+      queryClient.invalidateQueries({ queryKey: leaveKeys.balances() });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+}
+
+/** Ends an approved leave early (approvers only). The server decides the cut-off: today. */
+export function useRevokeLeaveRequest() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id, note }: { id: string; note: string }) => {
+      const res = await api.patch<RawLeaveRequest & { daysUsed: number; daysRefunded: number }>(
+        `/hr/leave/requests/${id}/revoke`,
+        { note },
+      );
+      return { daysUsed: res.data.daysUsed, daysRefunded: res.data.daysRefunded };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: leaveKeys.requestsBase() });

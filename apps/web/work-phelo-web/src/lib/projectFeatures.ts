@@ -1,7 +1,7 @@
 import { ProjectFeature } from '@/types/hr';
 
 export const PROJECT_FEATURE_LABELS: Record<ProjectFeature, string> = {
-  OBJECTIVES: 'Objectives',
+  OBJECTIVES: 'Objectives/KPI',
   BOARD: 'Board',
   BACKLOG: 'Backlog',
   CALENDAR: 'Calendar',

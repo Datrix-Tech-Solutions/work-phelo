@@ -17,7 +17,12 @@ import {
   RecruitmentVacancyStatus,
 } from '../../prisma/generated/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { computeMatchScore, computeOverallScore } from './candidate-match';
+import {
+  computeInterviewsScore,
+  computeMatchScore,
+  computeOverallScore,
+} from './candidate-match';
+import { averageRating } from './interview-rating';
 import {
   CreateRecruitmentApplicationDto,
   QueryRecruitmentCandidatesDto,
@@ -80,6 +85,15 @@ const RECRUITMENT_CANDIDATE_INCLUDE = {
     orderBy: { createdAt: 'asc' },
   },
   _count: { select: { stageHistory: true } },
+  interviews: {
+    where: { status: RecruitmentInterviewStatus.COMPLETED },
+    select: {
+      interviewers: {
+        where: { submittedAt: { not: null } },
+        select: { rating: true },
+      },
+    },
+  },
 } satisfies Prisma.RecruitmentApplicationInclude;
 
 // Only score inputs are loaded alongside display fields; no contact, answer text or documents.
@@ -115,6 +129,15 @@ const RECRUITMENT_CANDIDATE_SUMMARY_SELECT = {
       question: { select: { retiredAt: true } },
     },
   },
+  interviews: {
+    where: { status: RecruitmentInterviewStatus.COMPLETED },
+    select: {
+      interviewers: {
+        where: { submittedAt: { not: null } },
+        select: { rating: true },
+      },
+    },
+  },
 } satisfies Prisma.RecruitmentApplicationSelect;
 
 type CandidateSummarySource = Prisma.RecruitmentApplicationGetPayload<{
@@ -124,6 +147,17 @@ type CandidateSummarySource = Prisma.RecruitmentApplicationGetPayload<{
 const RECRUITMENT_INTERVIEW_INCLUDE = {
   createdByEmployee: {
     select: { id: true, firstName: true, lastName: true },
+  },
+  // Only who they are and whether they have submitted; their notes and rating are never read
+  // here (the final rating is worked out from the ratings once the interview is COMPLETED).
+  interviewers: {
+    select: {
+      employeeId: true,
+      rating: true,
+      submittedAt: true,
+      employee: { select: { id: true, firstName: true, lastName: true } },
+    },
+    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
   },
 } satisfies Prisma.RecruitmentInterviewInclude;
 
@@ -1178,6 +1212,10 @@ export class RecruitmentService {
       tenantId,
       candidate.currentStage,
     );
+    const interviewerIds = await this.requireInterviewers(
+      tenantId,
+      dto.interviewerEmployeeIds,
+    );
 
     const actorEmployee = await this.prisma.employee.findFirst({
       where: { tenantId, userId: user.id },
@@ -1199,6 +1237,15 @@ export class RecruitmentService {
         },
         include: RECRUITMENT_INTERVIEW_INCLUDE,
       });
+      if (interviewerIds.length > 0) {
+        await tx.recruitmentInterviewer.createMany({
+          data: interviewerIds.map((employeeId) => ({
+            tenantId,
+            interviewId: interview.id,
+            employeeId,
+          })),
+        });
+      }
       if (interviewStage) {
         await tx.recruitmentApplication.update({
           where: { id: candidateId },
@@ -1220,7 +1267,12 @@ export class RecruitmentService {
           },
         });
       }
-      return interview;
+      return interviewerIds.length > 0
+        ? tx.recruitmentInterview.findFirstOrThrow({
+            where: { id: interview.id },
+            include: RECRUITMENT_INTERVIEW_INCLUDE,
+          })
+        : interview;
     });
     await this.notifier.interviewScheduled({
       tenantId,
@@ -1278,9 +1330,11 @@ export class RecruitmentService {
       dto.location !== undefined ||
       dto.notes !== undefined;
 
+    const changesInterviewers = dto.interviewerEmployeeIds !== undefined;
+
     if (!isScheduled) {
       // Finished interviews keep their schedule; only the feedback can still be written.
-      if (changesDetails || dto.status !== undefined) {
+      if (changesDetails || changesInterviewers || dto.status !== undefined) {
         throw new ConflictException('Only scheduled interviews can be changed');
       }
       if (existing.status !== RecruitmentInterviewStatus.COMPLETED) {
@@ -1380,7 +1434,19 @@ export class RecruitmentService {
       });
     };
 
+    const newInterviewerIds = changesInterviewers
+      ? await this.requireInterviewers(tenantId, dto.interviewerEmployeeIds)
+      : null;
+
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (newInterviewerIds) {
+        await this.syncInterviewers(
+          tx,
+          tenantId,
+          interviewId,
+          newInterviewerIds,
+        );
+      }
       const interview = await tx.recruitmentInterview.update({
         where: { id: interviewId },
         data,
@@ -2570,19 +2636,33 @@ export class RecruitmentService {
       | 'highestEducationLevel'
       | 'vacancy'
       | 'answers'
+      | 'interviews'
     >,
   ) {
+    const interviewsScore = computeInterviewsScore(
+      (candidate.interviews ?? []).flatMap((interview) => {
+        const rating = averageRating(
+          interview.interviewers.map((interviewer) => interviewer.rating),
+        );
+        return rating === null ? [] : [rating];
+      }),
+    );
     const activeAnswers = candidate.answers.filter(
       (answer) => answer.question.retiredAt === null,
     );
-    return computeOverallScore(candidate, candidate.vacancy.details, {
-      total: candidate.vacancy._count.questions,
-      accepted: activeAnswers.filter(
-        (answer) => answer.screeningDecision === 'ACCEPTED',
-      ).length,
-      decided: activeAnswers.filter((answer) => answer.screeningDecision)
-        .length,
-    });
+    return computeOverallScore(
+      candidate,
+      candidate.vacancy.details,
+      {
+        total: candidate.vacancy._count.questions,
+        accepted: activeAnswers.filter(
+          (answer) => answer.screeningDecision === 'ACCEPTED',
+        ).length,
+        decided: activeAnswers.filter((answer) => answer.screeningDecision)
+          .length,
+      },
+      interviewsScore,
+    );
   }
 
   private serializeCandidateSummary(
@@ -2616,7 +2696,12 @@ export class RecruitmentService {
       include: typeof RECRUITMENT_CANDIDATE_INCLUDE;
     }>,
   ) {
-    const { accessTokenHash: _accessTokenHash, ...safeCandidate } = candidate;
+    // `interviews` is loaded only for the score; individual ratings are never returned here.
+    const {
+      accessTokenHash: _accessTokenHash,
+      interviews: _interviews,
+      ...safeCandidate
+    } = candidate;
     const { _count: _vacancyCounts, ...vacancy } = candidate.vacancy;
     return {
       ...safeCandidate,
@@ -3111,6 +3196,74 @@ export class RecruitmentService {
     return interview;
   }
 
+  /**
+   * The interviewers for an interview, checked: distinct, and active employees of this tenant.
+   * Returns an empty list when none were sent.
+   */
+  private async requireInterviewers(
+    tenantId: string,
+    employeeIds: string[] | undefined,
+  ) {
+    const ids = [...new Set(employeeIds ?? [])];
+    if (ids.length === 0) return ids;
+    const found = await this.prisma.employee.count({
+      where: {
+        tenantId,
+        id: { in: ids },
+        employmentStatus: { in: ['ACTIVE', 'PROBATION'] },
+      },
+    });
+    if (found !== ids.length) {
+      throw new BadRequestException(
+        'Every interviewer must be an active employee of this company',
+      );
+    }
+    return ids;
+  }
+
+  /**
+   * Makes the interviewers match `employeeIds`. Someone who has already submitted their notes
+   * cannot be taken off; others lose their unsent draft. Runs inside the update transaction.
+   */
+  private async syncInterviewers(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    interviewId: string,
+    employeeIds: string[],
+  ) {
+    const current = await tx.recruitmentInterviewer.findMany({
+      where: { tenantId, interviewId },
+      select: { id: true, employeeId: true, submittedAt: true },
+    });
+    const keep = new Set(employeeIds);
+    const removed = current.filter((row) => !keep.has(row.employeeId));
+    if (removed.some((row) => row.submittedAt)) {
+      throw new ConflictException(
+        'An interviewer who has submitted their notes cannot be removed',
+      );
+    }
+    if (removed.length > 0) {
+      const removedIds = removed.map((row) => row.id);
+      await tx.recruitmentInterviewQuestion.deleteMany({
+        where: { tenantId, interviewerId: { in: removedIds } },
+      });
+      await tx.recruitmentInterviewer.deleteMany({
+        where: { tenantId, id: { in: removedIds } },
+      });
+    }
+    const existing = new Set(current.map((row) => row.employeeId));
+    const added = employeeIds.filter((id) => !existing.has(id));
+    if (added.length > 0) {
+      await tx.recruitmentInterviewer.createMany({
+        data: added.map((employeeId) => ({
+          tenantId,
+          interviewId,
+          employeeId,
+        })),
+      });
+    }
+  }
+
   private parseInterviewTime(value: string) {
     const scheduledAt = new Date(value);
     if (Number.isNaN(scheduledAt.getTime())) {
@@ -3211,6 +3364,24 @@ export class RecruitmentService {
       notes: interview.notes,
       feedback: interview.feedback,
       scheduledBy: interview.createdByEmployee,
+      interviewers: (interview.interviewers ?? []).map((i) => ({
+        employeeId: i.employeeId,
+        firstName: i.employee.firstName,
+        lastName: i.employee.lastName,
+        submitted: i.submittedAt !== null,
+      })),
+      submittedCount: (interview.interviewers ?? []).filter(
+        (i) => i.submittedAt !== null,
+      ).length,
+      // Individual ratings stay private; only the average of a completed interview is shown.
+      finalRating:
+        interview.status === RecruitmentInterviewStatus.COMPLETED
+          ? averageRating(
+              (interview.interviewers ?? [])
+                .filter((i) => i.submittedAt !== null)
+                .map((i) => i.rating),
+            )
+          : null,
       createdAt: interview.createdAt,
       updatedAt: interview.updatedAt,
     };

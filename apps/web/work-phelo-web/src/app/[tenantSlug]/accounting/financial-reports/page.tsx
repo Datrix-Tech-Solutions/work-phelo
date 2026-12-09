@@ -1,19 +1,23 @@
 'use client';
 
 import { useRouter, useParams } from 'next/navigation';
-import { TrendingUp, Scale, BookOpen, Clock, ClockAlert } from 'lucide-react';
+import { TrendingUp, Scale, BookOpen, Clock, ClockAlert, Target } from 'lucide-react';
+import { useAccountingAccess } from '@/hooks/accounting/useAccountingAccess';
 import { ReportCard } from '@/components/molecules/shared/ReportCard';
+import { ReportPackDownload } from '@/components/organisms/accounting/ReportPackDownload';
 
 export default function FinancialReportsPage() {
   const router = useRouter();
+  const { can } = useAccountingAccess();
   const { tenantSlug } = useParams<{ tenantSlug: string }>();
 
   const base = `/${tenantSlug}/accounting/financial-reports`;
 
   return (
     <div className="flex flex-col gap-6 py-6 pr-6 pl-(--page-pl) min-h-0 overflow-y-auto flex-1">
-      <div className="shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <h2 className="text-base font-semibold text-gray-900">Financial Reports</h2>
+        <ReportPackDownload />
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -64,6 +68,16 @@ export default function FinancialReportsPage() {
           description="Tracks outstanding vendor invoices by age."
           onClick={() => router.push(`${base}/aged-payable`)}
         />
+
+        {can('accounting.budgets:VIEW') && (
+          <ReportCard
+            icon={<Target className="w-6 h-6" />}
+            iconClassName="bg-indigo-600 text-indigo-100"
+            title="Budget Report"
+            description="Compares budgeted amounts with actuals over a period."
+            onClick={() => router.push(`${base}/budget-report`)}
+          />
+        )}
       </div>
     </div>
   );

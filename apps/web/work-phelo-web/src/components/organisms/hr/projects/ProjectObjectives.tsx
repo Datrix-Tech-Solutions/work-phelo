@@ -76,7 +76,7 @@ export function ProjectObjectives({ projectId }: Props) {
         searchValue={search}
         onSearch={setSearch}
         actionButton={
-          canModify ? { label: 'New Objective', onClick: () => openPanel() } : undefined
+          canModify ? { label: 'New Objective/KPI', onClick: () => openPanel() } : undefined
         }
         emptyMessage="No objectives found"
         currentPage={1}

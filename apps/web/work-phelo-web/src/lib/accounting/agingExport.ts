@@ -1,5 +1,5 @@
 import type { DocumentTemplate } from '@/components/molecules/settings/document-template/templateConfig';
-import { createReportPdf } from '@/lib/documents/reportPdf';
+import { createReportPdf, type ReportPdf } from '@/lib/documents/reportPdf';
 import { exportToCsv } from '@/lib/exportCsv';
 import {
   AGING_BUCKET_KEYS,
@@ -8,6 +8,7 @@ import {
   type AgingCurrencyBlock,
 } from '@/lib/accounting/aging';
 import { formatCents, formatDate, formatPercent, toCents } from '@/lib/accounting/profitAndLoss';
+import type { ReportSheet } from '@/lib/accounting/reportSheet';
 
 export type AgingExport = {
   title: string;
@@ -125,10 +126,15 @@ export function exportAgingCsv(input: AgingExport) {
 }
 
 export async function exportAgingPdf(input: AgingExport, template: DocumentTemplate | null) {
-  const { doc, autoTable, font, margin, heading, save } = await createReportPdf({
-    orientation: 'landscape',
-    template,
-  });
+  const pdf = await createReportPdf({ orientation: 'landscape', template });
+  drawAging(pdf, input);
+  pdf.save(input.filename);
+}
+
+export function drawAging(
+  { doc, autoTable, font, margin, heading }: ReportPdf,
+  input: AgingExport,
+) {
   const startY = heading(input.title, input.metaLines, input.companyName);
 
   const rows = buildRows(input);
@@ -207,6 +213,36 @@ export async function exportAgingPdf(input: AgingExport, template: DocumentTempl
       }
     },
   });
+}
 
-  save(input.filename);
+export function agingSheet(input: AgingExport): ReportSheet {
+  return {
+    name: input.title,
+    title: input.title,
+    companyName: input.companyName,
+    metaLines: input.metaLines,
+    columns: [input.partyLabel, 'Document', 'Document date', 'Due date', ...BUCKET_HEADS],
+    widths: [36, 20, 16, 16, ...BUCKET_HEADS.map(() => 16)],
+    indentColumn: 0,
+    rows: buildRows(input).map((row) => {
+      const bold = row.kind !== 'document' && row.kind !== 'share';
+      if (row.kind === 'currency') return { cells: [row.label], bold };
+      if (row.kind === 'share') {
+        const shares = (row.shares ?? []).map((percent) => (percent === null ? null : { percent }));
+        return { cells: [row.label, null, null, null, ...shares], bold };
+      }
+      const amounts = (row.amounts ?? []).map((cents, index) =>
+        row.kind === 'document' && cents === 0 && index < AGING_BUCKET_KEYS.length
+          ? null
+          : cents / 100,
+      );
+      const { document } = row;
+      return {
+        cells: document
+          ? [null, document.number, document.date, document.due, ...amounts]
+          : [row.label, null, null, null, ...amounts],
+        bold,
+      };
+    }),
+  };
 }

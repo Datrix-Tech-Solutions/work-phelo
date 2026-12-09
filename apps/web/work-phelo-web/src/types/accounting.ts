@@ -2133,6 +2133,8 @@ export interface CreateBudgetPayload {
   /** ISO YYYY-MM-DD — first day the budget takes effect. */
   startDate: string;
   scope: BudgetScope;
+  /** Create the next period's draft automatically before this one ends. Applies to the whole series. */
+  repeats?: boolean;
   lines: BudgetLineInput[];
 }
 
@@ -2149,6 +2151,8 @@ export interface BudgetLine {
   budgeted: number;
   /** Posted actual for the account (and cost centre, when set) over the budget window; null until the period has activity. */
   actual: number | null;
+  /** The same account / cost centre over the previous period of a repeating budget; null when there is none. */
+  previousActual: number | null;
 }
 
 /** One row in the budgets list. */
@@ -2166,8 +2170,44 @@ export interface Budget {
   /** incomeBudgeted − expenseBudgeted. */
   netAmount: number;
   status: BudgetStatus;
+  /** A draft for the next period is created automatically before this one ends. */
+  repeats: boolean;
+  /** Shared by every period of a repeating budget; null for a one-off budget. */
+  seriesId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** One period of a budget's history, with income / expense totals. */
+export interface BudgetPeriodSummary {
+  id: string;
+  startDate: string;
+  endDate: string;
+  status: BudgetStatus;
+  incomeBudgeted: number;
+  incomeActual: number;
+  expenseBudgeted: number;
+  expenseActual: number;
+}
+
+/** One account / cost centre across the compared periods; a null cell means it was not budgeted that period. */
+export interface BudgetComparisonRow {
+  accountId: string;
+  accountCode: string;
+  accountName: string;
+  category: GLAccountCategory;
+  costCentreId: string | null;
+  costCentreCode: string | null;
+  costCentreName: string | null;
+  cells: ({ budgeted: number; actual: number | null } | null)[];
+}
+
+/** A budget's last few periods side by side, oldest first. */
+export interface BudgetComparison {
+  currency: string;
+  scope: BudgetScope;
+  periods: { id: string; startDate: string; endDate: string; status: BudgetStatus }[];
+  rows: BudgetComparisonRow[];
 }
 
 /** Budget row plus its per-account lines — the details-page payload. */

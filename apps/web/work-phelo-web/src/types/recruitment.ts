@@ -1,3 +1,4 @@
+import type { MatchCriterion, MatchResult } from '@/lib/hr/candidateMatch';
 import type { EmploymentType } from './hr';
 import type { WorkMode } from './scheduling';
 
@@ -299,7 +300,14 @@ export interface CandidateInterview {
   scheduledAt: string;
   durationMinutes: number;
   location: string | null;
+  /** Names of the assigned interviewers. */
   interviewers: string[];
+  /** Employee ids of the assigned interviewers, in the same order as `interviewers`. */
+  interviewerIds?: string[];
+  /** How many of the assigned interviewers have submitted their notes. */
+  submittedCount?: number;
+  /** Average of the interviewers' ratings once completed; null when nobody rated. */
+  finalRating?: number | null;
   feedback: string | null;
   /** Video: the meeting platform and join link. Phone: the number to call. */
   platform?: string | null;
@@ -307,6 +315,94 @@ export interface CandidateInterview {
   phone?: string | null;
   /** Instructions or context the recruiter left for the interview. */
   notes?: string | null;
+}
+
+/** An interview in the cross-candidate list, with the candidate and job opening it belongs to. */
+export interface InterviewListItem extends CandidateInterview {
+  candidateId: string;
+  candidateName: string;
+  vacancyId: string;
+  vacancyTitle: string;
+}
+
+/** One job opening in the interviews overview. */
+export interface InterviewVacancyRow {
+  id: string;
+  title: string;
+  upcoming: number;
+  completed: number;
+  candidates: number;
+  /** ISO date-time of the next scheduled interview, if any. */
+  nextAt: string | null;
+}
+
+/** One candidate with interviews under a job opening. */
+export interface InterviewCandidateRow {
+  id: string;
+  name: string;
+  upcoming: number;
+  completed: number;
+  /** ISO date-time of the next scheduled interview, if any. */
+  nextAt: string | null;
+}
+
+export type InterviewRecommendation = 'PROCEED' | 'HOLD' | 'REJECT';
+
+/** What the interviewer documents during an interview. */
+export interface InterviewQuestion {
+  id: string;
+  /** The question that was asked. */
+  question: string;
+  /** What the candidate answered, or the interviewer's remark. */
+  answer: string;
+}
+
+export interface InterviewNotes {
+  /** Questions asked during the interview. */
+  questions: InterviewQuestion[];
+  notes: string;
+  /** 1 to 5, or null when not yet rated. */
+  rating: number | null;
+  recommendation: InterviewRecommendation | null;
+}
+
+/** One completed interview's score for the candidate. */
+export interface CandidateInterviewScore {
+  interviewId: string;
+  title: string;
+  scheduledAt: string;
+  /** Final rating, 1 to 5. */
+  rating: number;
+  /** The rating as a percentage. */
+  percent: number;
+}
+
+/** One interviewer's own notes. Private to them until they submit and the interview completes. */
+export interface InterviewerNotes extends InterviewNotes {
+  interviewer: string;
+  /** ISO date-time of the submission; null while still a draft. */
+  submittedAt: string | null;
+}
+
+/** One interview with the candidate it belongs to and the notes taken so far. */
+export interface InterviewDetail {
+  interview: InterviewListItem;
+  /** Everything the candidate submitted, as on the candidate profile. */
+  candidate: RecruitmentCandidateDetail;
+  match: MatchResult | null;
+  screening: MatchCriterion | null;
+  /** The viewing interviewer's own notes. */
+  mine: InterviewerNotes;
+  /** Every interviewer's submission; only filled once the interview is completed. */
+  submissions: InterviewerNotes[];
+  submittedCount: number;
+  totalInterviewers: number;
+  /** Average rating across submissions, or null. */
+  finalRating: number | null;
+  /** Every completed interview of this candidate, oldest first. */
+  interviewScores: CandidateInterviewScore[];
+  /** Average of those interviews as a percentage, or null when none are completed. */
+  interviewsOverall: number | null;
 }
 
 /** What the schedule interview form collects. */
@@ -323,6 +419,8 @@ export interface ScheduleInterviewInput {
   startTime: string;
   durationMinutes: number;
   notes: string | null;
+  /** Employees who will interview, each taking their own notes. */
+  interviewerEmployeeIds?: string[];
 }
 
 /** Result of setting a cut-off: how many applicants moved (or would move on a dry run). */
@@ -331,4 +429,12 @@ export interface CutoffResult {
   rejected: number;
   restored: number;
   applied: boolean;
+}
+
+/** One assigned interviewer as the notes endpoint lists them. */
+export interface InterviewerStatus {
+  employeeId: string;
+  firstName: string;
+  lastName: string;
+  submitted: boolean;
 }

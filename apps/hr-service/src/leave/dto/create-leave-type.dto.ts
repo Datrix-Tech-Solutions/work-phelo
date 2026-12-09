@@ -66,6 +66,15 @@ export class CreateLeaveTypeDto {
 
   @ApiPropertyOptional({
     description:
+      'Earn this leave monthly: days allowed divided by 12 per completed month, rounded down to whole days, instead of the whole allowance being available up front',
+    example: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  isAccrued?: boolean;
+
+  @ApiPropertyOptional({
+    description:
       'Employment types eligible for this leave. Empty array means all types are eligible.',
     enum: EmploymentType,
     isArray: true,

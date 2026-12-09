@@ -41,8 +41,8 @@ export function ObjectiveModal({ isOpen, onClose, onSubmit, objective }: Props) 
     <Modal
       isOpen={isOpen}
       onClose={handleClose}
-      title={objective ? 'Edit Objective' : 'New Objective'}
-      description="An objective groups the tasks that work towards the same goal."
+      title={objective ? 'Edit Objective/KPI' : 'New Objective/KPI'}
+      description="An objective/KPI groups the tasks that work towards the same goal."
       width="max-w-lg"
       footer={
         <>
@@ -50,15 +50,15 @@ export function ObjectiveModal({ isOpen, onClose, onSubmit, objective }: Props) 
             Cancel
           </Button>
           <Button onClick={handleSubmit(onValid)}>
-            {objective ? 'Save Changes' : 'Create Objective'}
+            {objective ? 'Save Changes' : 'Create Objective/KPI'}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-3 mt-4">
         <FormField
-          label="Objective Name"
-          registration={register('name', { required: 'Objective name is required' })}
+          label="Objective/KPI Name"
+          registration={register('name', { required: 'Objective/KPI name is required' })}
           error={errors.name}
           placeholder="e.g. Launch the beta"
         />
@@ -68,7 +68,7 @@ export function ObjectiveModal({ isOpen, onClose, onSubmit, objective }: Props) 
           </label>
           <textarea
             {...register('description')}
-            placeholder="What does this objective aim to achieve?"
+            placeholder="What does this objective/KPI aim to achieve?"
             rows={3}
             className={inputClass(undefined, 'resize-none')}
           />

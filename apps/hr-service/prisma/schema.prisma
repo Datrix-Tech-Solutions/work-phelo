@@ -452,6 +452,14 @@ enum RecruitmentInterviewStatus {
   @@schema("hr")
 }
 
+enum RecruitmentInterviewRecommendation {
+  PROCEED
+  HOLD
+  REJECT
+
+  @@schema("hr")
+}
+
 // ── Branch ───────────────────────────────────────────────────────────────
 
 model Branch {
@@ -599,6 +607,7 @@ model Employee {
   timeSubmissions        TimeSubmission[]
   recruitmentStageMoves  RecruitmentStageHistory[]   @relation("RecruitmentStageChangedBy")
   scheduledInterviews    RecruitmentInterview[]      @relation("RecruitmentInterviewScheduledBy")
+  interviewerRoles       RecruitmentInterviewer[]    @relation("RecruitmentInterviewerEmployee")
   offboarding            OffboardingRecord?
   resignation            ResignationRecord?
 
@@ -1202,11 +1211,57 @@ model RecruitmentInterview {
   createdAt           DateTime                   @default(now())
   updatedAt           DateTime                   @updatedAt
 
-  application       RecruitmentApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
-  createdByEmployee Employee?              @relation("RecruitmentInterviewScheduledBy", fields: [createdByEmployeeId], references: [id], onDelete: SetNull)
+  application       RecruitmentApplication   @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  createdByEmployee Employee?                @relation("RecruitmentInterviewScheduledBy", fields: [createdByEmployeeId], references: [id], onDelete: SetNull)
+  interviewers      RecruitmentInterviewer[]
 
   @@index([tenantId, applicationId, scheduledAt])
   @@index([tenantId, status, scheduledAt])
+  @@schema("hr")
+}
+
+/// One interviewer assigned to an interview, with their own private notes. The notes and the
+/// answers of their questions are encrypted at rest. Nobody else reads them until the interview
+/// is COMPLETED, which happens once every assigned interviewer has submitted.
+model RecruitmentInterviewer {
+  id             String                              @id @default(uuid())
+  tenantId       String
+  interviewId    String
+  employeeId     String
+  rating         Int?
+  recommendation RecruitmentInterviewRecommendation?
+  /// Encrypted (FieldEncryptionService).
+  notes          String?
+  submittedAt    DateTime?
+  createdAt      DateTime                            @default(now())
+  updatedAt      DateTime                            @updatedAt
+
+  interview RecruitmentInterview           @relation(fields: [interviewId], references: [id], onDelete: Restrict)
+  employee  Employee                       @relation("RecruitmentInterviewerEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  questions RecruitmentInterviewQuestion[]
+
+  @@unique([interviewId, employeeId])
+  @@index([tenantId, interviewId])
+  @@index([tenantId, employeeId])
+  @@schema("hr")
+}
+
+/// A question an interviewer asked. The question text is stored in the clear so the job
+/// opening's question bank can be built from it; the answer is encrypted.
+model RecruitmentInterviewQuestion {
+  id            String   @id @default(uuid())
+  tenantId      String
+  interviewerId String
+  question      String
+  /// Encrypted (FieldEncryptionService).
+  answer        String?
+  sortOrder     Int
+  createdAt     DateTime @default(now())
+
+  interviewer RecruitmentInterviewer @relation(fields: [interviewerId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, interviewerId, sortOrder])
+  @@index([tenantId, question])
   @@schema("hr")
 }
 
@@ -1454,6 +1509,8 @@ model LeaveType {
   requiresApproval           Boolean          @default(true)
   requiresSupportingDocument Boolean          @default(false)
   isPaid                     Boolean          @default(true)
+  /// Earned monthly (days allowed / 12 per completed month) instead of granted in full up front.
+  isAccrued                  Boolean          @default(false)
   isActive                   Boolean          @default(true)
   isDefault                  Boolean          @default(false)
   applicableTo               EmploymentType[] @default([])
@@ -1501,12 +1558,23 @@ model LeaveRequest {
   supportingDocumentUrl  String?
   status                 LeaveRequestStatus @default(PENDING)
   approvedBy             String?
+  /// Name snapshot taken when the action happened. Older rows have none and are resolved on read.
+  approvedByName         String?
   approvedAt             DateTime?
   rejectedBy             String?
+  rejectedByName         String?
   rejectedAt             DateTime?
   rejectionNote          String?
   /// Set when someone filed the (already approved) request on the employee's behalf.
   requestedByUserId      String?
+  /// Set when an approver ended an approved leave early. endDate/totalDays then hold what was
+  /// actually taken; the original range is kept in originalEndDate/originalTotalDays.
+  revokedBy              String?
+  revokedByName          String?
+  revokedAt              DateTime?
+  revocationNote         String?
+  originalEndDate        DateTime?
+  originalTotalDays      Int?
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
 

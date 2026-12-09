@@ -1,6 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { Budget, BudgetDetail, CreateBudgetPayload } from '@/types/accounting';
+import {
+  Budget,
+  BudgetComparison,
+  BudgetDetail,
+  BudgetPeriodSummary,
+  CreateBudgetPayload,
+} from '@/types/accounting';
 
 const BASE = '/accounting/budgets';
 export const BUDGETS_KEY = ['accounting', 'budgets'] as const;
@@ -18,6 +24,30 @@ export function useBudget(budgetId: string | undefined) {
     queryKey: [...BUDGETS_KEY, budgetId],
     queryFn: async () => (await api.get<BudgetDetail>(`${BASE}/${budgetId}`)).data,
     enabled: Boolean(budgetId),
+  });
+}
+
+/** Every period of the budget's series, newest first (just itself for a one-off budget). */
+export function useBudgetHistory(budgetId: string | undefined) {
+  return useQuery({
+    queryKey: [...BUDGETS_KEY, budgetId, 'history'],
+    queryFn: async () => (await api.get<BudgetPeriodSummary[]>(`${BASE}/${budgetId}/history`)).data,
+    enabled: Boolean(budgetId),
+  });
+}
+
+/** A budget's last `periods` periods side by side, for the Budget Report. */
+export function useBudgetComparison(
+  budgetId: string | undefined,
+  periods: number,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: [...BUDGETS_KEY, budgetId, 'comparison', periods],
+    queryFn: async () =>
+      (await api.get<BudgetComparison>(`${BASE}/${budgetId}/comparison`, { params: { periods } }))
+        .data,
+    enabled: enabled && Boolean(budgetId),
   });
 }
 

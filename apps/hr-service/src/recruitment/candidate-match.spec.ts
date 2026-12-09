@@ -1,4 +1,8 @@
-import { computeMatchScore, computeOverallScore } from './candidate-match';
+import {
+  computeInterviewsScore,
+  computeMatchScore,
+  computeOverallScore,
+} from './candidate-match';
 import { educationLevelCode } from './vacancy-requirements';
 
 const subject = (highestEducationLevel: string | null) => ({
@@ -92,5 +96,58 @@ describe('computeOverallScore', () => {
 
   it('is null when neither can be scored', () => {
     expect(computeOverallScore(matching, {}, none)).toBeNull();
+  });
+});
+
+describe('interviews in the overall score', () => {
+  const details = { skills: { items: ['Payroll'] } };
+  const matching = { ...subject(null), skills: ['Payroll'] };
+  const none = { total: 0, accepted: 0, decided: 0 };
+
+  describe('computeInterviewsScore', () => {
+    it('is the average of the interviews as a percentage of 5', () => {
+      expect(computeInterviewsScore([4.2])).toBe(84);
+      expect(computeInterviewsScore([5, 3])).toBe(80);
+    });
+
+    it('averages the percentages, so every interview counts the same', () => {
+      expect(computeInterviewsScore([4.5, 3.5, 2.5])).toBe(70);
+    });
+
+    it('is null while there is no completed interview', () => {
+      expect(computeInterviewsScore([])).toBeNull();
+    });
+  });
+
+  describe('computeOverallScore with interviews', () => {
+    it('is unchanged when there is no completed interview', () => {
+      expect(computeOverallScore(matching, details, none, null)).toBe(100);
+      expect(computeOverallScore(matching, details, none)).toBe(100);
+    });
+
+    it('is half interviews and half application when there is no screening', () => {
+      // application 100, interviews 60
+      expect(computeOverallScore(matching, details, none, 60)).toBe(80);
+    });
+
+    it('splits the other half between application and screening', () => {
+      // application 100 and screening 25 blend to 63; interviews 80 -> (63 + 80) / 2
+      expect(
+        computeOverallScore(
+          matching,
+          details,
+          { total: 4, accepted: 1, decided: 1 },
+          80,
+        ),
+      ).toBe(72);
+    });
+
+    it('is the interviews alone when nothing else can be scored', () => {
+      expect(computeOverallScore(matching, {}, none, 70)).toBe(70);
+    });
+
+    it('is null when nothing can be scored', () => {
+      expect(computeOverallScore(matching, {}, none, null)).toBeNull();
+    });
   });
 });

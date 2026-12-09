@@ -16,6 +16,7 @@ import { BankReconciliationsController } from './bank-reconciliations.controller
 import { BankReconciliationsService } from './bank-reconciliations.service';
 import { BudgetsController } from './budgets.controller';
 import { BudgetsService } from './budgets.service';
+import { BudgetRolloverCron } from './budget-rollover.cron';
 import { EntityTypesController } from './entity-types.controller';
 import { EntityTypesService } from './entity-types.service';
 import { InternalPayrollIntegrationController } from './internal-payroll-integration.controller';
@@ -92,6 +93,7 @@ import { TransactionTypeRulesService } from './transaction-type-rules.service';
     PayrollIntegrationService,
     PayrollSetupService,
     RecurringJournalsCron,
+    BudgetRolloverCron,
     RecurringJournalsService,
     ReceivablesService,
     ReportsService,
