@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/dev-ai-bootstrap.yml
       - .github/scripts/dev-ai-bootstrap-inventory.sh
+      - .github/scripts/dev-ai-bootstrap-redis.sh
 
 permissions:
   contents: read
@@ -18,6 +19,9 @@ concurrency:
 jobs:
   inventory:
     if: github.repository == 'Datrix-Tech-Solutions/work-phelo' && github.ref == 'refs/heads/dev'
+    concurrency:
+      group: ${{ (github.run_attempt > 1 || github.event_name == 'workflow_dispatch') && 'deploy-dev-refs/heads/dev' || 'dev-ai-bootstrap-first-inventory' }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: dev
@@ -32,6 +36,11 @@ jobs:
           DEV_HOST_KEY: ${{ vars.DEV_AI_BOOTSTRAP_SSH_HOST_KEY }}
           DEV_HOST_FINGERPRINT: ${{ vars.DEV_AI_BOOTSTRAP_SSH_FINGERPRINT }}
           DEV_SSH_KEY: ${{ secrets.DEV_SSH_KEY }}
+          PROVISION_REDIS: ${{ (github.run_attempt > 1 || github.event_name == 'workflow_dispatch') && vars.DEV_AI_BOOTSTRAP_REDIS == 'true' && vars.AI_DEV_LIVE_PILOT_ENABLED == 'false' }}
+          BOOTSTRAP_REDIS_IMAGE: ${{ vars.DEV_AI_ADMISSION_REDIS_IMAGE }}
+          BOOTSTRAP_REDIS_URL: ${{ secrets.AI_ADMISSION_REDIS_URL }}
+          BOOTSTRAP_REDIS_ADMIN: ${{ secrets.DEV_AI_BOOTSTRAP_REDIS_ADMIN_PASSWORD }}
+          BOOTSTRAP_ADMISSION_HMAC: ${{ secrets.AI_ADMISSION_KEY_HMAC_SECRET }}
         run: |
           set -euo pipefail
           [[ "$DEV_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || exit 1
@@ -47,9 +56,22 @@ jobs:
           printf '%s\n' "$DEV_SSH_KEY" > "$directory/identity"
           printf '%s %s\n' "$DEV_HOST" "$DEV_HOST_KEY" > "$directory/known_hosts"
           unset DEV_SSH_KEY
-          timeout 120s ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=10 \
+          if [[ "$PROVISION_REDIS" == true ]]; then
+            for setting in BOOTSTRAP_REDIS_IMAGE BOOTSTRAP_REDIS_URL BOOTSTRAP_REDIS_ADMIN BOOTSTRAP_ADMISSION_HMAC; do
+              [[ -n "${!setting}" ]] || exit 1
+            done
+          fi
+          {
+            if [[ "$PROVISION_REDIS" == true ]]; then
+              for setting in BOOTSTRAP_REDIS_IMAGE BOOTSTRAP_REDIS_URL BOOTSTRAP_REDIS_ADMIN BOOTSTRAP_ADMISSION_HMAC; do
+                printf '%s=%q\n' "$setting" "${!setting}"
+              done
+              cat .github/scripts/dev-ai-bootstrap-redis.sh
+              printf '\n'
+            fi
+            cat .github/scripts/dev-ai-bootstrap-inventory.sh
+          } | timeout 150s ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=10 \
             -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
             -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$directory/known_hosts" \
             -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes \
-            -i "$directory/identity" -l "$DEV_USER" -- "$DEV_HOST" 'bash -se' \
-            < .github/scripts/dev-ai-bootstrap-inventory.sh
+            -i "$directory/identity" -l "$DEV_USER" -- "$DEV_HOST" 'bash -se'
