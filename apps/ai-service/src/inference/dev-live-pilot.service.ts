@@ -1,25 +1,26 @@
-import { BeforeApplicationShutdown, Inject, Injectable } from '@nestjs/common';
+import { BeforeApplicationShutdown, ConsoleLogger, Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { request } from 'node:https';
 import { Readable } from 'node:stream';
 import { DEV_LIVE_PROJECT, DevLivePilotPolicy, isDevPilotPrincipal } from '../config/runtime-env';
 import type { ConversationGrant } from '../security/conversation-authorization.service';
-import { authorizeGuidance } from './approved-guidance-input';
+import { DEV_LIVE_MAX_OUTPUT_TOKENS, resolveDevLiveGuidance } from './dev-live-guidance';
 import {
   createOpenAiResponsesAdapter,
   OPENAI_RESPONSES_ENDPOINT,
   OPENAI_RESPONSES_MODEL,
-  serializeOpenAiResponsesBody,
 } from './openai-responses.adapter';
 import { createDevLiveOutboundCoordinator, ExecutionPolicy } from './outbound-execution';
 
 export const DEV_LIVE_HTTP = Symbol('DEV_LIVE_HTTP');
-const outputTokens = 128;
+const outputTokens = DEV_LIVE_MAX_OUTPUT_TOKENS;
 const inputTokens = 2048;
 const maxRequestBytes = 2048;
 const maxResponseBytes = 16_384;
-const timeoutMs = 3000;
+const timeoutMs = 7000;
+const persistenceWindowMs = 2000;
+const timingLogger = new ConsoleLogger('AiLiveInference');
 
 // One direct HTTPS request on a new TLS connection, with no redirect handler or retry.
 export const requestDevLiveResponses: typeof fetch = async (url, options) => {
@@ -93,17 +94,11 @@ export const requestDevLiveResponses: typeof fetch = async (url, options) => {
   });
 };
 
-const digest = (body: string) => createHash('sha256').update(body).digest('hex');
-
 export function matchesDevPilotEnvelope(policy: DevLivePilotPolicy, question: string): boolean {
-  const guidance = authorizeGuidance(question);
+  const guidance = resolveDevLiveGuidance(question);
   const reviewed =
     guidance && policy.entries.find(({ entryId }) => entryId === guidance.binding.entryId);
-  return (
-    !!reviewed &&
-    reviewed.envelopeSha256 ===
-      digest(serializeOpenAiResponsesBody(guidance.input, outputTokens, true))
-  );
+  return !!guidance && reviewed?.envelopeSha256 === guidance.envelopeSha256;
 }
 
 type Attempt = {
@@ -148,11 +143,32 @@ export class DevLivePilotService implements BeforeApplicationShutdown {
       return policy;
     };
     const pilot = current();
-    const guidance = authorizeGuidance(attempt.question);
+    const guidance = resolveDevLiveGuidance(attempt.question);
     const entry =
       guidance && pilot?.entries.find(({ entryId }) => entryId === guidance.binding.entryId);
     if (!pilot || !guidance || !entry || !matchesDevPilotEnvelope(pilot, attempt.question))
       return { status: 'denied', code: 'UNAVAILABLE', submissionState: 'NOT_SUBMITTED' } as const;
+    const outboundDeadlineAtMs = attempt.deadlineAtMs - persistenceWindowMs;
+    const started = performance.now();
+    const traceId = randomUUID();
+    let transportStarted = false;
+    const observe = (
+      stage: string,
+      details: { status?: number; outcome?: string; code?: string } = {},
+    ) => {
+      try {
+        timingLogger.log(
+          JSON.stringify({
+            stage,
+            traceId,
+            elapsedMs: Math.round(performance.now() - started),
+            ...details,
+          }),
+        );
+      } catch {
+        // Timing telemetry must never change the execution result.
+      }
+    };
     const apiKey = this.config.getOrThrow<string>('AI_DEV_OPENAI_API_KEY');
     const ids: { providerResponseId?: string; providerRequestId?: string } = {};
     const adapter = createOpenAiResponsesAdapter(
@@ -171,7 +187,13 @@ export class DevLivePilotService implements BeforeApplicationShutdown {
           return undefined;
         },
       },
-      this.http,
+      async (url, options) => {
+        transportStarted = true;
+        observe('provider_submission_started');
+        const response = await this.http(url, options);
+        observe('provider_headers_received', { status: response.status });
+        return response;
+      },
     );
     const policy: ExecutionPolicy = Object.freeze({
       ...guidance.binding,
@@ -207,7 +229,7 @@ export class DevLivePilotService implements BeforeApplicationShutdown {
                 ownerUserId: attempt.ownerUserId,
                 operationId: attempt.operationId,
                 question: attempt.question,
-                deadlineAtMs: attempt.deadlineAtMs,
+                deadlineAtMs: outboundDeadlineAtMs,
               }
             : undefined,
         read: () => Promise.resolve(snapshot()),
@@ -218,18 +240,28 @@ export class DevLivePilotService implements BeforeApplicationShutdown {
         },
       },
       ledger: {
-        reserve: (hold, signal) =>
-          signal.aborted
-            ? Promise.resolve(false)
-            : attempt.reserve(
-                hold.policyRevision,
-                hold.costMicros,
-                pilot.budgetMicros,
-                attempt.deadlineAtMs,
-              ),
+        reserve: async (hold, signal) => {
+          if (signal.aborted) return false;
+          const reserved = await attempt.reserve(
+            hold.policyRevision,
+            hold.costMicros,
+            pilot.budgetMicros,
+            attempt.deadlineAtMs,
+          );
+          if (reserved) observe('ai_claim_committed');
+          return reserved;
+        },
       },
     });
     const result = await coordinator.execute(attempt.grant, new AbortController().signal);
+    if (transportStarted) {
+      observe(
+        'provider_attempt_finished',
+        result.status === 'completed'
+          ? { outcome: result.status }
+          : { outcome: result.submissionState, code: result.code },
+      );
+    }
     return result.status === 'completed' ? { ...result, ids } : result;
   }
 }

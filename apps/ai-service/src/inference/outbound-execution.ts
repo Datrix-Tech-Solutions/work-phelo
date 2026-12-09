@@ -1,6 +1,7 @@
 import { isProxy } from 'node:util/types';
 import type { ConversationGrant } from '../security/conversation-authorization.service';
 import { authorizeGuidance, type AuthorizedGuidance } from './approved-guidance-input';
+import { resolveDevLiveGuidance } from './dev-live-guidance';
 import type {
   ExternalInferenceAdapter,
   ExternalInferenceErrorCode,
@@ -11,6 +12,7 @@ import type {
 } from './external-inference-contract';
 
 type Binding = AuthorizedGuidance['binding'];
+type ResolvedGuidance = Omit<AuthorizedGuidance, 'expiresAtMs'> & { expiresAtMs?: number };
 
 interface VerifiedAppend {
   readonly tenantId: string;
@@ -323,7 +325,7 @@ export function createOutboundCoordinator(dependencies?: OutboundDependencies) {
   return conversationCoordinator(dependencies, false);
 }
 
-/** The DEV pilot has a distinct review and adapter mode. Legacy callers remain exact-answer only. */
+/** The DEV pilot uses the code-reviewed allowlist. Other callers remain exact-answer only. */
 export function createDevLiveOutboundCoordinator(dependencies: OutboundDependencies) {
   return conversationCoordinator(dependencies, true);
 }
@@ -357,6 +359,9 @@ function createCoordinator<Grant, Principal extends Record<string, string>>(
   ) => Principal,
   compose = false,
 ) {
+  const resolve: (question: string, now: number) => ResolvedGuidance | undefined = compose
+    ? resolveDevLiveGuidance
+    : authorizeGuidance;
   return {
     async execute(grant: Grant, callerSignal: AbortSignal): Promise<OutboundResult> {
       if (callerSignal.aborted) return denied('CANCELLED');
@@ -393,9 +398,13 @@ function createCoordinator<Grant, Principal extends Record<string, string>>(
 
         const { operationId, question, deadlineAtMs } = verified;
         if (deadlineAtMs <= start) return denied('DEADLINE_EXCEEDED');
-        const guidance = authorizeGuidance(question, start);
+        const guidance = resolve(question, start);
         if (!guidance) return denied('UNAVAILABLE');
-        deadline = Math.min(deadlineAtMs, guidance.expiresAtMs, start + maxDurationMs);
+        deadline = Math.min(
+          deadlineAtMs,
+          guidance.expiresAtMs ?? deadlineAtMs,
+          start + maxDurationMs,
+        );
         initialTimeout = AbortSignal.timeout(deadline - start);
         const initial = AbortSignal.any([callerSignal, initialTimeout]);
         const snapshot = await bounded(initial, () => authority.read(initial));
@@ -449,7 +458,7 @@ function createCoordinator<Grant, Principal extends Record<string, string>>(
               if (!accepting || started || signal.aborted || revocation.aborted) return;
               const dispatchTime = now();
               if (dispatchTime < checkedAt || dispatchTime >= deadline) return;
-              const fresh = authorizeGuidance(question, dispatchTime);
+              const fresh = resolve(question, dispatchTime);
               const livePolicy = fresh && policyFor(current, fresh.binding, dispatchTime);
               if (
                 !fresh ||
