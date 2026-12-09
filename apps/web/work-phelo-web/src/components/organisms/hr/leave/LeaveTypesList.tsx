@@ -95,13 +95,13 @@ export function LeaveTypesList({ tenantSlug }: Props) {
       ),
     },
     {
-      key: 'requiresApproval',
-      label: 'Requires Approval',
-      width: '150px',
+      key: 'isAccrued',
+      label: 'Accrued',
+      width: '120px',
       render: (row) => (
         <Badge
-          variant={row.requiresApproval ? 'warning' : 'neutral'}
-          label={row.requiresApproval ? 'Yes' : 'No'}
+          variant={row.isAccrued ? 'success' : 'neutral'}
+          label={row.isAccrued ? 'Yes' : 'No'}
         />
       ),
     },

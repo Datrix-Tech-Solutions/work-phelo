@@ -29,6 +29,7 @@ import { CreateOnBehalfLeaveRequestDto } from './dto/create-on-behalf-leave-requ
 import { CreatePublicHolidayDto } from './dto/create-public-holiday.dto';
 import { QueryLeaveRequestsDto } from './dto/query-leave-requests.dto';
 import { ReviewLeaveRequestDto } from './dto/review-leave-request.dto';
+import { RevokeLeaveRequestDto } from './dto/revoke-leave-request.dto';
 import { UpdatePublicHolidayDto } from './dto/update-public-holiday.dto';
 import { UpdateLeaveRequestSupportingDocumentDto } from './dto/update-leave-request-supporting-document.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -388,5 +389,27 @@ export class LeaveController {
   @ApiResponse({ status: 200, description: 'Leave request cancelled' })
   cancelRequest(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
     return this.leaveService.cancelRequest(req.user.tenantId, id, req.user);
+  }
+
+  @Patch('requests/:id/revoke')
+  @RequirePermissions(Permission.APPROVE_LEAVE)
+  @ApiOperation({
+    summary:
+      'End an approved leave early: days before today stay used, today onward are returned',
+  })
+  @ApiParam({ name: 'id', description: 'Leave request UUID' })
+  @ApiBody({ type: RevokeLeaveRequestDto })
+  @ApiResponse({ status: 200, description: 'Leave request revoked' })
+  revokeRequest(
+    @Param('id') id: string,
+    @Body() dto: RevokeLeaveRequestDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.leaveService.revokeRequest(
+      req.user.tenantId,
+      id,
+      req.user,
+      dto,
+    );
   }
 }

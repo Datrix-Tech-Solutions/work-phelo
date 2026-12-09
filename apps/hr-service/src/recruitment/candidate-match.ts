@@ -1,3 +1,4 @@
+import { MAX_INTERVIEW_RATING } from './interview-rating';
 import {
   RECRUITMENT_EDUCATION_LEVEL_CODES,
   educationLevelCode,
@@ -128,28 +129,55 @@ export interface ScreeningTally {
   decided: number;
 }
 
+/** Once a candidate has a completed interview, the interviews carry half of the score. */
+export const INTERVIEW_SHARE = 50;
+
+/**
+ * The interviews' side of the score, 0 to 100: each completed interview's final rating (out of
+ * 5) as a percentage, then their average. Null while there is no rated, completed interview.
+ */
+export function computeInterviewsScore(
+  finalRatings: readonly number[],
+): number | null {
+  if (finalRatings.length === 0) return null;
+  const percents = finalRatings.map((rating) =>
+    Math.round((rating / MAX_INTERVIEW_RATING) * 100),
+  );
+  return Math.round(percents.reduce((a, b) => a + b, 0) / percents.length);
+}
+
 /**
  * The score a candidate shows: the application's match, blended with the screening once the
  * reviewer has decided on at least one answer. When only one of the two can be scored it stands
- * alone; null when neither can. Keep in step with `overallScore` in
- * apps/web/work-phelo-web/src/lib/hr/candidateMatch.ts.
+ * alone; null when neither can. Once there are completed interviews (`interviewsScore`), they
+ * carry half and that application and screening blend carries the other half. Keep in step with
+ * `overallScoreWithInterviews` in apps/web/work-phelo-web/src/lib/hr/candidateMatch.ts.
+ *
+ * The cut-off that auto-rejects applicants uses `computeMatchScore` (the application alone),
+ * so interviews never change who is rejected.
  */
 export function computeOverallScore(
   subject: MatchSubject,
   details: unknown,
   screening: ScreeningTally,
+  interviewsScore: number | null = null,
 ): number | null {
   const application = computeMatchScore(subject, details);
   const screeningScore =
     screening.total > 0 && screening.decided > 0
       ? Math.round((screening.accepted / screening.total) * 100)
       : null;
-  if (application !== null && screeningScore !== null) {
-    return Math.round(
-      (application * (100 - SCREENING_SHARE) +
-        screeningScore * SCREENING_SHARE) /
-        100,
-    );
-  }
-  return application ?? screeningScore;
+  const base =
+    application !== null && screeningScore !== null
+      ? Math.round(
+          (application * (100 - SCREENING_SHARE) +
+            screeningScore * SCREENING_SHARE) /
+            100,
+        )
+      : (application ?? screeningScore);
+  if (interviewsScore === null) return base;
+  if (base === null) return interviewsScore;
+  return Math.round(
+    (base * (100 - INTERVIEW_SHARE) + interviewsScore * INTERVIEW_SHARE) / 100,
+  );
 }

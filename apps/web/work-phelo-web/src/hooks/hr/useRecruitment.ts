@@ -377,6 +377,14 @@ interface ApiInterview {
   location: string | null;
   notes: string | null;
   feedback: string | null;
+  interviewers?: Array<{
+    employeeId: string;
+    firstName: string;
+    lastName: string;
+    submitted: boolean;
+  }>;
+  submittedCount?: number;
+  finalRating?: number | null;
 }
 
 const INTERVIEW_TITLES: Record<InterviewMode, string> = {
@@ -394,7 +402,10 @@ function toCandidateInterview(api: ApiInterview): CandidateInterview {
     scheduledAt: api.scheduledAt,
     durationMinutes: api.durationMinutes,
     location: api.location,
-    interviewers: [],
+    interviewers: (api.interviewers ?? []).map((i) => `${i.firstName} ${i.lastName}`.trim()),
+    interviewerIds: (api.interviewers ?? []).map((i) => i.employeeId),
+    submittedCount: api.submittedCount ?? 0,
+    finalRating: api.finalRating ?? null,
     feedback: api.feedback,
     platform: api.platform,
     meetingLink: api.meetingLink,
@@ -433,6 +444,7 @@ export function useUpdateInterview() {
           phone: input.phone,
           location: input.location,
           notes: input.notes,
+          interviewerEmployeeIds: input.interviewerEmployeeIds,
         },
       );
       return toCandidateInterview(res.data);
@@ -484,6 +496,7 @@ export function useScheduleInterview() {
           phone: input.phone,
           location: input.location,
           notes: input.notes,
+          interviewerEmployeeIds: input.interviewerEmployeeIds,
         },
       );
       return toCandidateInterview(res.data);

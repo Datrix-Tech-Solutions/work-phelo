@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
   IsDateString,
   IsEnum,
   IsInt,
@@ -97,6 +100,19 @@ export class CreateRecruitmentInterviewDto {
   @IsString()
   @MaxLength(1000)
   notes?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Employees who will conduct the interview. Each keeps private notes until every interviewer has submitted. On update the list replaces the current one; an interviewer who has already submitted cannot be removed.',
+    type: [String],
+    maxItems: 10,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  interviewerEmployeeIds?: string[];
 }
 
 export class UpdateRecruitmentInterviewDto {
@@ -151,6 +167,19 @@ export class UpdateRecruitmentInterviewDto {
   @IsString()
   @MaxLength(1000)
   notes?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Employees who will conduct the interview. Each keeps private notes until every interviewer has submitted. On update the list replaces the current one; an interviewer who has already submitted cannot be removed.',
+    type: [String],
+    maxItems: 10,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  interviewerEmployeeIds?: string[];
 
   @ApiPropertyOptional({
     enum: RecruitmentInterviewStatus,

@@ -1,13 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm, Controller, useWatch } from 'react-hook-form';
 import { SidePanel } from '@/components/organisms/shared/SidePanel';
 import { Button } from '@/components/atoms/Button';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { DatePicker } from '@/components/atoms/DatePicker';
 import { LeaveBalanceBar } from '@/components/molecules/hr/leave/LeaveBalanceBar';
-import { calcWorkingDays } from '@/components/organisms/hr/leave/ApplyLeavePanel';
+import { ConfirmModal } from '@/components/organisms/hr/payroll/pay-components/ConfirmModal';
+import { calcWorkingDays, isExceedsAccrued } from '@/components/organisms/hr/leave/ApplyLeavePanel';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
 import { inputClass } from '@/lib/utils';
@@ -18,6 +19,7 @@ import {
 } from '@/hooks/hr/useLeave';
 import { usePublicHolidays } from '@/hooks/hr/usePublicHolidays';
 import { useMyProfile, useEmployeeOptions } from '@/hooks';
+import type { CreateOnBehalfLeaveRequestDto } from '@/types/hr';
 
 interface RecordLeavePanelProps {
   isOpen: boolean;
@@ -115,6 +117,27 @@ export function RecordLeavePanel({ isOpen, onClose, tenantSlug }: RecordLeavePan
     selectedBalance != null && workingDays > 0 && workingDays > selectedBalance.remaining;
 
   const { mutate, isPending } = useCreateLeaveRequestOnBehalf();
+  const [awaitingConfirm, setAwaitingConfirm] = useState<CreateOnBehalfLeaveRequestDto | null>(
+    null,
+  );
+
+  const send = (payload: CreateOnBehalfLeaveRequestDto) => {
+    mutate(payload, {
+      onSuccess: (result) => {
+        setAwaitingConfirm(null);
+        toast.success(result.message ?? 'Leave recorded and approved');
+        handleClose();
+      },
+      onError: (err: unknown) => {
+        if (isExceedsAccrued(err)) {
+          setAwaitingConfirm(payload);
+          return;
+        }
+        setAwaitingConfirm(null);
+        toast.error(extractError(err, 'Could not record this leave'));
+      },
+    });
+  };
 
   const onSubmit = (values: FormValues) => {
     // Nobody reviews this leave, so a required document has to come with it, and there is no
@@ -127,25 +150,19 @@ export function RecordLeavePanel({ isOpen, onClose, tenantSlug }: RecordLeavePan
       return;
     }
 
-    mutate(
-      {
-        employeeId: values.employeeId,
-        leaveTypeId: values.leaveTypeId,
-        startDate: values.startDate,
-        endDate: values.endDate,
-        reason: values.reason || undefined,
-        coverageEmployeeId: values.coverageEmployeeId || undefined,
-      },
-      {
-        onSuccess: (result) => {
-          toast.success(result.message ?? 'Leave recorded and approved');
-          handleClose();
-        },
-        onError: (err: unknown) => {
-          toast.error(extractError(err, 'Could not record this leave'));
-        },
-      },
-    );
+    const payload: CreateOnBehalfLeaveRequestDto = {
+      employeeId: values.employeeId,
+      leaveTypeId: values.leaveTypeId,
+      startDate: values.startDate,
+      endDate: values.endDate,
+      reason: values.reason || undefined,
+      coverageEmployeeId: values.coverageEmployeeId || undefined,
+    };
+    if (selectedBalance?.isAccrued && isOverBalance) {
+      setAwaitingConfirm(payload);
+      return;
+    }
+    send(payload);
   };
 
   return (
@@ -232,6 +249,18 @@ export function RecordLeavePanel({ isOpen, onClose, tenantSlug }: RecordLeavePan
           )}
         />
       </div>
+
+      <ConfirmModal
+        isOpen={awaitingConfirm !== null}
+        title="Exceeds the accrued amount"
+        description="This leave exceeds the accrued amount. Do you want to proceed?"
+        confirmLabel="Proceed"
+        isLoading={isPending}
+        onConfirm={() =>
+          awaitingConfirm && send({ ...awaitingConfirm, confirmExceedsAccrued: true })
+        }
+        onCancel={() => setAwaitingConfirm(null)}
+      />
 
       {selectedBalance && (
         <LeaveBalanceBar

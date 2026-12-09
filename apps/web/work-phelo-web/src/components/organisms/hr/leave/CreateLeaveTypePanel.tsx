@@ -22,6 +22,7 @@ interface CreateLeaveTypePanelProps {
 type FormValues = {
   name: string;
   isPaid: boolean;
+  isAccrued: boolean;
   daysAllowed: number | '';
   isCarryOver: boolean;
   maxCarryOverDays: number | '';
@@ -32,6 +33,7 @@ type FormValues = {
 const emptyDefaults: FormValues = {
   name: '',
   isPaid: false,
+  isAccrued: false,
   daysAllowed: '',
   isCarryOver: false,
   maxCarryOverDays: '',
@@ -69,6 +71,7 @@ export function CreateLeaveTypePanel({
       reset({
         name: editLeaveType.name,
         isPaid: editLeaveType.isPaid,
+        isAccrued: editLeaveType.isAccrued ?? false,
         daysAllowed: editLeaveType.daysAllowed,
         isCarryOver: editLeaveType.isCarryOver,
         maxCarryOverDays: editLeaveType.maxCarryOverDays ?? '',
@@ -94,7 +97,9 @@ export function CreateLeaveTypePanel({
 
     const payload = {
       name: values.name,
-      isPaid: values.isPaid,
+      // Paid leave is hidden for now; leaving it out keeps the stored value (paid on create).
+      // isPaid: values.isPaid,
+      isAccrued: values.isAccrued,
       daysAllowed: Number(values.daysAllowed),
       isCarryOver: values.isCarryOver,
       maxCarryOverDays:
@@ -163,6 +168,7 @@ export function CreateLeaveTypePanel({
 
       {/* Toggle fields */}
       <div className="flex flex-col gap-5 py-2">
+        {/* Hidden for now: Paid Leave and Requires Supporting Document toggles.
         <Controller
           name="isPaid"
           control={control}
@@ -183,6 +189,21 @@ export function CreateLeaveTypePanel({
             <ToggleRow
               label="Requires Approval Document"
               description="Employee must upload a supporting document when applying"
+              enabled={field.value}
+              onChange={field.onChange}
+            />
+          )}
+        />
+
+        */}
+
+        <Controller
+          name="isAccrued"
+          control={control}
+          render={({ field }) => (
+            <ToggleRow
+              label="Accrued Leave"
+              description="Earned monthly: days allowed ÷ 12 for each completed month"
               enabled={field.value}
               onChange={field.onChange}
             />

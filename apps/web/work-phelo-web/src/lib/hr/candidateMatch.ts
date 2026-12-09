@@ -173,3 +173,37 @@ export function overallScore(
   }
   return match?.score ?? screening?.score ?? null;
 }
+
+/** Once a candidate has completed interviews, they carry half of the score. */
+export const INTERVIEW_SHARE = 50;
+
+/** One completed interview's contribution to the score. */
+export interface InterviewCriterion {
+  id: string;
+  label: string;
+  /** 0–100: the interview's final rating out of 5, as a percentage. */
+  score: number;
+  detail: string;
+}
+
+/** The interviews side of the score: each completed interview and their average. */
+export interface InterviewScores {
+  /** 0–100: the average of the interviews. */
+  overall: number;
+  items: InterviewCriterion[];
+}
+
+/**
+ * The score once interviews count: half the overall interview score, half the application and
+ * screening blend. With no completed interview it is the same as `overallScore`.
+ */
+export function overallScoreWithInterviews(
+  match: MatchResult | null,
+  screening: MatchCriterion | null,
+  interviewsOverall: number | null,
+): number | null {
+  const base = overallScore(match, screening);
+  if (interviewsOverall === null) return base;
+  if (base === null) return interviewsOverall;
+  return Math.round((base * (100 - INTERVIEW_SHARE) + interviewsOverall * INTERVIEW_SHARE) / 100);
+}

@@ -13,7 +13,7 @@ import type {
   ScreeningDecisions,
 } from '@/types/recruitment';
 
-function SummarySection({ title, children }: { title: string; children: React.ReactNode }) {
+export function SummarySection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="py-4 first:pt-0 last:pb-0">
       <h3 className="text-xs font-semibold text-(--module-btn-bg,var(--color-brand)) mb-2">
@@ -24,9 +24,9 @@ function SummarySection({ title, children }: { title: string; children: React.Re
   );
 }
 
-const EMPTY = <p className="text-sm text-gray-400">Not provided</p>;
+export const EMPTY = <p className="text-sm text-gray-400">Not provided</p>;
 
-function AnswerDecision({
+export function AnswerDecision({
   decision,
   enabled,
   pending,
@@ -97,14 +97,14 @@ function AnswerDecision({
   );
 }
 
-function educationDuration(e: CandidateEducation): string | null {
+export function educationDuration(e: CandidateEducation): string | null {
   if (!e.startYear && !e.endYear) return null;
   if (e.startYear && !e.endYear) return `${e.startYear} – Present`;
   if (!e.startYear) return String(e.endYear);
   return `${e.startYear} – ${e.endYear}`;
 }
 
-function Chips({ items }: { items: string[] }) {
+export function Chips({ items }: { items: string[] }) {
   return (
     <div className="flex flex-wrap gap-2">
       {items.map((item) => (
@@ -119,7 +119,7 @@ function Chips({ items }: { items: string[] }) {
   );
 }
 
-function ExternalLinkRow({ label, url }: { label: string; url: string }) {
+export function ExternalLinkRow({ label, url }: { label: string; url: string }) {
   return (
     <a
       href={url}
@@ -146,7 +146,7 @@ function experiencePeriod(e: CandidateExperience): string | null {
   return `${monthYear(e.startDate)} – ${e.endDate ? monthYear(e.endDate) : 'Present'}`;
 }
 
-function ExperienceTimeline({ items }: { items: CandidateExperience[] }) {
+export function ExperienceTimeline({ items }: { items: CandidateExperience[] }) {
   return (
     <ol className="relative ml-1.5 flex flex-col gap-6 border-l border-gray-200 pl-6">
       {items.map((e) => {
@@ -165,7 +165,7 @@ function ExperienceTimeline({ items }: { items: CandidateExperience[] }) {
   );
 }
 
-function salaryLabel(c: RecruitmentCandidateDetail): string | null {
+export function salaryLabel(c: RecruitmentCandidateDetail): string | null {
   if (c.expectedSalary === null) return null;
   return `${c.expectedSalaryCurrency ?? ''} ${c.expectedSalary.toLocaleString('en-GB')}`.trim();
 }
