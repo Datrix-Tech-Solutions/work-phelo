@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { buildApprovedGuidanceInput } from './approved-guidance-input';
 import * as guidance from './demo-guidance';
+import { serializeOpenAiResponsesBody } from './openai-responses.adapter';
 import * as approvals from './product-guidance-approvals';
 
 const catalog = guidance.PRODUCT_GUIDANCE_CATALOG;
@@ -63,6 +64,61 @@ describe('Provider input authorization', () => {
     for (const otherEntry of catalog.entries.slice(1)) {
       expect(submit(otherEntry.question)).toBeUndefined();
     }
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('pins the getting-started candidate and releases only that input under a test-only decision', () => {
+    const candidate = catalog.entries.find(({ id }) => id === 'getting-started')!;
+    const pendingCandidate = manifest.find(({ entryId }) => entryId === candidate.id)!;
+    const input = {
+      question: 'How do I get started with WorkPhelo?',
+      answer:
+        'Sign in with your tenant account. Your administrator controls module access and permissions. Choose an enabled module from navigation; contact your administrator if access is unavailable.',
+    };
+    const hash = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
+    expect(candidate).toMatchObject(input);
+    expect(pendingCandidate.decisions).toStrictEqual([{ status: 'pending' }]);
+    expect(pendingCandidate.contentSha256).toBe(
+      '34d6446cce2f8c2cdc6e0070e5a60ed141dc3adb69545f1fe7f3ad2fc415c163',
+    );
+    expect(
+      hash(
+        JSON.stringify([
+          'workphelo.product-guidance.approval.v1',
+          catalog.version,
+          candidate.id,
+          input.question,
+          input.answer,
+          approvals.EXTERNAL_GUIDANCE_PURPOSE,
+        ]),
+      ),
+    ).toBe(pendingCandidate.contentSha256);
+    const body = serializeOpenAiResponsesBody(input, 128, true);
+    expect(Buffer.byteLength(body, 'utf8')).toBe(813);
+    expect(hash(body)).toBe('e859923981276cf5036d572fed298f2d706faa9713bb88d41d9213ed65067aec');
+    expect(submit(input.question)).toBeUndefined();
+
+    useManifest(
+      ...manifest.map((item) =>
+        item === pendingCandidate
+          ? {
+              ...item,
+              decisions: [
+                ...item.decisions,
+                { ...approved, reviewedContentSha256: item.contentSha256 },
+              ],
+            }
+          : item,
+      ),
+    );
+    expect(submit(input.question)).toStrictEqual(input);
+    for (const other of catalog.entries.filter(({ id }) => id !== candidate.id)) {
+      expect(submit(other.question)).toBeUndefined();
+    }
+    expect(submit(input.question + ' ')).toBeUndefined();
+    expect(submit('What is the connectivity check response?')).toBeUndefined();
+    jest.spyOn(Date, 'now').mockReturnValue(Date.parse(approved.expiresAt));
+    expect(submit(input.question)).toBeUndefined();
     expect(send).toHaveBeenCalledTimes(1);
   });
 

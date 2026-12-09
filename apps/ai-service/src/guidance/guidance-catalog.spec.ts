@@ -193,7 +193,15 @@ describe('in-app Product Guidance publication', () => {
     ).toStrictEqual(empty);
   });
 
-  it('keeps source-controlled in-app publication separate from external approval', () => {
+  it('publishes the in-app getting-started answer while its external record is pending', () => {
+    expect(buildGuidancePublication(IN_APP_GUIDANCE_RELEASE)).toStrictEqual(expectedV3);
+    const inApp = expectedV3.entries.find(({ id }) => id === 'getting-started')!;
+    const external = PRODUCT_GUIDANCE_CATALOG.entries.find(({ id }) => id === inApp.id)!;
+    expect(external.question).toBe(inApp.question);
+    expect(external.answer).not.toBe(inApp.answer);
+    expect(
+      PRODUCT_GUIDANCE_APPROVALS.find(({ entryId }) => entryId === inApp.id)?.decisions,
+    ).toStrictEqual([{ status: 'pending' }]);
     for (const entry of canonical.entries)
       expect(buildApprovedGuidanceInput(entry.question)).toBeUndefined();
     expect(PRODUCT_GUIDANCE_APPROVALS.map(({ decisions }) => decisions)).toStrictEqual(
