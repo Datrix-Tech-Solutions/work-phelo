@@ -1,4 +1,4 @@
-import { HttpException } from '@nestjs/common';
+import { ConsoleLogger, HttpException } from '@nestjs/common';
 import { RequestUser } from '@work-phelo/types';
 import { randomUUID, createHash, createHmac } from 'crypto';
 import { Request, Response } from 'express';
@@ -17,6 +17,8 @@ import { aiConversationBody } from './ai-conversation-body';
 import { AiAdmissionError } from './ai-rate-admission';
 
 export const AI_CONVERSATION_TIMEOUT_MS = 5000;
+const liveAppendTimeoutMs = 10000;
+const timingLogger = new ConsoleLogger('AiLiveGateway');
 const codes: Record<number, string> = {
   400: 'INVALID_REQUEST',
   401: 'UNAUTHORIZED',
@@ -173,8 +175,27 @@ export async function forwardAiConversation(
   authenticate: (token: string, deadlineAtMs: number) => Promise<RequestUser>,
   admit: (user: RequestUser, method: string) => Promise<void>,
 ): Promise<void> {
-  const requestId = randomUUID(),
-    deadlineAtMs = Date.now() + AI_CONVERSATION_TIMEOUT_MS;
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  const started = performance.now();
+  let deadlineAtMs = startedAt + AI_CONVERSATION_TIMEOUT_MS;
+  const observe = (
+    stage: string,
+    details: { status?: number; remainingMs?: number },
+  ) => {
+    try {
+      timingLogger.log(
+        JSON.stringify({
+          stage,
+          requestId,
+          elapsedMs: Math.round(performance.now() - started),
+          ...details,
+        }),
+      );
+    } catch {
+      // Timing telemetry must never change the response.
+    }
+  };
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('x-request-id', requestId);
   const reject = (status: number) => {
@@ -208,6 +229,22 @@ export async function forwardAiConversation(
     const user = await authenticate(token, deadlineAtMs);
     await admit(user, req.method);
     if (Date.now() >= deadlineAtMs) throw new AiRequestIntegrityError(504);
+    const livePilot = devLivePilotEnabled();
+    const liveAppend =
+      livePilot &&
+      req.method === 'POST' &&
+      req.originalUrl.split('?', 1)[0].endsWith('/messages');
+    if (liveAppend) {
+      // Auth and admission retain their existing deadline. The signed window still
+      // starts at receipt, so time spent on either check reduces the AI budget.
+      deadlineAtMs = startedAt + liveAppendTimeoutMs;
+      observe('gateway_admitted', {
+        remainingMs: Math.max(0, deadlineAtMs - Date.now()),
+      });
+      res.once('finish', () =>
+        observe('gateway_response_finished', { status: res.statusCode }),
+      );
+    }
     const { permissions: permissionList, ...identity } = user;
     const permissions = JSON.stringify(permissionList),
       secret = process.env.JWT_SECRET!;
@@ -222,7 +259,7 @@ export async function forwardAiConversation(
     );
     const descriptor = buildAiForwardingDescriptor({
       demoIntent: demoEnabled(),
-      livePilotIntent: devLivePilotEnabled(),
+      livePilotIntent: livePilot,
       method: req.method,
       externalTarget: req.originalUrl,
       headers: req.headers,
@@ -331,6 +368,7 @@ export async function forwardAiConversation(
                 fail(new AiRequestIntegrityError(504));
                 return;
               }
+              if (liveAppend) observe('persistence_acknowledged', { status });
               if (!res.destroyed) res.status(status).json(value);
               finish();
             } catch {

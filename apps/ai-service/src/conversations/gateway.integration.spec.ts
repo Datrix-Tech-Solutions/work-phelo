@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { afterCapacity } from './capacity-test.fixture';
 import {
+  ConsoleLogger,
   INestApplication,
   ServiceUnavailableException,
   Type,
@@ -13,6 +14,7 @@ import { existsSync, readFileSync } from 'fs';
 import * as http from 'http';
 import { join, resolve } from 'path';
 import { Script } from 'vm';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ModuleKind, ScriptTarget, transpileModule } from 'typescript';
 import cookieParser from 'cookie-parser';
 import { json } from 'express';
@@ -30,7 +32,7 @@ import { RequestNonceStore } from '../persistence/request-nonce.store';
 import { AuthorizedConversationOperations } from '../security/conversation-authorization.service';
 import * as guidance from '../inference/demo-guidance';
 import * as disclosure from '../inference/approved-guidance-input';
-import { DEV_LIVE_HTTP } from '../inference/dev-live-pilot.service';
+import { DEV_LIVE_HTTP, DevLivePilotService } from '../inference/dev-live-pilot.service';
 import { serializeOpenAiResponsesBody } from '../inference/openai-responses.adapter';
 import { INFERENCE_PROVIDER, InferenceProvider } from '../inference/inference-provider';
 
@@ -691,6 +693,21 @@ describe('Real Gateway controller, /me HTTP stub, signer/adapter and real AI HTT
     } finally {
       h.values.AI_CONVERSATION_HTTP_ENABLED = true;
     }
+  });
+  it('keeps non-pilot append proofs on the five-second deadline', async () => {
+    const started = Date.now();
+    await call(
+      h,
+      'POST',
+      external + '/' + id + '/messages',
+      { content: 'fixture' },
+      randomUUID(),
+    ).expect(201);
+    const proof = jwt.decode(String(h.captured.at(-1)?.headers['x-ai-request-integrity']));
+    expect(proof).toMatchObject({ v: 1 });
+    const { deadlineAtMs } = proof as { deadlineAtMs: number };
+    expect(deadlineAtMs - started).toBeGreaterThanOrEqual(5000);
+    expect(deadlineAtMs - started).toBeLessThan(5500);
   });
   it('keeps Auth lookup within the shared five-second AI budget', async () => {
     h.state.authDelay = 6000;
@@ -1554,6 +1571,84 @@ const databaseUrl = process.env.AI_TEST_DATABASE_URL;
   },
 );
 
+describe('DEV live provider deadline inside the authenticated execution window', () => {
+  it.each(['signed deadline', 'pilot policy expiry', 'Product approval expiry'])(
+    'honors the earlier %s without a second submission',
+    async (limiter) => {
+      const candidate = guidance.PRODUCT_GUIDANCE_CATALOG.entries.find(
+        ({ id }) => id === 'getting-started',
+      )!;
+      const { id, question, answer } = candidate;
+      const input = { question, answer };
+      const started = Date.now();
+      const limitMs = 800;
+      const approval = jest.spyOn(disclosure, 'authorizeGuidance').mockReturnValue({
+        input,
+        expiresAtMs: started + (limiter === 'Product approval expiry' ? limitMs : 15000),
+        binding: {
+          catalogVersion: guidance.PRODUCT_GUIDANCE_CATALOG.version,
+          entryId: id,
+          purpose: 'external-product-guidance',
+          contentSha256: 'a'.repeat(64),
+        },
+      });
+      const transport = jest.fn(async (_url: unknown, init?: RequestInit): Promise<Response> => {
+        await delay(2500, undefined, { signal: init?.signal ?? undefined });
+        throw new Error('Offline fixture must be aborted');
+      });
+      const reserve = jest.fn().mockResolvedValue(true);
+      const policy: DevLivePilotPolicy = {
+        revision: 1,
+        validFromMs: started - 1000,
+        expiresAtMs: started + (limiter === 'pilot policy expiry' ? limitMs : 15000),
+        budgetMicros: 2176,
+        principals: [{ tenantId: 'fixture-tenant', userId: 'fixture-user' }],
+        entries: [
+          {
+            entryId: id,
+            envelopeSha256: hash(Buffer.from(serializeOpenAiResponsesBody(input, 128, true))),
+          },
+        ],
+      };
+      const service = new DevLivePilotService(
+        new ConfigService({
+          AI_DEV_LIVE_PILOT_ENABLED: true,
+          AI_DEV_LIVE_PILOT_POLICY: policy,
+          AI_DEV_OPENAI_API_KEY: 'synthetic-fixture-only',
+        }),
+        transport,
+      );
+      try {
+        const result = await service.generate({
+          grant: {} as Parameters<DevLivePilotService['generate']>[0]['grant'],
+          tenantId: 'fixture-tenant',
+          ownerUserId: 'fixture-user',
+          operationId: randomUUID(),
+          question,
+          deadlineAtMs: started + (limiter === 'signed deadline' ? 2000 + limitMs : 10000),
+          recheck: () => undefined,
+          reserve,
+          atSubmission: (_revision, start) => {
+            start();
+            return Promise.resolve();
+          },
+        });
+        expect(result).toMatchObject({
+          status: 'denied',
+          code: 'DEADLINE_EXCEEDED',
+          submissionState: 'UNKNOWN',
+        });
+        expect(transport).toHaveBeenCalledTimes(1);
+        expect(reserve).toHaveBeenCalledTimes(1);
+        expect(transport.mock.calls[0][1]?.signal?.aborted).toBe(true);
+        expect(Date.now() - started).toBeLessThan(1800);
+      } finally {
+        approval.mockRestore();
+      }
+    },
+  );
+});
+
 const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseUrl;
 (livePilotDatabase ? describe : describe.skip)(
   'DEV live pilot through signed Gateway and disposable PostgreSQL',
@@ -1595,20 +1690,21 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       const body = serializeOpenAiResponsesBody(input, 128, true);
       const providerAnswer = 'Sign into your organization’s workspace to view your modules.';
       const verifiedCalls: string[] = [];
-      let failed = false;
+      const observations = jest
+        .spyOn(ConsoleLogger.prototype, 'log')
+        .mockImplementation(() => undefined);
+      let providerDelayMs = 3400;
+      let aborted = 0;
       const send: typeof fetch = async (endpoint, init) => {
         expect(endpoint).toBe('https://api.openai.com/v1/responses');
         expect(init?.redirect).toBe('error');
         expect(init?.body).toBe(body);
         verifiedCalls.push('one attempt');
-        if (failed) {
-          await new Promise<never>((_resolve, reject) => {
-            if (init?.signal?.aborted) reject(new Error('fixture aborted'));
-            else
-              init?.signal?.addEventListener('abort', () => reject(new Error('fixture aborted')), {
-                once: true,
-              });
-          });
+        try {
+          await delay(providerDelayMs, undefined, { signal: init?.signal ?? undefined });
+        } catch (error) {
+          aborted++;
+          throw error;
         }
         return Response.json(
           {
@@ -1643,7 +1739,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
             revision: 1,
             validFromMs: Date.now() - 1000,
             expiresAtMs,
-            budgetMicros: 4352,
+            budgetMicros: 6528,
             principals: [
               { tenantId, userId },
               { tenantId, userId: otherUserId },
@@ -1654,12 +1750,33 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         h = await harness(livePilotDatabase, false, pilotHarness);
         const token = h.token(userId, tenantId);
         const otherTenant = h.token(userId, randomUUID());
+        const capturedBeforeProd = h.captured.length;
+        process.env.DEPLOY_ENV = 'prod';
+        try {
+          await call(
+            h,
+            'POST',
+            external + '/' + id + '/messages',
+            { content: input.question },
+            randomUUID(),
+            token,
+          ).expect(503);
+          expect(h.captured).toHaveLength(capturedBeforeProd);
+        } finally {
+          process.env.DEPLOY_ENV = 'dev';
+        }
         h.values.AI_DEV_LIVE_PILOT_ENABLED = false;
         await call(h, 'POST', external, {}, randomUUID(), token).expect(503);
         h.values.AI_DEV_LIVE_PILOT_ENABLED = true;
         await call(h, 'POST', external, {}, randomUUID(), h.token()).expect(403);
         await call(h, 'POST', external, {}, randomUUID(), otherTenant).expect(403);
+        const creationStarted = Date.now();
         const created = await call(h, 'POST', external, {}, randomUUID(), token).expect(201);
+        const creationProof = jwt.decode(
+          String(h.captured.at(-1)?.headers['x-ai-request-integrity']),
+        ) as { deadlineAtMs: number };
+        expect(creationProof.deadlineAtMs - creationStarted).toBeGreaterThanOrEqual(5000);
+        expect(creationProof.deadlineAtMs - creationStarted).toBeLessThan(5500);
         const conversationId = (created.body as { id: string }).id;
         const target = external + '/' + conversationId;
         await call(
@@ -1682,7 +1799,25 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         const turnKey = randomUUID();
         const append = () =>
           call(h!, 'POST', target + '/messages', { content: input.question }, turnKey, token);
+        const appendStarted = Date.now();
         const first = await append().expect(201);
+        const proof = jwt.decode(String(h.captured.at(-1)?.headers['x-ai-request-integrity'])) as {
+          v: number;
+          livePilotIntent?: boolean;
+          deadlineAtMs: number;
+        };
+        expect(proof).toMatchObject({ v: 2, livePilotIntent: true });
+        expect(proof.deadlineAtMs - appendStarted).toBeGreaterThanOrEqual(10000);
+        expect(proof.deadlineAtMs - appendStarted).toBeLessThan(10500);
+        const persisted = await db.aiConversationMessage.findMany({ where: { conversationId } });
+        expect(persisted).toHaveLength(2);
+        expect(JSON.stringify(persisted)).not.toContain(providerAnswer);
+        expect(
+          persisted.every(
+            ({ ciphertext, nonce, authenticationTag }) =>
+              ciphertext.length > 0 && nonce.length === 12 && authenticationTag.length === 16,
+          ),
+        ).toBe(true);
         await append().expect(201, first.body);
         const detail = await call(h, 'GET', target, undefined, undefined, token).expect(200);
         expect(detail.body).toMatchObject({
@@ -1752,7 +1887,44 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         ]);
         expect(verifiedCalls).toHaveLength(1);
 
-        failed = true;
+        providerDelayMs = 6200;
+        h.state.authDelay = 250;
+        await call(
+          h,
+          'POST',
+          target + '/messages',
+          { content: input.question },
+          randomUUID(),
+          token,
+        ).expect(201);
+        h.state.authDelay = 0;
+        const afterSlow = await call(h, 'GET', target, undefined, undefined, token).expect(200);
+        const saved = await db.aiConversationMessage.findMany({ where: { conversationId } });
+        expect(saved).toHaveLength(4);
+        expect(JSON.stringify(saved)).not.toContain(providerAnswer);
+        expect(await db.aiDevPilotAttempt.count({ where: { completedAt: { not: null } } })).toBe(2);
+        const timing = observations.mock.calls
+          .map(([message]) => message as unknown)
+          .filter(
+            (message): message is string =>
+              typeof message === 'string' && message.startsWith('{"stage":'),
+          );
+        for (const stage of [
+          'gateway_admitted',
+          'ai_claim_committed',
+          'provider_submission_started',
+          'provider_headers_received',
+          'provider_attempt_finished',
+          'persistence_acknowledged',
+          'gateway_response_finished',
+        ]) {
+          expect(timing.some((line) => line.includes('"stage":"' + stage + '"'))).toBe(true);
+        }
+        expect(timing.join('\n')).not.toContain(input.question);
+        expect(timing.join('\n')).not.toContain('synthetic-fixture-only');
+        expect(timing.join('\n')).not.toContain(providerAnswer);
+
+        providerDelayMs = 7600;
         const uncertainKey = randomUUID();
         const uncertain = () =>
           call(h!, 'POST', target + '/messages', { content: input.question }, uncertainKey, token);
@@ -1766,21 +1938,31 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           randomUUID(),
           token,
         ).expect(429);
-        expect(verifiedCalls).toHaveLength(2);
-        expect(await db.aiDevPilotAttempt.count({ where: { completedAt: null } })).toBe(1);
-        await call(h, 'GET', target, undefined, undefined, token).expect(200, detail.body);
+        expect(verifiedCalls).toHaveLength(3);
+        expect(aborted).toBe(1);
+        expect(
+          await db.aiDevPilotAttempt.findFirst({ where: { completedAt: null } }),
+        ).toMatchObject({
+          costMicros: 2176,
+          inputTokens: null,
+          outputTokens: null,
+          providerRequestId: null,
+          providerResponseId: null,
+        });
+        expect(await db.aiDevPilotAttempt.count()).toBe(3);
+        await call(h, 'GET', target, undefined, undefined, token).expect(200, afterSlow.body);
 
         await h.dispose();
         h = undefined;
-        failed = false;
         h = await harness(livePilotDatabase, false, pilotHarness);
         await uncertain().expect(503);
-        expect(verifiedCalls).toHaveLength(2);
+        expect(verifiedCalls).toHaveLength(3);
       } finally {
+        observations.mockRestore();
         approved.mockRestore();
         await h?.dispose();
         await db.$disconnect();
       }
-    }, 25_000);
+    }, 35_000);
   },
 );
