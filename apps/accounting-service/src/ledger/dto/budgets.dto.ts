@@ -4,13 +4,16 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsEnum,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
   IsUUID,
   Length,
   Matches,
+  Max,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -76,6 +79,16 @@ export class CreateBudgetDto {
   @IsEnum(BudgetScope)
   scope!: BudgetScope;
 
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'When true, a draft for the next period is created (same lines and amounts) shortly before ' +
+      'this one ends. Applies to every period of the budget series.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  repeats?: boolean;
+
   @ApiProperty({ type: [BudgetLineDto] })
   @IsArray()
   @ArrayMinSize(1)
@@ -87,6 +100,22 @@ export class CreateBudgetDto {
 
 /** Any subset of the create fields; `lines`, when sent, replaces the budget's lines entirely. */
 export class UpdateBudgetDto extends PartialType(CreateBudgetDto) {}
+
+export class QueryBudgetComparisonDto {
+  @ApiPropertyOptional({
+    default: 6,
+    minimum: 1,
+    maximum: 12,
+    description:
+      'How many periods to compare, ending at the requested budget and going back through its series.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  periods?: number;
+}
 
 export class QueryBudgetsDto {
   @ApiPropertyOptional({ enum: BudgetStatus })

@@ -7,6 +7,7 @@ import { CurrencyInput } from '@/components/atoms/CurrencyInput';
 import { DatePicker } from '@/components/atoms/DatePicker';
 import { Icons } from '@/components/atoms/icons';
 import { SearchSelect, SearchSelectOption } from '@/components/atoms/SearchSelect';
+import { Toggle } from '@/components/atoms/Toggle';
 import { SegmentedToggle } from '@/components/atoms/SegmentedToggle';
 import { SidePanel } from '@/components/organisms/shared/SidePanel';
 import {
@@ -77,6 +78,7 @@ export function BudgetPanel({ isOpen, budget, onClose }: BudgetPanelProps) {
   const [period, setPeriod] = useState<BudgetPeriod>('MONTHLY');
   const [startDate, setStartDate] = useState(today);
   const [scope, setScope] = useState<BudgetScope>('BOTH');
+  const [repeats, setRepeats] = useState(false);
   const [rows, setRows] = useState<LineRow[]>([]);
   const createBudget = useCreateBudget();
   const updateBudget = useUpdateBudget();
@@ -91,6 +93,7 @@ export function BudgetPanel({ isOpen, budget, onClose }: BudgetPanelProps) {
     setPeriod('MONTHLY');
     setStartDate(today());
     setScope('BOTH');
+    setRepeats(false);
     setRows([]);
   };
 
@@ -107,6 +110,7 @@ export function BudgetPanel({ isOpen, budget, onClose }: BudgetPanelProps) {
       setPeriod(budget.period);
       setStartDate(budget.startDate);
       setScope(budget.scope);
+      setRepeats(budget.repeats);
       setRows(
         budget.lines.map((l) => ({
           // Account + cost centre is unique per budget, so it doubles as a stable key here.
@@ -240,6 +244,7 @@ export function BudgetPanel({ isOpen, budget, onClose }: BudgetPanelProps) {
       period,
       startDate,
       scope,
+      repeats,
       lines: lineRows.map((r) => ({
         accountId: r.accountId,
         costCentreId: r.costCentreId || null,
@@ -293,6 +298,16 @@ export function BudgetPanel({ isOpen, budget, onClose }: BudgetPanelProps) {
         </div>
 
         <DatePicker label="Start Time" value={startDate} onChange={setStartDate} />
+
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col">
+            <span className="text-sm font-bold text-gray-900">Repeats every period</span>
+            <span className="text-xs text-gray-500">
+              A draft for the next period is created with the same lines.
+            </span>
+          </div>
+          <Toggle enabled={repeats} onChange={setRepeats} />
+        </div>
 
         <div className="flex flex-col gap-(--field-label-gap,0.125rem)">
           <label className="text-sm font-bold text-gray-900">Budget Scope</label>

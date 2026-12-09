@@ -25,6 +25,7 @@ import {
   type CashFlowExport,
 } from '@/lib/accounting/cashFlowExport';
 import { formatDate, toCents } from '@/lib/accounting/profitAndLoss';
+import { cashFlowExport } from '@/lib/accounting/reportPayloads';
 import { extractError } from '@/lib/extractError';
 import { cardClass, cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth.store';
@@ -118,16 +119,14 @@ export function CashFlowStatementView() {
 
   const buildExport = (): CashFlowExport | null => {
     if (!applied || !data) return null;
-    return {
+    return cashFlowExport({
+      report: data,
       companyName: tenant?.name ?? '',
       currency,
-      metaLines: [
-        `${applied.periodLabel ? `${applied.periodLabel} · ` : ''}For the period ${formatDate(applied.fromDate)} to ${formatDate(applied.toDate)}`,
-        `${currency ? `Amounts in ${currency} · ` : ''}Posted entries only · Indirect method`,
-      ],
-      report: data,
-      filename: `cash-flow-statement_${applied.fromDate}_${applied.toDate}`,
-    };
+      fromDate: applied.fromDate,
+      toDate: applied.toDate,
+      periodLabel: applied.periodLabel,
+    });
   };
 
   const downloadCsv = () => {

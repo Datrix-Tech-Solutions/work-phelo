@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { Repeat } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { useLoadingRouter as useRouter } from '@/hooks/useLoadingRouter';
 import { Button } from '@/components/atoms/Button';
@@ -31,10 +32,16 @@ const PERIOD_CHIP_COLOR: Record<BudgetPeriod, TypeChipColor> = {
   YEARLY: 'teal',
 };
 
-const STATUS_OPTIONS = (Object.keys(BUDGET_STATUS_LABELS) as BudgetStatus[]).map((s) => ({
-  value: s,
-  label: BUDGET_STATUS_LABELS[s],
-}));
+/** Default view: everything still in play. Closed budgets are one filter choice away. */
+const OPEN = 'OPEN';
+
+const STATUS_OPTIONS = [
+  { value: OPEN, label: 'Open budgets' },
+  ...(Object.keys(BUDGET_STATUS_LABELS) as BudgetStatus[]).map((s) => ({
+    value: s,
+    label: BUDGET_STATUS_LABELS[s],
+  })),
+];
 
 function fmtAmount(amount: number, currency: string) {
   return `${currency ? `${currency} ` : ''}${amount.toLocaleString(undefined, {
@@ -48,7 +55,14 @@ const COLUMNS: Column<Budget>[] = [
     key: 'name',
     label: 'Budget Name',
     width: 'minmax(160px, 1fr)',
-    render: (row) => <span className="font-medium text-gray-900">{row.name}</span>,
+    render: (row) => (
+      <span className="inline-flex items-center gap-1.5 font-medium text-gray-900">
+        {row.name}
+        {row.repeats && (
+          <Repeat className="h-3.5 w-3.5 text-gray-400" aria-label="Repeats every period" />
+        )}
+      </span>
+    ),
   },
   {
     key: 'period',
@@ -119,7 +133,7 @@ export function BudgetForecastTable() {
   const router = useRouter();
   const { tenantSlug } = useParams<{ tenantSlug: string }>();
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(OPEN);
   const [page, setPage] = useState(1);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Budget | null>(null);
@@ -153,7 +167,10 @@ export function BudgetForecastTable() {
 
   const filtered = useMemo(() => {
     let rows = budgets;
-    if (statusFilter) rows = rows.filter((r) => r.status === statusFilter);
+    rows =
+      statusFilter === OPEN
+        ? rows.filter((r) => r.status !== 'CLOSED')
+        : rows.filter((r) => r.status === statusFilter);
     if (search) {
       const q = search.toLowerCase();
       rows = rows.filter((r) => r.name.toLowerCase().includes(q));
@@ -180,8 +197,7 @@ export function BudgetForecastTable() {
           <SearchSelect
             size="sm"
             placeholder="Status"
-            showAllOption
-            allLabel="All statuses"
+            clearable={false}
             options={STATUS_OPTIONS}
             value={statusFilter}
             onChange={(v) => {
@@ -239,7 +255,9 @@ export function BudgetForecastTable() {
         isOpen={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
         title="Delete Budget"
-        description={`Are you sure you want to delete "${deleteTarget?.name}"? This cannot be undone.`}
+        description={`Are you sure you want to delete "${deleteTarget?.name}"? This cannot be undone.${
+          deleteTarget?.repeats ? ' This also stops the budget repeating.' : ''
+        }`}
         footer={
           <div className="flex justify-end gap-3">
             <Button variant="outline" onClick={() => setDeleteTarget(null)}>

@@ -211,8 +211,8 @@ export function EditTaskModal({
         {/* Objective */}
         {objectiveOptions.length > 0 && (
           <SearchSelect
-            label="Objective"
-            placeholder="No objective (directly under the project)"
+            label="Objective/KPI"
+            placeholder="No objective/KPI (directly under the project)"
             options={objectiveOptions}
             value={objectiveId}
             onChange={setObjectiveId}

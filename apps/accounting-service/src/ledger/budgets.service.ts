@@ -1,7 +1,9 @@
+import { randomUUID } from 'crypto';
 import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { RequestUser } from '@work-phelo/types';
@@ -60,15 +62,40 @@ const ACTUAL_JOURNAL_STATUSES = [JournalStatus.POSTED, JournalStatus.REVERSED];
 
 const zero = new Prisma.Decimal(0);
 
+/** A repeating budget's next draft appears this many days before the new period starts. */
+const ROLLOVER_LEAD_DAYS = 7;
+/** Most periods one rollover run will create for a single series (catch-up after downtime). */
+const ROLLOVER_MAX_PER_SERIES = 12;
+/** Most periods the history endpoint returns. */
+const HISTORY_LIMIT = 24;
+/** Periods the comparison covers when the caller does not say. */
+const COMPARISON_DEFAULT_PERIODS = 6;
+
+const DAY_MS = 86_400_000;
+
+export interface BudgetRolloverResult {
+  created: number;
+  failed: number;
+}
+
 @Injectable()
 export class BudgetsService {
+  private readonly logger = new Logger(BudgetsService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(tenantId: string, query: QueryBudgetsDto) {
+  /**
+   * One row per budget: a repeating budget shows only its current period (the latest that has
+   * started), the rest are in its history. The status filter applies to that row.
+   */
+  async list(
+    tenantId: string,
+    query: QueryBudgetsDto,
+    today: Date = new Date(),
+  ) {
     const budgets = await this.prisma.budget.findMany({
       where: {
         tenantId,
-        ...(query.status ? { status: query.status } : {}),
         ...(query.search
           ? { name: { contains: query.search, mode: 'insensitive' } }
           : {}),
@@ -76,12 +103,188 @@ export class BudgetsService {
       include: budgetInclude,
       orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }],
     });
-    return budgets.map((budget) => this.toBudget(budget));
+    return this.currentPeriods(budgets, today)
+      .filter((budget) => !query.status || budget.status === query.status)
+      .map((budget) => this.toBudget(budget));
+  }
+
+  /** Collapses each series to its current period; one-off budgets pass through. */
+  private currentPeriods(budgets: BudgetWithLines[], today: Date) {
+    const result: BudgetWithLines[] = [];
+    const series = new Map<string, BudgetWithLines[]>();
+    for (const budget of budgets) {
+      if (!budget.seriesId) {
+        result.push(budget);
+        continue;
+      }
+      series.set(budget.seriesId, [
+        ...(series.get(budget.seriesId) ?? []),
+        budget,
+      ]);
+    }
+    for (const periods of series.values()) {
+      const byStart = [...periods].sort(
+        (a, b) => b.startDate.getTime() - a.startDate.getTime(),
+      );
+      result.push(
+        byStart.find((p) => p.startDate.getTime() <= today.getTime()) ??
+          byStart[byStart.length - 1],
+      );
+    }
+    return result.sort(
+      (a, b) =>
+        b.startDate.getTime() - a.startDate.getTime() ||
+        b.createdAt.getTime() - a.createdAt.getTime(),
+    );
   }
 
   async get(tenantId: string, budgetId: string) {
     const budget = await this.getOrThrow(tenantId, budgetId);
-    return this.toDetail(budget, await this.actuals(tenantId, budget));
+    const previous = budget.seriesId
+      ? await this.prisma.budget.findFirst({
+          where: {
+            tenantId,
+            seriesId: budget.seriesId,
+            startDate: { lt: budget.startDate },
+          },
+          orderBy: { startDate: 'desc' },
+        })
+      : null;
+    // The previous period's window read for *this* budget's lines, so a line added since still
+    // has something to compare with.
+    const previousActuals = previous
+      ? await this.actuals(tenantId, {
+          ...budget,
+          startDate: previous.startDate,
+          endDate: previous.endDate,
+        })
+      : null;
+    return this.toDetail(
+      budget,
+      await this.actuals(tenantId, budget),
+      previousActuals,
+    );
+  }
+
+  /**
+   * The budget's last `periods` periods (oldest first, ending at this one) side by side: one row
+   * per account / cost centre that any of them budgeted, with a budgeted and actual cell per
+   * period. A period that did not budget the line has null cells.
+   */
+  async comparison(
+    tenantId: string,
+    budgetId: string,
+    periods: number = COMPARISON_DEFAULT_PERIODS,
+  ) {
+    const budget = await this.getOrThrow(tenantId, budgetId);
+    const found = budget.seriesId
+      ? await this.prisma.budget.findMany({
+          where: {
+            tenantId,
+            seriesId: budget.seriesId,
+            startDate: { lte: budget.startDate },
+          },
+          include: budgetInclude,
+          orderBy: { startDate: 'desc' },
+          take: periods,
+        })
+      : [budget];
+    const ordered = [...found].reverse();
+    const actuals = await Promise.all(
+      ordered.map((period) => this.actuals(tenantId, period)),
+    );
+
+    type Cell = { budgeted: number; actual: number | null } | null;
+    const rows = new Map<
+      string,
+      {
+        accountId: string;
+        accountCode: string;
+        accountName: string;
+        category: GLAccountCategory;
+        costCentreId: string | null;
+        costCentreCode: string | null;
+        costCentreName: string | null;
+        cells: Cell[];
+      }
+    >();
+    ordered.forEach((period, index) => {
+      for (const line of period.lines) {
+        const key = this.lineKey(line);
+        const row = rows.get(key) ?? {
+          accountId: line.glAccountId,
+          accountCode: line.glAccount.code,
+          accountName: line.glAccount.name,
+          category: line.glAccount.category,
+          costCentreId: line.costCentreId,
+          costCentreCode: line.costCentre?.code ?? null,
+          costCentreName: line.costCentre?.name ?? null,
+          cells: ordered.map((): Cell => null),
+        };
+        row.cells[index] = {
+          budgeted: line.amount.toNumber(),
+          actual: actuals[index].get(key) ?? null,
+        };
+        rows.set(key, row);
+      }
+    });
+
+    return {
+      currency: budget.currency,
+      scope: budget.scope,
+      periods: ordered.map((period) => ({
+        id: period.id,
+        startDate: toDateOnly(period.startDate),
+        endDate: toDateOnly(period.endDate),
+        status: period.status,
+      })),
+      rows: [...rows.values()].sort(
+        (a, b) =>
+          a.accountCode.localeCompare(b.accountCode) ||
+          (a.costCentreCode ?? '').localeCompare(b.costCentreCode ?? ''),
+      ),
+    };
+  }
+
+  /** Every period of the budget's series (just itself for a one-off budget), newest first. */
+  async history(tenantId: string, budgetId: string) {
+    const budget = await this.getOrThrow(tenantId, budgetId);
+    const periods = budget.seriesId
+      ? await this.prisma.budget.findMany({
+          where: { tenantId, seriesId: budget.seriesId },
+          include: budgetInclude,
+          orderBy: { startDate: 'desc' },
+          take: HISTORY_LIMIT,
+        })
+      : [budget];
+    return Promise.all(
+      periods.map(async (period) => {
+        const actuals = await this.actuals(tenantId, period);
+        let incomeActual = zero;
+        let expenseActual = zero;
+        for (const line of period.lines) {
+          const actual = new Prisma.Decimal(
+            actuals.get(this.lineKey(line)) ?? 0,
+          );
+          if (line.glAccount.category === GLAccountCategory.REVENUE) {
+            incomeActual = incomeActual.plus(actual);
+          } else {
+            expenseActual = expenseActual.plus(actual);
+          }
+        }
+        const summary = this.toBudget(period);
+        return {
+          id: period.id,
+          startDate: summary.startDate,
+          endDate: summary.endDate,
+          status: period.status,
+          incomeBudgeted: summary.incomeBudgeted,
+          incomeActual: incomeActual.toDecimalPlaces(2).toNumber(),
+          expenseBudgeted: summary.expenseBudgeted,
+          expenseActual: expenseActual.toDecimalPlaces(2).toNumber(),
+        };
+      }),
+    );
   }
 
   async create(user: RequestUser, dto: CreateBudgetDto) {
@@ -99,8 +302,10 @@ export class BudgetsService {
     await this.validateLines(user.tenantId, dto.scope, lines);
 
     const budgetId = await this.prisma.$transaction(async (tx) => {
+      const id = randomUUID();
       const budget = await tx.budget.create({
         data: {
+          id,
           tenantId: user.tenantId,
           name: dto.name,
           period: dto.period,
@@ -108,6 +313,8 @@ export class BudgetsService {
           startDate,
           endDate: budgetEndDate(dto.period, startDate),
           currency: config.baseCurrency,
+          repeats: dto.repeats ?? false,
+          seriesId: dto.repeats ? id : null,
           createdByUserId: user.id,
           updatedByUserId: user.id,
         },
@@ -136,6 +343,20 @@ export class BudgetsService {
     const startDate = dto.startDate
       ? this.parseStart(dto.startDate)
       : existing.startDate;
+    if (
+      existing.seriesId &&
+      (period !== existing.period ||
+        startDate.getTime() !== existing.startDate.getTime())
+    ) {
+      const periods = await this.prisma.budget.count({
+        where: { tenantId: user.tenantId, seriesId: existing.seriesId },
+      });
+      if (periods > 1) {
+        throw new ConflictException(
+          'The period and start date cannot change once a repeating budget has more than one period',
+        );
+      }
+    }
     const lines = dto.lines
       ? this.normalizeLines(dto.lines)
       : existing.lines.map((line) => ({
@@ -163,8 +384,21 @@ export class BudgetsService {
           startDate,
           endDate: budgetEndDate(period, startDate),
           updatedByUserId: user.id,
+          ...(dto.repeats !== undefined
+            ? {
+                repeats: dto.repeats,
+                seriesId: existing.seriesId ?? (dto.repeats ? budgetId : null),
+              }
+            : {}),
         },
       });
+      // The switch is shared by the whole series.
+      if (dto.repeats !== undefined && existing.seriesId) {
+        await tx.budget.updateMany({
+          where: { tenantId: user.tenantId, seriesId: existing.seriesId },
+          data: { repeats: dto.repeats },
+        });
+      }
       if (dto.lines) {
         await tx.budgetLine.deleteMany({
           where: { tenantId: user.tenantId, budgetId },
@@ -208,12 +442,127 @@ export class BudgetsService {
     if (budget.status !== BudgetStatus.DRAFT) {
       throw new ConflictException('Only a draft budget can be deleted');
     }
-    await this.prisma.budget.delete({
-      where: { id_tenantId: { id: budgetId, tenantId: user.tenantId } },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.budget.delete({
+        where: { id_tenantId: { id: budgetId, tenantId: user.tenantId } },
+      });
+      // Removing the newest period of a repeating budget means "stop here" — otherwise the next
+      // rollover run would simply create it again.
+      if (budget.seriesId && budget.repeats) {
+        const later = await tx.budget.findFirst({
+          where: {
+            tenantId: user.tenantId,
+            seriesId: budget.seriesId,
+            startDate: { gt: budget.startDate },
+          },
+        });
+        if (!later) {
+          await tx.budget.updateMany({
+            where: { tenantId: user.tenantId, seriesId: budget.seriesId },
+            data: { repeats: false },
+          });
+        }
+      }
     });
     await this.recordAudit(user, 'BUDGET_DELETED', budgetId, {
       name: budget.name,
     });
+  }
+
+  /**
+   * Creates the next draft for every repeating series whose new period starts within
+   * ROLLOVER_LEAD_DAYS — same name, scope and lines as the latest period. Catches up on periods
+   * missed while the service was down. A failing series is logged and skipped so it never blocks
+   * the others, and the unique (series, start date) rule makes overlapping runs harmless.
+   */
+  async rolloverDue(today: Date = new Date()): Promise<BudgetRolloverResult> {
+    const result: BudgetRolloverResult = { created: 0, failed: 0 };
+    const latestPeriods = await this.prisma.budget.findMany({
+      where: { repeats: true, seriesId: { not: null } },
+      orderBy: { startDate: 'desc' },
+      distinct: ['tenantId', 'seriesId'],
+      include: budgetInclude,
+    });
+    for (const latest of latestPeriods) {
+      try {
+        result.created += await this.rolloverSeries(latest, today);
+      } catch (error) {
+        result.failed += 1;
+        this.logger.error(
+          `Budget rollover failed for series ${latest.seriesId}`,
+          error,
+        );
+      }
+    }
+    return result;
+  }
+
+  private async rolloverSeries(latest: BudgetWithLines, today: Date) {
+    const config = await this.prisma.accountingTenantConfig.findUnique({
+      where: { tenantId: latest.tenantId },
+    });
+    if (!config || !latest.seriesId) return 0;
+
+    const horizon = today.getTime() + ROLLOVER_LEAD_DAYS * DAY_MS;
+    let endDate = latest.endDate;
+    let created = 0;
+    while (created < ROLLOVER_MAX_PER_SERIES) {
+      const startDate = dayAfter(endDate);
+      if (startDate.getTime() > horizon) break;
+      const nextEnd = budgetEndDate(latest.period, startDate);
+      try {
+        const nextId = await this.prisma.$transaction(async (tx) => {
+          const next = await tx.budget.create({
+            data: {
+              tenantId: latest.tenantId,
+              name: latest.name,
+              period: latest.period,
+              scope: latest.scope,
+              startDate,
+              endDate: nextEnd,
+              currency: config.baseCurrency,
+              repeats: true,
+              seriesId: latest.seriesId,
+              createdByUserId: latest.createdByUserId,
+              updatedByUserId: latest.updatedByUserId,
+            },
+          });
+          await tx.budgetLine.createMany({
+            data: latest.lines.map((line) => ({
+              tenantId: latest.tenantId,
+              budgetId: next.id,
+              glAccountId: line.glAccountId,
+              costCentreId: line.costCentreId,
+              amount: line.amount,
+            })),
+          });
+          return next.id;
+        });
+        await this.recordAuditAs(
+          latest.tenantId,
+          latest.createdByUserId,
+          'BUDGET_AUTO_CREATED',
+          nextId,
+          {
+            systemGenerated: true,
+            seriesId: latest.seriesId,
+            startDate: toDateOnly(startDate),
+          },
+        );
+      } catch (error) {
+        // Another run (or a replica) already created this period — nothing left to do here.
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          break;
+        }
+        throw error;
+      }
+      endDate = nextEnd;
+      created += 1;
+    }
+    return created;
   }
 
   private async transition(
@@ -463,6 +812,8 @@ export class BudgetsService {
       expenseBudgeted: expense.toNumber(),
       netAmount: income.minus(expense).toNumber(),
       status: budget.status,
+      repeats: budget.repeats,
+      seriesId: budget.seriesId ?? null,
       createdAt: budget.createdAt,
       updatedAt: budget.updatedAt,
     };
@@ -471,6 +822,7 @@ export class BudgetsService {
   private toDetail(
     budget: BudgetWithLines,
     actuals: Map<string, number | null>,
+    previousActuals: Map<string, number | null> | null = null,
   ) {
     const lines = [...budget.lines]
       .sort(
@@ -488,6 +840,7 @@ export class BudgetsService {
         costCentreName: line.costCentre?.name ?? null,
         budgeted: line.amount.toNumber(),
         actual: actuals.get(this.lineKey(line)) ?? null,
+        previousActual: previousActuals?.get(this.lineKey(line)) ?? null,
       }));
     return { ...this.toBudget(budget), lines };
   }
@@ -498,10 +851,26 @@ export class BudgetsService {
     entityId: string,
     changedFields: unknown,
   ) {
+    await this.recordAuditAs(
+      user.tenantId,
+      user.id,
+      action,
+      entityId,
+      changedFields,
+    );
+  }
+
+  private async recordAuditAs(
+    tenantId: string,
+    actorUserId: string,
+    action: string,
+    entityId: string,
+    changedFields: unknown,
+  ) {
     await this.prisma.accountingAuditLog.create({
       data: {
-        tenantId: user.tenantId,
-        actorUserId: user.id,
+        tenantId,
+        actorUserId,
         action,
         entityType: 'Budget',
         entityId,

@@ -13,36 +13,22 @@ import { useAgingReport, useTenant } from '@/hooks';
 import { buildAgingBlocks } from '@/lib/accounting/aging';
 import { exportAgingCsv, exportAgingPdf, type AgingExport } from '@/lib/accounting/agingExport';
 import { formatDate } from '@/lib/accounting/profitAndLoss';
+import {
+  AGING_COPY,
+  agingExport,
+  agingScope,
+  type AgingSide,
+} from '@/lib/accounting/reportPayloads';
 import { extractError } from '@/lib/extractError';
 import { useReportLetterhead } from '@/hooks/accounting/useReportLetterhead';
 import { useToast } from '@/hooks/useToast';
 import { cardClass } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth.store';
 
-type Side = 'receivables' | 'payables';
-
-const COPY: Record<
-  Side,
-  { title: string; partyLabel: string; documents: string; filePrefix: string }
-> = {
-  receivables: {
-    title: 'Aged Receivables',
-    partyLabel: 'Customer',
-    documents: 'invoices',
-    filePrefix: 'aged-receivables',
-  },
-  payables: {
-    title: 'Aged Payables',
-    partyLabel: 'Vendor',
-    documents: 'bills',
-    filePrefix: 'aged-payables',
-  },
-};
-
 type AppliedFilters = { asOfDate: string; periodLabel: string | null };
 
-export function AgingReportView({ side }: { side: Side }) {
-  const copy = COPY[side];
+export function AgingReportView({ side }: { side: AgingSide }) {
+  const copy = AGING_COPY[side];
   const period = useReportPeriod({ asAt: true });
   const [pdfBusy, setPdfBusy] = useState(false);
   const loadLetterhead = useReportLetterhead();
@@ -83,19 +69,19 @@ export function AgingReportView({ side }: { side: Side }) {
   const asAtText = applied
     ? `${applied.periodLabel ? `${applied.periodLabel} · ` : ''}As at ${formatDate(applied.asOfDate)}`
     : '';
-  const scopeText = `Aged by due date · Amounts in each document's own currency · Posted ${copy.documents} only`;
+  const scopeText = agingScope(side);
   const searchText = search.trim() ? `${copy.partyLabel} matching "${search.trim()}"` : null;
 
   const buildExport = (): AgingExport | null => {
     if (!applied || !data) return null;
-    return {
-      title: copy.title,
-      companyName: tenant?.name ?? '',
-      metaLines: [asAtText, scopeText, ...(searchText ? [searchText] : [])],
-      partyLabel: copy.partyLabel,
+    return agingExport({
+      side,
       blocks,
-      filename: `${copy.filePrefix}_${applied.asOfDate}`,
-    };
+      companyName: tenant?.name ?? '',
+      asOfDate: applied.asOfDate,
+      periodLabel: applied.periodLabel,
+      search,
+    });
   };
 
   const downloadCsv = () => {

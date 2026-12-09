@@ -23,10 +23,9 @@ import {
   COMPARE_LABELS,
   comparativeRange,
   formatDate,
-  mergeSection,
-  toCents,
   type CompareMode,
 } from '@/lib/accounting/profitAndLoss';
+import { profitAndLossExport, profitAndLossFigures } from '@/lib/accounting/reportPayloads';
 import {
   exportStatementCsv,
   exportStatementPdf,
@@ -123,22 +122,8 @@ export function ProfitAndLossView() {
   const data = report.data;
   const comparativeData = comparativeReport.data;
   const compare = applied?.comparative != null;
-  const revenue = data ? mergeSection(data, comparativeData, 'REVENUE', showZero) : [];
-  const expenses = data ? mergeSection(data, comparativeData, 'EXPENSE', showZero) : [];
-  const totals = {
-    revenue: {
-      current: toCents(data?.totalRevenue ?? '0'),
-      previous: toCents(comparativeData?.totalRevenue ?? '0'),
-    },
-    expenses: {
-      current: toCents(data?.totalExpenses ?? '0'),
-      previous: toCents(comparativeData?.totalExpenses ?? '0'),
-    },
-    net: {
-      current: toCents(data?.netProfitOrLoss ?? '0'),
-      previous: toCents(comparativeData?.netProfitOrLoss ?? '0'),
-    },
-  };
+  const figures = profitAndLossFigures(data, comparativeData, showZero);
+  const { revenue, expenses, totals } = figures;
   const isFetching = report.isFetching || comparativeReport.isFetching;
   const loadError = report.error ?? comparativeReport.error;
   const isLoading = report.isLoading || (compare && comparativeReport.isLoading) || !data;
@@ -148,45 +133,18 @@ export function ProfitAndLossView() {
 
   const buildExport = (): StatementExport | null => {
     if (!applied || !data) return null;
-    const dates = `${formatDate(applied.fromDate)} to ${formatDate(applied.toDate)}`;
-    return {
-      title: 'Profit & Loss Statement',
+    return profitAndLossExport({
+      figures,
       companyName: tenant?.name ?? '',
       currency,
-      metaLines: [
-        `For the period ${applied.periodLabel ? `${applied.periodLabel} (${dates})` : dates}`,
-        ...(applied.comparative
-          ? [
-              `Compared with ${formatDate(applied.comparative.fromDate)} to ${formatDate(applied.comparative.toDate)} (${COMPARE_LABELS[applied.compare]})`,
-            ]
-          : []),
-        `${applied.costCentreLabel} · ${currency ? `Amounts in ${currency} · ` : ''}Posted entries only`,
-      ],
-      columnLabels: COLUMN_LABELS,
-      sections: [
-        {
-          title: 'Revenue',
-          classifications: revenue,
-          totalLabel: 'Total Revenue',
-          totals: totals.revenue,
-        },
-        {
-          title: 'Expenses',
-          classifications: expenses,
-          totalLabel: 'Total Expenses',
-          totals: totals.expenses,
-        },
-      ],
-      closing: [
-        {
-          label: totals.net.current < 0 ? 'Net Loss' : 'Net Profit',
-          figures: totals.net,
-          tone: totals.net.current < 0 ? 'negative' : 'positive',
-        },
-      ],
-      compare,
-      filename: `profit-and-loss_${applied.fromDate}_to_${applied.toDate}`,
-    };
+      fromDate: applied.fromDate,
+      toDate: applied.toDate,
+      periodLabel: applied.periodLabel,
+      costCentreLabel: applied.costCentreLabel,
+      comparative: applied.comparative
+        ? { ...applied.comparative, label: COMPARE_LABELS[applied.compare] }
+        : null,
+    });
   };
 
   const downloadCsv = () => {

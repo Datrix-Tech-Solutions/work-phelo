@@ -112,7 +112,7 @@ export function TaskDetailsPanel({
                 {assignees.length > 0 ? assignees.map((a) => a.name).join(', ') : '—'}
               </span>
             </Field>
-            <Field label="Objective">
+            <Field label="Objective/KPI">
               {onObjectiveChange && objectiveOptions.length > 1 ? (
                 <TypeChipSelect
                   value={objectiveId ?? ''}
