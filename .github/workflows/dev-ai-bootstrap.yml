@@ -34,16 +34,16 @@ jobs:
           DEV_SSH_KEY: ${{ secrets.DEV_SSH_KEY }}
         run: |
           set -euo pipefail
-          [[ "$DEV_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
-          [[ "$DEV_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]
-          [[ "$DEV_HOST_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]]
-          [[ "$DEV_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]
-          [[ -n "$DEV_SSH_KEY" ]]
+          [[ "$DEV_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || exit 1
+          [[ "$DEV_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || exit 1
+          [[ "$DEV_HOST_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]] || exit 1
+          [[ "$DEV_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || exit 1
+          [[ -n "$DEV_SSH_KEY" ]] || exit 1
           umask 077
           directory="$(mktemp -d "$RUNNER_TEMP/dev-ai-inventory.XXXXXX")"
           trap 'rm -f "$directory/identity" "$directory/known_hosts"; rmdir "$directory"' EXIT
           fingerprint="$(printf '%s\n' "$DEV_HOST_KEY" | ssh-keygen -lf - | awk '{print $2}')"
-          [[ "$fingerprint" == "$DEV_HOST_FINGERPRINT" ]]
+          [[ "$fingerprint" == "$DEV_HOST_FINGERPRINT" ]] || exit 1
           printf '%s\n' "$DEV_SSH_KEY" > "$directory/identity"
           printf '%s %s\n' "$DEV_HOST" "$DEV_HOST_KEY" > "$directory/known_hosts"
           unset DEV_SSH_KEY
