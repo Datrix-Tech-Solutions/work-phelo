@@ -11,6 +11,8 @@ export interface InventoryItem {
   id: string;
   name: string;
   sku: string;
+  /** System-generated EAN-13; null on items made before barcodes existed. */
+  barcode: string | null;
   categoryId: string;
   subcategoryId: string | null;
   unitId: string;
@@ -32,12 +34,16 @@ export interface InventoryItem {
   warehouseIds: string[];
 }
 
-export type NewInventoryItem = Omit<InventoryItem, 'id' | 'currentStock' | 'warehouseIds'>;
+export type NewInventoryItem = Omit<
+  InventoryItem,
+  'id' | 'barcode' | 'currentStock' | 'warehouseIds'
+>;
 
 interface ApiItem {
   id: string;
   name: string;
   sku: string;
+  barcode: string | null;
   categoryId: string;
   subcategoryId: string | null;
   unitOfMeasureId: string;
@@ -111,6 +117,7 @@ export function useInventoryItems() {
           id: i.id,
           name: i.name,
           sku: i.sku,
+          barcode: i.barcode ?? null,
           categoryId: i.categoryId,
           subcategoryId: i.subcategoryId,
           unitId: i.unitOfMeasureId,

@@ -9,7 +9,7 @@ import {
   type TransportListItem,
 } from '@/components/molecules/marketing/TransportListCard';
 import { useTransportDashboard } from '@/hooks/marketing/useTransportDashboard';
-import { formatClock, formatTravelDate } from '@/lib/requestOptions';
+import { NO_SET_TIME, formatClock, formatTravelDate } from '@/lib/requestOptions';
 
 function timeAgo(iso: string) {
   const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
@@ -42,7 +42,7 @@ export function PendingApprovalCard({ period, year, className }: Props) {
         icon: ClipboardList,
         color: '#eb6834',
         title: `${request.requesterName} · ${request.destination}`,
-        detail: `Trip ${formatTravelDate(request.travelDate)}, ${formatClock(request.departureTime)}`,
+        detail: `Trip ${formatTravelDate(request.travelDate)}, ${request.departureTime ? formatClock(request.departureTime) : NO_SET_TIME.toLowerCase()}`,
         trailing: timeAgo(request.requestedAt),
       })),
     [data],

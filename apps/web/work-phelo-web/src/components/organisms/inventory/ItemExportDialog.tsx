@@ -7,7 +7,7 @@ import { extractError } from '@/lib/extractError';
 import { useToast } from '@/hooks/useToast';
 import { downloadCodesExport, downloadItemsExport } from '@/lib/inventory/itemExport';
 import type { InventoryItem } from '@/hooks/inventory/useInventoryItems';
-import { useItemVariantsMap } from '@/hooks/inventory/useItemVariants';
+import { useItemVariants, useItemVariantsMap } from '@/hooks/inventory/useItemVariants';
 import { useInventoryCategories } from '@/hooks/inventory/useInventoryCategories';
 import { useSubcategories } from '@/hooks/inventory/useCategorySubcategories';
 import { useInventoryUnits } from '@/hooks/inventory/useInventoryUnits';
@@ -21,7 +21,7 @@ interface ItemExportDialogProps {
 
 const OPTIONS = [
   { value: 'products', label: 'Products', hint: 'Every item with its details and prices.' },
-  { value: 'codes', label: 'Codes', hint: 'Item names with their SKUs only.' },
+  { value: 'codes', label: 'Codes', hint: 'Item names with their SKUs and barcodes only.' },
 ] as const;
 
 /** Pick what to export. Products has a row per variant; Codes lists each item's name and SKU. */
@@ -30,6 +30,7 @@ export function ItemExportDialog({ isOpen, onClose, items }: ItemExportDialogPro
   const [choice, setChoice] = useState<(typeof OPTIONS)[number]['value']>('products');
   const [isExporting, setIsExporting] = useState(false);
   const variantsByItem = useItemVariantsMap();
+  const { variants } = useItemVariants();
   const { categories } = useInventoryCategories();
   const { subcategories } = useSubcategories();
   const { units } = useInventoryUnits();
@@ -42,6 +43,8 @@ export function ItemExportDialog({ isOpen, onClose, items }: ItemExportDialogPro
       } else {
         await downloadItemsExport(items, {
           variantsByItem,
+          variantBarcode: (itemId, name) =>
+            variants.find((v) => v.itemId === itemId && v.name === name)?.barcode ?? '',
           categoryName: (id) => categories.find((c) => c.id === id)?.name ?? '',
           subcategoryName: (id) => subcategories.find((s) => s.id === id)?.name ?? '',
           unitName: (id) => units.find((u) => u.id === id)?.name ?? '',

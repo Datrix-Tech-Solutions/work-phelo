@@ -43,7 +43,8 @@ export interface TransportDashboardTrip {
   destination: string;
   /** YYYY-MM-DD */
   travelDate: string;
-  departureTime: string;
+  /** Null when the request has no set departure time. */
+  departureTime: string | null;
   returnTime: string | null;
   vehicleName: string | null;
   status: MarketingTransportRequestStatus;
@@ -55,7 +56,8 @@ export interface TransportPendingRequest {
   destination: string;
   /** YYYY-MM-DD */
   travelDate: string;
-  departureTime: string;
+  /** Null when the request has no set departure time. */
+  departureTime: string | null;
   requestedAt: Date;
 }
 
@@ -63,7 +65,8 @@ export interface TransportTodayTrip {
   requestId: string;
   requesterName: string;
   destination: string;
-  departureTime: string;
+  /** Null when the request has no set departure time. */
+  departureTime: string | null;
   returnTime: string | null;
   vehicleName: string | null;
   /** The allocated driver; the requester's own name for a self-driven trip. */
