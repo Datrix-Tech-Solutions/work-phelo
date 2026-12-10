@@ -38,7 +38,7 @@ isolated_run() {
 # The runtime fixture has the newly merged preflight. Never assume a deploy has adopted it.
 isolated_run runtime "$ai_image" -c '
 node - <<'"'"'NODE'"'"'
-const { databaseTarget } = require("/reviewed/dev-ai-shared-database-target.cjs");
+const { databaseTarget, routingIdentity } = require("/reviewed/dev-ai-shared-database-target.cjs");
 const { createAiClient } = require("./dist/persistence/ai-database.service");
 require.resolve("./dist/config/dev-shared-database-preflight.js");
 const safeCodes = new Set([
@@ -48,7 +48,7 @@ const safeCodes = new Set([
 let stage = "configuration";
 async function check() {
   const url = new URL(process.env.DATABASE_URL);
-  if (url.username !== "pilot_app" || url.searchParams.getAll("schema").length !== 1 ||
+  if (routingIdentity(url).role !== "pilot_app" || url.searchParams.getAll("schema").length !== 1 ||
       url.searchParams.get("schema") !== "ai" ||
       [...url.searchParams.keys()].some(key => !["schema","sslmode","sslcert","sslaccept",
         "connection_limit","connect_timeout","pool_timeout","statement_cache_size","pgbouncer"].includes(key)) ||

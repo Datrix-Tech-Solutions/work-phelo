@@ -17,11 +17,18 @@ const options = new Set([
 /** Deployment-only verification against the AI runtime connection. */
 export async function verifyDevSharedDatabase(databaseUrl: string, expectedTarget: string) {
   const url = new URL(databaseUrl);
-  const target = (database: string) => JSON.stringify([url.hostname, url.port || '5432', database]);
+  const port = url.port || '5432';
+  const username = decodeURIComponent(url.username);
+  const pooled = url.hostname.endsWith('.pooler.supabase.com');
+  const project = pooled && port === '5432' && /^pilot_app\.([a-z0-9]{20})$/.exec(username)?.[1];
+  const target = (database: string) =>
+    JSON.stringify(
+      project ? [url.hostname, port, database, project] : [url.hostname, port, database],
+    );
   const database = decodeURIComponent(url.pathname.slice(1));
   if (
     !['postgres:', 'postgresql:'].includes(url.protocol) ||
-    url.username !== 'pilot_app' ||
+    (pooled ? !project : username !== 'pilot_app') ||
     url.searchParams.getAll('schema').length !== 1 ||
     url.searchParams.get('schema') !== 'ai' ||
     [...url.searchParams.keys()].some((key) => !options.has(key)) ||

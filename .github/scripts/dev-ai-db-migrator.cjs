@@ -1,7 +1,7 @@
 const { createHash } = require('node:crypto');
 const { readFileSync, readdirSync } = require('node:fs');
 const { join } = require('node:path');
-const { databaseTarget } = require('./dev-ai-shared-database-target.cjs');
+const { databaseTarget, routingIdentity } = require('./dev-ai-shared-database-target.cjs');
 const { PrismaClient } = require('/app/apps/auth-service/prisma/generated/client');
 
 const names = [
@@ -103,7 +103,7 @@ async function main() {
   const url = new URL(process.env.DATABASE_URL);
   if (
     !['postgres:', 'postgresql:'].includes(url.protocol) ||
-    url.username !== 'ai_dev_migrator' ||
+    routingIdentity(url).role !== 'ai_dev_migrator' ||
     url.searchParams.getAll('schema').length !== 1 ||
     url.searchParams.get('schema') !== 'ai' ||
     [...url.searchParams.keys()].some(
