@@ -12,7 +12,8 @@ export interface TripListItem {
   /** Return time has passed but the trip has not been completed. */
   overdue: boolean;
   travelDate: string;
-  departureTime: string;
+  /** Null when the trip has no set departure time. */
+  departureTime: string | null;
   returnTime: string | null;
   destination: string;
   requesterName: string;

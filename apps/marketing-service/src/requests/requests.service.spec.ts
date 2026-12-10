@@ -338,6 +338,35 @@ describe('RequestsService', () => {
       ]);
     });
 
+    it('accepts a request with no departure time and stores none', async () => {
+      directory.resolve.mockResolvedValue({ person: ama, people: [] });
+      prisma.marketingTransportRequest.create.mockResolvedValue(
+        row({ departureTime: null, returnTime: null }),
+      );
+
+      const result = await service.create(user(), {
+        ...createDto,
+        departureTime: undefined,
+        returnTime: undefined,
+      });
+
+      expect(
+        callArg(prisma.marketingTransportRequest.create).data,
+      ).toMatchObject({ departureTime: null });
+      expect(result.departureTime).toBeNull();
+    });
+
+    it('accepts a return time when there is no departure time', async () => {
+      directory.resolve.mockResolvedValue({ person: ama, people: [] });
+      prisma.marketingTransportRequest.create.mockResolvedValue(
+        row({ departureTime: null }),
+      );
+
+      await expect(
+        service.create(user(), { ...createDto, departureTime: undefined }),
+      ).resolves.toBeDefined();
+    });
+
     it('drops the requester from the passenger list', async () => {
       directory.resolve.mockResolvedValue({ person: ama, people: [ama, kofi] });
       prisma.marketingTransportRequest.create.mockResolvedValue(row());
@@ -813,6 +842,32 @@ describe('RequestsService', () => {
       expect(callArg(tx.marketingTransportRequest.updateMany)).toMatchObject({
         data: { endingMileage: 48390 },
       });
+    });
+
+    it('completes a trip that had no planned departure, judged from when it really left', async () => {
+      arrange(
+        overdueTrip({ departureTime: null, actualDepartureTime: '08:10' }),
+      );
+
+      await expect(
+        service.complete(user(), 'req-1', {
+          ...returnDetails,
+          actualReturnTime: '11:40',
+        }),
+      ).resolves.toBeDefined();
+    });
+
+    it('rejects a return before the real departure on a trip that had no planned one', async () => {
+      arrange(
+        overdueTrip({ departureTime: null, actualDepartureTime: '09:00' }),
+      );
+
+      await expect(
+        service.complete(user(), 'req-1', {
+          ...returnDetails,
+          actualReturnTime: '08:30',
+        }),
+      ).rejects.toThrow(/after the departure time/);
     });
 
     it('rejects an ending mileage below the starting mileage', async () => {
@@ -1470,7 +1525,14 @@ describe('RequestsService', () => {
             // The other trip starts before this one ends.
             OR: [
               { travelDate: { lt: at(future) } },
-              { travelDate: at(future), departureTime: { lt: '17:00' } },
+              {
+                travelDate: at(future),
+                // The other trip may have no departure time: it then starts with the day.
+                OR: [
+                  { departureTime: null },
+                  { departureTime: { lt: '17:00' } },
+                ],
+              },
             ],
           },
         ],
@@ -1479,6 +1541,35 @@ describe('RequestsService', () => {
         { vehicleAssetId: 'veh-1' },
         { driverEmployeeId: 'e5' },
       ]);
+    });
+
+    it('holds the whole day when the request has no departure time', async () => {
+      prisma.marketingTransportRequest.findFirst.mockReset();
+      prisma.marketingTransportRequest.findFirst
+        .mockResolvedValueOnce(row({ departureTime: null, returnTime: null }))
+        .mockResolvedValueOnce(row({ status: 'APPROVED' }));
+      directory.resolve.mockResolvedValue(resolvedFor());
+      fleet.getVehicle.mockResolvedValue(hrVehicle());
+      officers.assertActiveOfficer.mockResolvedValue(undefined);
+      tx.marketingTransportRequest.findFirst.mockResolvedValue(null);
+      tx.marketingTransportRequest.updateMany.mockResolvedValue({ count: 1 });
+
+      await service.approve(reviewer(), 'req-1', approveDto);
+
+      const where = txLookup(tx.marketingTransportRequest.findFirst, 1);
+      // Another trip that ends after the day starts clashes; there is no end to this one, so it
+      // clashes with anything that starts after the day starts too.
+      expect(timeTerm(where)).toMatchObject({
+        AND: [
+          {
+            OR: [
+              { returnTime: null },
+              { travelDate: { gt: at(future) } },
+              { travelDate: at(future), returnTime: { gt: '00:00' } },
+            ],
+          },
+        ],
+      });
     });
 
     it.each([
@@ -1848,7 +1939,14 @@ describe('RequestsService', () => {
           {
             OR: [
               { travelDate: { lt: at(future) } },
-              { travelDate: at(future), departureTime: { lt: '17:00' } },
+              {
+                travelDate: at(future),
+                // The other trip may have no departure time: it then starts with the day.
+                OR: [
+                  { departureTime: null },
+                  { departureTime: { lt: '17:00' } },
+                ],
+              },
             ],
           },
         ],
@@ -1972,7 +2070,14 @@ describe('RequestsService', () => {
           {
             OR: [
               { travelDate: { lt: at(future) } },
-              { travelDate: at(future), departureTime: { lt: '17:00' } },
+              {
+                travelDate: at(future),
+                // The other trip may have no departure time: it then starts with the day.
+                OR: [
+                  { departureTime: null },
+                  { departureTime: { lt: '17:00' } },
+                ],
+              },
             ],
           },
         ],
@@ -2694,6 +2799,26 @@ describe('RequestsService', () => {
         callArg(prisma.marketingTransportRequest.updateMany),
       ).toMatchObject({ data: { startingMileage: null } });
       expect(result.status).toBe('ON_ROUTE');
+    });
+
+    it('takes the real departure time when the trip had none planned', async () => {
+      arrange(approved({ departureTime: null }));
+
+      await service.start(user(), 'req-1', startDto);
+
+      expect(
+        callArg(prisma.marketingTransportRequest.updateMany),
+      ).toMatchObject({ data: { departureTime: '08:10' } });
+    });
+
+    it('keeps a planned departure time when the trip starts', async () => {
+      arrange();
+
+      await service.start(user(), 'req-1', startDto);
+
+      expect(
+        callArg(prisma.marketingTransportRequest.updateMany),
+      ).toMatchObject({ data: { departureTime: '08:00' } });
     });
 
     it('cannot start a trip that is not approved', async () => {

@@ -592,7 +592,9 @@ model MarketingTransportRequest {
   /// Set when the request was raised from an approved appointment (marketing purpose, its prospect as a destination).
   appointmentId             String?
   travelDate                DateTime                        @db.Date
-  departureTime             String
+  /// Null when none was given: the trip then holds its vehicle and driver for the whole travel
+  /// day, and this is filled in with the real departure time when the trip is started.
+  departureTime             String?
   returnTime                String?
   destination               String
   notes                     String?

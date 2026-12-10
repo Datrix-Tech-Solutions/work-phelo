@@ -10,6 +10,7 @@ import { Badge } from '@/components/atoms/Badge';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { EditItemValueModal } from '@/components/organisms/inventory/EditItemValueModal';
 import { EditReorderLevelModal } from '@/components/organisms/inventory/EditReorderLevelModal';
+import { PrintBarcodeLabelsModal } from '@/components/organisms/inventory/PrintBarcodeLabelsModal';
 import { ItemPanel } from '@/components/organisms/inventory/ItemPanel';
 import { ItemExportDialog } from '@/components/organisms/inventory/ItemExportDialog';
 import { ItemImportDialog } from '@/components/organisms/inventory/ItemImportDialog';
@@ -18,6 +19,7 @@ import { useInventoryCategories } from '@/hooks/inventory/useInventoryCategories
 import { useInventoryWarehouses } from '@/hooks/inventory/useInventoryWarehouses';
 import { useStockPositions } from '@/hooks/inventory/useStockBalances';
 import { useStockMovements } from '@/hooks/inventory/useStockMovements';
+import { useItemVariants } from '@/hooks/inventory/useItemVariants';
 import { useToast } from '@/hooks/useToast';
 import { formatInventoryValue } from '@/lib/inventoryCurrency';
 import { pageHeader, pageContent } from '@/lib/layout';
@@ -55,6 +57,7 @@ function InventoryItemsInner() {
   const [reorderTarget, setReorderTarget] = useState<InventoryItem | null>(null);
   const [editTarget, setEditTarget] = useState<InventoryItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<InventoryItem | null>(null);
+  const [printTarget, setPrintTarget] = useState<InventoryItem | null>(null);
   const router = useRouter();
   const { tenantSlug } = useParams<{ tenantSlug: string }>();
   const toast = useToast();
@@ -63,6 +66,7 @@ function InventoryItemsInner() {
   const { categories } = useInventoryCategories();
   const { warehouses } = useInventoryWarehouses();
   const { positions } = useStockPositions();
+  const { variants } = useItemVariants();
   const { movements } = useStockMovements();
 
   // Per item, from completed movements only. With a warehouse selected, only the movements
@@ -109,6 +113,8 @@ function InventoryItemsInner() {
       (!term ||
         i.name.toLowerCase().includes(term) ||
         i.sku.toLowerCase().includes(term) ||
+        (i.barcode ?? '').includes(term) ||
+        variants.some((v) => v.itemId === i.id && (v.barcode ?? '').includes(term)) ||
         categoryName(i.categoryId).toLowerCase().includes(term)),
   );
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -136,6 +142,14 @@ function InventoryItemsInner() {
       label: 'SKU',
       width: '120px',
       render: (row) => <span className="text-sm text-gray-600 font-mono">{row.sku}</span>,
+    },
+    {
+      key: 'barcode',
+      label: 'Barcode',
+      width: '140px',
+      render: (row) => (
+        <span className="text-sm text-gray-600 font-mono">{row.barcode ?? '—'}</span>
+      ),
     },
     {
       key: 'currentStock',
@@ -256,21 +270,22 @@ function InventoryItemsInner() {
       <div className={`${pageContent} flex flex-col`}>
         <DataTable
           columns={columns}
-          rowActions={
-            hasRole('items:EDIT')
-              ? (row) => [
+          rowActions={(row) => [
+            { label: 'Print Labels', onClick: () => setPrintTarget(row) },
+            ...(hasRole('items:EDIT')
+              ? [
                   { label: 'Edit', onClick: () => setEditTarget(row) },
                   { label: 'Edit Value', onClick: () => setValueTarget(row) },
                   { label: 'Edit Reorder Level', onClick: () => setReorderTarget(row) },
                   { label: 'Delete', danger: true, onClick: () => setDeleteTarget(row) },
                 ]
-              : undefined
-          }
+              : []),
+          ]}
           data={rows}
           onRowClick={(row) => router.push(`/${tenantSlug}/operations/inventory/items/${row.id}`)}
           isLoading={isLoading}
           emptyMessage="No inventory items found"
-          searchPlaceholder="Search by item, SKU or category..."
+          searchPlaceholder="Search by item, SKU, barcode or category..."
           searchValue={search}
           onSearch={(q) => {
             setSearch(q);
@@ -360,6 +375,12 @@ function InventoryItemsInner() {
         key={`reorder-${reorderTarget?.id ?? 'none'}`}
         item={reorderTarget}
         onClose={() => setReorderTarget(null)}
+      />
+      <PrintBarcodeLabelsModal
+        key={`print-${printTarget?.id ?? 'none'}`}
+        item={printTarget}
+        variants={variants}
+        onClose={() => setPrintTarget(null)}
       />
       <DeleteInventoryRecordModal
         kind="Item"

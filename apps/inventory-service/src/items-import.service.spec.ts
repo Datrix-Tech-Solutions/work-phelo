@@ -1,3 +1,4 @@
+import { isValidEan13 } from './barcode';
 import { InventoryService } from './inventory.service';
 import { PrismaService } from './prisma/prisma.service';
 
@@ -33,8 +34,13 @@ function setup(existing: {
         return Promise.resolve({ status: 'ACTIVE', ...data });
       }),
     },
-    itemVariant: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    // No barcode is taken yet, so the first one generated is free.
+    itemVariant: {
+      createMany: jest.fn().mockResolvedValue({ count: 0 }),
+      findFirst: jest.fn().mockResolvedValue(null),
+    },
     inventoryItem: {
+      findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn(({ data }: { data: { sku: string } }) =>
         data.sku === 'BAD'
           ? Promise.reject(new Error('boom'))
@@ -137,6 +143,20 @@ describe('InventoryService.bulkImportItems', () => {
     ];
     expect(call.data.map((v) => v.name)).toEqual(['Small', 'Medium', 'Large']);
     expect(call.data.every((v) => v.tenantId === 't1' && v.itemId.startsWith('item-'))).toBe(true);
+  });
+
+  it('gives the item and each variant its own valid barcode', async () => {
+    const { service, tx } = setup({});
+    await service.bulkImportItems('t1', { rows: [row({ variants: ['Small', 'Medium'] })] });
+    const [{ data: item }] = tx.inventoryItem.create.mock.calls[0] as unknown as [
+      { data: { barcode: string } },
+    ];
+    const [{ data: variants }] = tx.itemVariant.createMany.mock.calls[0] as [
+      { data: { barcode: string }[] },
+    ];
+    const codes = [item.barcode, ...variants.map((v) => v.barcode)];
+    expect(codes.every(isValidEan13)).toBe(true);
+    expect(new Set(codes).size).toBe(3);
   });
 
   it('adds no variants when the row has none', async () => {

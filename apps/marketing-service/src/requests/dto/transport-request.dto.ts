@@ -71,12 +71,14 @@ export class CreateTransportRequestDto {
   @Matches(DATE_PATTERN, { message: 'travelDate must be in YYYY-MM-DD format' })
   travelDate!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: '08:30',
-    description: 'Expected departure time (24h HH:mm).',
+    description:
+      'Expected departure time (24h HH:mm). Optional: a trip without one holds its vehicle and driver for the whole day, and takes the real departure time when it is started.',
   })
+  @IsOptional()
   @Matches(TIME_PATTERN, { message: 'departureTime must be in HH:mm format' })
-  departureTime!: string;
+  departureTime?: string;
 
   @ApiPropertyOptional({
     example: '17:00',
@@ -181,10 +183,14 @@ export class UpdateTransportRequestDto {
   @Matches(DATE_PATTERN, { message: 'travelDate must be in YYYY-MM-DD format' })
   travelDate?: string;
 
-  @ApiPropertyOptional({ example: '08:30' })
+  @ApiPropertyOptional({
+    example: '08:30',
+    nullable: true,
+    description: 'Null clears the departure time.',
+  })
   @IsOptional()
   @Matches(TIME_PATTERN, { message: 'departureTime must be in HH:mm format' })
-  departureTime?: string;
+  departureTime?: string | null;
 
   @ApiPropertyOptional({
     example: '17:00',
@@ -320,12 +326,14 @@ export class RescheduleTransportRequestDto extends ApproveTransportRequestDto {
   @Matches(DATE_PATTERN, { message: 'travelDate must be in YYYY-MM-DD format' })
   travelDate!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: '14:00',
-    description: 'New departure time (24h HH:mm).',
+    description:
+      'New departure time (24h HH:mm). Optional; leave out to hold the vehicle for the whole day.',
   })
+  @IsOptional()
   @Matches(TIME_PATTERN, { message: 'departureTime must be in HH:mm format' })
-  departureTime!: string;
+  departureTime?: string;
 
   @ApiPropertyOptional({
     example: '17:00',
@@ -463,9 +471,14 @@ export class AvailabilityQueryDto {
   @Matches(DATE_PATTERN, { message: 'travelDate must be in YYYY-MM-DD format' })
   travelDate!: string;
 
-  @ApiProperty({ example: '08:30', description: 'Departure time (24h HH:mm).' })
+  @ApiPropertyOptional({
+    example: '08:30',
+    description:
+      'Departure time (24h HH:mm). Leave out to check the whole day.',
+  })
+  @IsOptional()
   @Matches(TIME_PATTERN, { message: 'departureTime must be in HH:mm format' })
-  departureTime!: string;
+  departureTime?: string;
 
   @ApiPropertyOptional({ example: '17:00' })
   @IsOptional()

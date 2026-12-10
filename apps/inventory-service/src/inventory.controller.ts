@@ -226,6 +226,15 @@ export class ItemsController {
   create(@Req() req: UserRequest, @Body() dto: ItemDto) {
     return this.service.createItem(req.user.tenantId, dto);
   }
+  @Post(':id/generate-barcodes')
+  @RequirePermissions('operations.inventory.items:EDIT')
+  @ApiOperation({
+    summary: 'Generate barcodes for an item and its variants',
+    description: 'Fills in only the barcodes that are missing; existing ones never change.',
+  })
+  generateBarcodes(@Req() req: UserRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.generateBarcodes(req.user.tenantId, id);
+  }
   @Post('bulk-import')
   @RequirePermissions('operations.inventory.items:CREATE')
   @ApiOperation({

@@ -15,6 +15,7 @@ import {
   StockMovementRequestKind,
   StockMovementType,
 } from '../prisma/generated/client';
+import { generateEan13 } from './barcode';
 import { PrismaService } from './prisma/prisma.service';
 import { AccountingClient } from './accounting/accounting.client';
 import { callAccounting } from './accounting/call-accounting';
@@ -139,6 +140,54 @@ export class InventoryService {
       }
       throw error;
     }
+  }
+
+  /**
+   * A barcode no item or variant of the company has. Items and variants share one code space, so
+   * a scan always names exactly one of them. The per-table unique indexes still guard a race, and
+   * the retries are bounded.
+   */
+  private async newBarcode(
+    db: Prisma.TransactionClient | PrismaService,
+    tenantId: string,
+    reserved: Set<string> = new Set(),
+  ): Promise<string> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const code = generateEan13();
+      if (reserved.has(code)) continue;
+      const [item, variant] = await Promise.all([
+        db.inventoryItem.findFirst({ where: { tenantId, barcode: code }, select: { id: true } }),
+        db.itemVariant.findFirst({ where: { tenantId, barcode: code }, select: { id: true } }),
+      ]);
+      if (item || variant) continue;
+      reserved.add(code);
+      return code;
+    }
+    throw new ConflictException('Could not generate a unique barcode; try again');
+  }
+  /** Gives the item, and each of its variants, a barcode where one is missing. */
+  async generateBarcodes(tenantId: string, itemId: string) {
+    await this.getItem(tenantId, itemId);
+    await this.write(() =>
+      this.prisma.$transaction(async (tx) => {
+        const item = await tx.inventoryItem.findFirst({ where: { id: itemId, tenantId } });
+        if (!item) throw new NotFoundException('Inventory record not found');
+        if (!item.barcode)
+          await tx.inventoryItem.update({
+            where: { tenantId_id: { tenantId, id: itemId } },
+            data: { barcode: await this.newBarcode(tx, tenantId) },
+          });
+        const variants = await tx.itemVariant.findMany({
+          where: { tenantId, itemId, barcode: null },
+        });
+        for (const variant of variants)
+          await tx.itemVariant.update({
+            where: { tenantId_id: { tenantId, id: variant.id } },
+            data: { barcode: await this.newBarcode(tx, tenantId) },
+          });
+      }),
+    );
+    return this.getItem(tenantId, itemId);
   }
 
   async listCategory(tenantId: string) {
@@ -307,7 +356,9 @@ export class InventoryService {
           dto,
           dto.subcategoryId ? { id: dto.subcategoryId, categoryId: dto.categoryId } : undefined,
         );
-        return tx.inventoryItem.create({ data: { ...dto, tenantId } });
+        return tx.inventoryItem.create({
+          data: { ...dto, tenantId, barcode: await this.newBarcode(tx, tenantId) },
+        });
       }),
     );
   }
@@ -405,6 +456,7 @@ export class InventoryService {
               tenantId,
               name: row.name,
               sku: row.sku,
+              barcode: await this.newBarcode(tx, tenantId),
               categoryId: category.id,
               subcategoryId: subcategory?.id ?? null,
               unitOfMeasureId: unit.id,
@@ -422,10 +474,18 @@ export class InventoryService {
           const variants = (row.variants ?? [])
             .map((name) => name.trim())
             .filter((name) => name && !seenVariants.has(key(name)) && seenVariants.add(key(name)));
-          if (variants.length > 0)
-            await tx.itemVariant.createMany({
-              data: variants.map((name) => ({ tenantId, itemId: item.id, name })),
-            });
+          if (variants.length > 0) {
+            const reserved = new Set<string>();
+            const data = [];
+            for (const name of variants)
+              data.push({
+                tenantId,
+                itemId: item.id,
+                name,
+                barcode: await this.newBarcode(tx, tenantId, reserved),
+              });
+            await tx.itemVariant.createMany({ data });
+          }
           return { item, newCategory, newSubcategory, newUnit };
         });
         // Only remember what was created once the row has committed.
@@ -615,7 +675,11 @@ export class InventoryService {
   }
   async createVariant(tenantId: string, dto: VariantDto) {
     await this.getItem(tenantId, dto.itemId);
-    return this.write(() => this.prisma.itemVariant.create({ data: { ...dto, tenantId } }));
+    return this.write(async () =>
+      this.prisma.itemVariant.create({
+        data: { ...dto, tenantId, barcode: await this.newBarcode(this.prisma, tenantId) },
+      }),
+    );
   }
   async updateVariant(tenantId: string, id: string, dto: UpdateVariantDto) {
     await this.getVariant(tenantId, id);
@@ -700,7 +764,9 @@ export class InventoryService {
     let variant = await tx.itemVariant.findFirst({ where: { tenantId, itemId, name: trimmed } });
     if (!variant) {
       if (!create) throw new NotFoundException('Variant not found for this item');
-      variant = await tx.itemVariant.create({ data: { tenantId, itemId, name: trimmed } });
+      variant = await tx.itemVariant.create({
+        data: { tenantId, itemId, name: trimmed, barcode: await this.newBarcode(tx, tenantId) },
+      });
     }
     if (variant.status !== 'ACTIVE') throw new ConflictException('Variant is inactive');
     return variant;
