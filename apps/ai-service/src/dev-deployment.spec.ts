@@ -333,7 +333,9 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(workflow).toContain('encrypted-dev-ai-role-credentials');
     expect(workflow).toContain('chmod 0444 "$directory/initializer.cjs"');
     expect(workflow).toContain('--env-file "$directory/initializer.env"');
-    expect(workflow).toContain('source=$directory/initializer.cjs,target=/reviewed-initializer.cjs,readonly');
+    expect(workflow).toContain(
+      'source=$directory/initializer.cjs,target=/reviewed-initializer.cjs,readonly',
+    );
     expect(workflow.indexOf('actions/upload-artifact@v4')).toBeLessThan(
       workflow.indexOf('Create the two restricted roles'),
     );
