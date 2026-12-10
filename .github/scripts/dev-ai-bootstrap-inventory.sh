@@ -161,8 +161,15 @@ async function inspect() {
           EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                   WHERE n.nspname = 'ai' AND c.relname = 'AiDevPilotAttempt') AS ai_ledger,
           EXISTS (SELECT FROM pg_roles WHERE rolname = 'pilot_app' AND rolcanlogin) AS pilot_app,
+          EXISTS (SELECT FROM pg_roles WHERE rolname = 'ai_dev_migrator') AS ai_migrator_role,
           (SELECT rolsuper OR rolcreaterole OR rolcreatedb FROM pg_roles
-            WHERE rolname = current_user) AS auth_role_elevated
+            WHERE rolname = current_user) AS auth_role_elevated,
+          (SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user)
+            AS deployment_can_create_roles,
+          has_database_privilege(current_database(), 'CREATE WITH GRANT OPTION')
+            AS deployment_can_grant_database_create,
+          has_database_privilege(current_database(), 'CONNECT WITH GRANT OPTION')
+            AS deployment_can_grant_database_connect
       `;
       if (!state.auth_schema) throw new Error();
       for (const [name, value] of Object.entries(state)) report('shared_' + name, value);

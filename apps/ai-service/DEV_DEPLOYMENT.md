@@ -304,7 +304,9 @@ using the existing DEV activation instructions.
 The bootstrap inventory uses the running DEV Auth connection to query only
 PostgreSQL catalog metadata in a read-only transaction. It reports whether the
 shared database has an `ai` schema, migration history, attempt ledger and
-`pilot_app` login. Where that login exists, it reports effective cross-schema
+separate AI roles. It reports whether the existing deployment identity can
+create roles and grant database CREATE and CONNECT, without logging the
+database URL or role name. Where the runtime login exists, it reports effective cross-schema
 table access, schema creation, role membership and elevated privileges. A
 missing hosted schema does not imply that any other ledger may be reset.
 
