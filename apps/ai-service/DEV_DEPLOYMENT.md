@@ -377,3 +377,34 @@ the deploy script's migration and seed commands after checking migration status,
 off, and retains all health checks. Auth's existing startup backfill still runs.
 Clear the recovery flag after verifying Auth, Gateway and web health. Do not use
 this mode to roll out a revision with pending ERP migrations.
+
+### Invoke the shared DEV AI database bootstrap
+
+A DBA must first verify the database behind the existing `DEV_DATABASE_URL`, then
+create `ai_dev_migrator` and `pilot_app` using the shared-schema procedure above.
+The DBA can leave `ai` absent for the first run. The normal ERP credential is
+used only to derive the existing target digest. It is never sent to the
+migrator, the AI role verifier, or the bootstrapped AI service.
+
+In **Settings → Environments → dev → Environment secrets**, set
+`DEV_AI_MIGRATION_DATABASE_URL` to the temporary `ai_dev_migrator` connection and
+`DEV_AI_DATABASE_URL` to the separate `pilot_app` connection. Use the same
+verified host, port and database, `?schema=ai` and the DEV database TLS
+requirements for both. Keep `AI_DEV_LIVE_PILOT_ENABLED=false`. Confirm Auth,
+Gateway and AI are healthy on a release that includes the shared preflight.
+
+Set the DEV environment variable `DEV_AI_DB_BOOTSTRAP_ENABLED=true` immediately
+before running **Actions → Bootstrap shared DEV AI database** on `dev`. Use
+**Run workflow** if available. Where the workflow is registered only on `dev`,
+rerun all jobs on the latest completed passive run for the reviewed revision.
+The initial push run is always inactive. The bootstrap serializes with the
+ordinary DEV rollout, verifies the database and both identities, uses the
+deployed pinned Prisma CLI, checks migration history, grants only AI access and
+verifies the runtime role and ledger. It keeps the migration and runtime
+credentials in separate temporary files and does not accept an OpenAI key.
+
+On success, clear `DEV_AI_DB_BOOTSTRAP_ENABLED`, remove the temporary migration
+secret, revoke database-level CREATE from the migrator and disable its login.
+Keep the runtime credential and ledger. A failed migration needs DBA review of
+the existing migration history. The workflow never resets or repairs it
+automatically.

@@ -289,6 +289,30 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(preflight).toContain("'DELETE,TRUNCATE,TRIGGER'");
   });
 
+  it('runs the shared database bootstrap only by explicit DEV invocation with separate roles', () => {
+    const workflow = readFileSync(
+      join(root, '.github/workflows/dev-ai-database-bootstrap.yml'),
+      'utf8',
+    );
+    const host = readFileSync(join(root, '.github/scripts/dev-ai-database-bootstrap.sh'), 'utf8');
+    const migrator = readFileSync(join(root, '.github/scripts/dev-ai-db-migrator.cjs'), 'utf8');
+    expect(workflow).toContain("github.ref == 'refs/heads/dev'");
+    expect(workflow).toContain(
+      "github.event_name == 'workflow_dispatch' || github.run_attempt > 1",
+    );
+    expect(workflow).toContain('"$BOOTSTRAP" != true || "$LIVE" != false');
+    expect(workflow).toContain('secrets.DEV_AI_MIGRATION_DATABASE_URL');
+    expect(workflow).toContain('secrets.DEV_AI_DATABASE_URL');
+    expect(workflow).toContain('StrictHostKeyChecking=yes');
+    expect(workflow).not.toContain('AI_DEV_OPENAI_API_KEY');
+    expect(host).toContain('source=$bundle/assets,target=/reviewed,readonly');
+    expect(host).toContain('--env-file "$bundle/$flavor.env"');
+    expect(host).toContain('migrate status');
+    expect(host).not.toContain('migrate reset');
+    expect(migrator).toContain("identity.role !== 'ai_dev_migrator'");
+    expect(migrator).toContain('SET TRANSACTION READ ONLY');
+  });
+
   it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
