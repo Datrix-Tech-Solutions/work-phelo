@@ -305,6 +305,11 @@ describe('DEV eligibility-only deployment contract', () => {
       const normal = block.split('\nelse\n')[1].replace(/\nfi\n\n$/, '');
       return '\n' + normal.replace(/^ {2}/gm, '') + '\n\n';
     };
+    const recoveryMigrationCheck = script
+      .split('section "Database Migrations"')[1]
+      .split('\nelse\n')[0];
+    expect(recoveryMigrationCheck).toContain('prisma@5.22.0 migrate status');
+    expect(recoveryMigrationCheck).not.toContain('migrate deploy');
     expect(hash(normalDatabaseBlock('Database Migrations', 'Deploy'))).toBe(
       'fef009e7b7f442b49269363530a6d36662344e6fe561aa3fdf9cb3111753dd85',
     );
