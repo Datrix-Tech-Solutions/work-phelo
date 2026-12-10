@@ -373,7 +373,7 @@ jobs:
           username: ${{ vars.DEV_SERVER_USER }}
           key: ${{ secrets.DEV_SSH_KEY }}
           port: 22
-          source: .github/scripts/deploy-common.sh,infrastructure/docker-compose.dev.yml
+          source: .github/scripts/deploy-common.sh,.github/scripts/dev-ai-egress-control.sh,infrastructure/docker-compose.dev.yml
           target: /var/www/apps/dev.workphelo.datrixtechsolutions.com/work-phelo/
           strip_components: 0
 

@@ -445,3 +445,32 @@ mode, certificate and validation settings. It refuses an ERP client certificate
 identity, which requires a separately provisioned identity. Clear the role
 initialization opt-in and public key variable, then follow the separate migration
 workflow with live inference still off.
+
+### Hosted DEV AI outbound controls
+
+The ordinary DEV release remains eligibility-only. Hosted live deployment
+requires an explicit egress arm and starts the AI listener only after the host
+installs a default-deny output policy in that container's network namespace.
+The firewall accepts IPv4 TCP 443 to the resolved OpenAI address set, TCP 5432
+to the verified database pooler addresses, loopback, and replies to incoming
+connections. The existing HTTPS transport separately fixes the provider
+hostname, certificate verification, method and path. The firewall is an IP
+control and addresses on a shared CDN do not establish hostname identity.
+Address rotation fails closed until the next guarded deployment.
+
+Use **Actions → Control DEV AI egress** with the DEV environment variable
+`DEV_AI_EGRESS_ACTION=rehearse` while inference is off. If dispatch is unavailable,
+rerun the passive run at the reviewed DEV revision. The rehearsal uses a
+credential-free disposable container on the same bridge, verifies a denied
+unrelated connection and a certificate-valid provider TLS socket, and stops
+the disposable container with that socket open. It sends no HTTP request.
+
+After provider project checks pass, use the same workflow with
+`DEV_AI_EGRESS_ACTION=arm` while inference is off. The arm expires after 45
+minutes. To stop, use `DEV_AI_EGRESS_ACTION=stop` and run the pre-existing reviewed
+workflow revision. It runs independently of normal deployment, invalidates the
+host startup and submission gate, and immediately stops the live AI container
+to close its sockets. Restore eligibility-only mode through the ordinary DEV
+deployment. Keep the attempt ledger and holds intact and clear the action
+variable after a one-off run. This control never changes the shared host or ERP
+container firewall.

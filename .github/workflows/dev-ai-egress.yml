@@ -1,0 +1,66 @@
+name: Control DEV AI egress
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/dev-ai-egress.yml
+      - .github/scripts/dev-ai-egress-control.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-ai-provider-egress
+  cancel-in-progress: false
+
+jobs:
+  describe:
+    if: github.repository == 'Datrix-Tech-Solutions/work-phelo' && github.ref == 'refs/heads/dev' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Passive run. No DEV host state changed.'
+
+  control:
+    if: github.repository == 'Datrix-Tech-Solutions/work-phelo' && github.ref == 'refs/heads/dev' && (github.event_name == 'workflow_dispatch' || github.run_attempt > 1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: dev
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Perform the explicitly selected DEV egress operation
+        env:
+          ACTION: ${{ vars.DEV_AI_EGRESS_ACTION }}
+          LIVE: ${{ vars.AI_DEV_LIVE_PILOT_ENABLED }}
+          DEV_HOST: ${{ vars.DEV_SERVER_HOST }}
+          DEV_USER: ${{ vars.DEV_SERVER_USER }}
+          DEV_HOST_KEY: ${{ vars.DEV_AI_BOOTSTRAP_SSH_HOST_KEY }}
+          DEV_HOST_FINGERPRINT: ${{ vars.DEV_AI_BOOTSTRAP_SSH_FINGERPRINT }}
+          DEV_SSH_KEY: ${{ secrets.DEV_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          case "$ACTION" in
+            rehearse|arm) [[ "$LIVE" == false ]] ;;
+            stop) ;;
+            *) exit 1 ;;
+          esac
+          [[ "$DEV_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "$DEV_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]
+          [[ "$DEV_HOST_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ && "$DEV_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]
+          [[ -n "$DEV_SSH_KEY" && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          umask 077
+          folder="$(mktemp -d "$RUNNER_TEMP/dev-ai-egress.XXXXXX")"
+          trap 'rm -f -- "$folder/identity" "$folder/known_hosts"; rmdir -- "$folder"' EXIT
+          fingerprint="$(printf '%s\n' "$DEV_HOST_KEY" | ssh-keygen -lf - | awk '{print $2}')"
+          [[ "$fingerprint" == "$DEV_HOST_FINGERPRINT" ]]
+          printf '%s\n' "$DEV_SSH_KEY" > "$folder/identity"
+          printf '%s %s\n' "$DEV_HOST" "$DEV_HOST_KEY" > "$folder/known_hosts"
+          unset DEV_SSH_KEY
+          timeout 90s ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
+            -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$folder/known_hosts" \
+            -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes \
+            -i "$folder/identity" -l "$DEV_USER" -- "$DEV_HOST" "bash -se -- $ACTION $GITHUB_SHA" \
+            < .github/scripts/dev-ai-egress-control.sh

@@ -2,6 +2,8 @@ import 'reflect-metadata';
 import { INestApplication, Type } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { readFileSync } from 'fs';
+import fs from 'node:fs/promises';
+import { checkDevEgress } from './config/dev-egress-gate';
 import { createHash } from 'crypto';
 import { execFileSync } from 'child_process';
 import { createServer, Server } from 'http';
@@ -405,6 +407,47 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(exporter).toContain('rsa');
   });
 
+  it('gates hosted DEV AI startup on its namespace firewall and keeps stop independent of deploy', () => {
+    const workflow = readFileSync(join(root, '.github/workflows/dev-ai-egress.yml'), 'utf8');
+    const guard = readFileSync(join(root, '.github/scripts/dev-ai-egress-control.sh'), 'utf8');
+    expect(workflow).toContain('group: dev-ai-provider-egress');
+    expect(workflow).not.toContain('AI_DEV_OPENAI_API_KEY');
+    expect(workflow).toContain('StrictHostKeyChecking=yes');
+    expect(script).toContain('dev-ai-egress-control.sh" require-armed');
+    expect(script).toContain('dev-ai-egress-control.sh" apply');
+    expect(guard).toContain('policy drop');
+    expect(guard).toContain('nsenter --net=');
+    expect(guard).toContain('ip daddr @provider_v4 tcp dport 443 accept');
+    expect(guard).toContain('ip daddr @database_v4 tcp dport 5432 accept');
+    expect(guard).toContain('write_status stopped ready');
+    expect(guard).toContain('docker stop --time 0');
+  });
+
+  it('uses only the current namespace marker and fails closed after stop or recreation', async () => {
+    const env = jest.replaceProperty(process, 'env', {
+      DEPLOY_ENV: 'dev',
+      AI_DEV_LIVE_PILOT_ENABLED: 'true',
+      AI_DEV_EGRESS_GATE_PATH: '/run/workphelo-ai-egress/ready',
+    });
+    const namespace = jest.spyOn(fs, 'readlink').mockResolvedValue('net:[42]');
+    const marker = jest.spyOn(fs, 'readFile').mockResolvedValue('net:[42]\n');
+    try {
+      await expect(checkDevEgress()).resolves.toBe(true);
+      marker.mockResolvedValueOnce('stopped\n');
+      await expect(checkDevEgress()).resolves.toBe(false);
+      namespace.mockResolvedValueOnce('net:[43]');
+      await expect(checkDevEgress()).resolves.toBe(false);
+      marker.mockRejectedValueOnce(new Error('not ready'));
+      await expect(checkDevEgress()).resolves.toBe(false);
+      process.env.DEPLOY_ENV = 'prod';
+      await expect(checkDevEgress()).resolves.toBe(false);
+    } finally {
+      marker.mockRestore();
+      namespace.mockRestore();
+      env.restore();
+    }
+  });
+
   it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
@@ -413,6 +456,7 @@ describe('DEV eligibility-only deployment contract', () => {
         /^ {6}- name: Bind the live AI database to the shared DEV target\n(?: {8}[^\n]+\n)+\n/m,
         '',
       )
+      .replace(',.github/scripts/dev-ai-egress-control.sh', '')
       .replace(/^ {6}ai-service:.*\n/m, '')
       .replace(/^ {12}ai-service:\n(?: {14}.*\n)+/m, '')
       .replace(/^ {10}- service: ai-service\n {12}dockerfile: apps\/ai-service\/Dockerfile\n/m, '')
@@ -429,6 +473,7 @@ describe('DEV eligibility-only deployment contract', () => {
         compose
           .replace(/^ {2}ai-admission-redis:[\s\S]*?(?=^ {2}api-gateway:)/m, '')
           .replace('      - ai-admission\n', '')
+          .replace('    volumes:\n      - ../.dev-ai-egress:/run/workphelo-ai-egress:ro\n', '')
           .replace('      start_period: 1200s\n', '      start_period: 240s\n')
           .replace(/^secrets:\n {2}ai-admission-acl:\n {4}file:[^\n]*\n\n/m, '')
           .replace(/^ {2}ai-admission:\n {4}internal: true\n/m, '')

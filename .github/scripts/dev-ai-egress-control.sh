@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+state_dir=/var/www/apps/dev.workphelo.datrixtechsolutions.com/work-phelo/.dev-ai-egress
+mode="${1:-}"
+revision="${2:-}"
+[[ "$revision" =~ ^[a-f0-9]{40}$ ]]
+[[ "$(id -u)" == 0 ]]
+install -d -m 0755 "$state_dir"
+exec 9>"$state_dir/lock"
+flock -w 10 9
+
+find_ai() {
+  docker ps -aq --filter label=com.docker.compose.project=workphelo-dev \
+    --filter label=com.docker.compose.service=ai-service
+}
+
+ipv4_set() {
+  local result
+  result="$(getent ahostsv4 "$1" | awk '$2 == "STREAM" {print $1}' | sort -u | paste -sd, -)"
+  [[ "$result" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}(,([0-9]{1,3}\.){3}[0-9]{1,3}){0,31}$ ]]
+  printf '%s\n' "$result"
+}
+
+install_policy() {
+  local container="$1" pid="$2" provider="$3" database="$4" transaction= namespace owner="$BASHPID"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]]
+  namespace="$(docker exec "$container" readlink /proc/self/ns/net)"
+  [[ "$namespace" =~ ^net:\[[0-9]+\]$ && "$namespace" != "$(readlink /proc/self/ns/net)" ]]
+  exec 8<"/proc/$pid/ns/net"
+  [[ "$(readlink "/proc/$owner/fd/8")" == "$namespace" ]]
+  if nsenter --net="/proc/$owner/fd/8" nft list table inet workphelo_ai_egress >/dev/null 2>&1; then
+    transaction='delete table inet workphelo_ai_egress'
+  fi
+  # This transaction changes only the target container's network namespace.
+  nsenter --net="/proc/$owner/fd/8" nft -f - <<NFT
+$transaction
+table inet workphelo_ai_egress {
+  set provider_v4 { type ipv4_addr; elements = { $provider }; }
+  set database_v4 { type ipv4_addr; ${database:+elements = \{ $database \};} }
+  chain output {
+    type filter hook output priority filter; policy drop;
+    oifname "lo" accept
+    ct direction reply accept
+    ip daddr @database_v4 tcp dport 5432 accept
+    ip daddr @provider_v4 tcp dport 443 accept
+    meta l4proto tcp reject with tcp reset
+  }
+}
+NFT
+  exec 8<&-
+}
+
+stop_container() {
+  docker stop --time 0 "$1" >/dev/null
+  [[ "$(docker inspect --format '{{.State.Running}}' "$1")" == false ]]
+}
+
+rehearse() (
+  local ai image fixture pid result log
+  ai="$(find_ai)"
+  [[ "$ai" =~ ^[a-f0-9]{12,64}$ ]]
+  image="$(docker inspect --format '{{.Image}}' "$ai")"
+  [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
+  fixture="$(docker run -d --network workphelo-dev-network --cap-drop ALL \
+    --security-opt no-new-privileges --entrypoint node "$image" -e 'setInterval(() => {}, 1000)')"
+  [[ "$fixture" =~ ^[a-f0-9]{12,64}$ ]]
+  log="$(mktemp)"
+  trap 'docker rm -f "$fixture" >/dev/null 2>&1 || true; rm -f -- "$log"' EXIT
+  pid="$(docker inspect --format '{{.State.Pid}}' "$fixture")"
+  install_policy "$fixture" "$pid" "$(ipv4_set api.openai.com)" ""
+  docker exec "$fixture" node -e '
+    const { connect } = require("node:net");
+    const socket = connect({host:"example.com", port:443, family:4});
+    socket.once("connect", () => { socket.destroy(); process.exitCode = 1; });
+    socket.once("error", ({code}) => {
+      if (!["ECONNREFUSED", "ECONNRESET"].includes(code)) process.exitCode = 1;
+    });
+    socket.setTimeout(5000, () => {socket.destroy(); process.exitCode = 1;});
+  '
+  echo 'Unrelated HTTPS destination rejected in disposable AI namespace.'
+  docker exec "$fixture" node -e '
+    const { connect } = require("node:tls");
+    const host = "api.openai.com";
+    const socket = connect({host, port:443, servername:host, family:4, rejectUnauthorized:true});
+    socket.once("secureConnect", () => console.log("Verified provider TLS socket established."));
+    socket.once("error", () => {process.exitCode = 1;});
+    socket.setTimeout(15000, () => {socket.destroy(); process.exitCode = 1;});
+  ' >"$log" 2>/dev/null &
+  local probe=$!
+  result=
+  for _ in {1..30}; do
+    if grep -Fxq 'Verified provider TLS socket established.' "$log"; then
+      result=ready
+      break
+    fi
+    sleep 0.2
+  done
+  [[ "$result" == ready ]]
+  nsenter -t "$pid" -n ss -Htn state established '( dport = :443 )' | grep -q .
+  stop_container "$fixture"
+  wait "$probe" || true
+  echo 'Independent Docker stop terminated the disposable AI namespace with an active provider TLS socket.'
+)
+
+write_status() {
+  local staging
+  staging="$(mktemp "$state_dir/.status.XXXXXX")"
+  printf '%s\n' "$1" > "$staging"
+  chmod 0644 "$staging"
+  mv -f "$staging" "$state_dir/$2"
+}
+
+require_armed() {
+  local armed_revision activation now
+  read -r armed_revision activation < "$state_dir/armed"
+  now="$(date +%s)"
+  [[ "$armed_revision" == "$revision" && "$activation" =~ ^[0-9]{10}$ ]] &&
+    ((activation <= now && now - activation < 2700))
+}
+
+case "$mode" in
+  require-armed)
+    require_armed
+    ;;
+  arm)
+    container="$(find_ai)"
+    [[ "$container" =~ ^[a-f0-9]{12,64}$ ]]
+    docker exec "$container" node -e '
+      if (process.env.DEPLOY_ENV !== "dev" || process.env.AI_DEV_LIVE_PILOT_ENABLED !== "false") process.exit(1);
+    '
+    [[ "$(cat "$state_dir/rehearsed" 2>/dev/null)" == "$revision" ]]
+    write_status "$revision $(date +%s)" armed
+    echo 'DEV AI egress explicitly armed for the next guarded launch.'
+    ;;
+  apply)
+    require_armed
+    container="$(find_ai)"
+    [[ "$container" =~ ^[a-f0-9]{12,64}$ ]]
+    db_host="$(docker exec "$container" node -e '
+      if (process.env.DEPLOY_ENV !== "dev" || process.env.AI_DEV_LIVE_PILOT_ENABLED !== "true") process.exit(1);
+      const url = new URL(process.env.DATABASE_URL);
+      if (!url.hostname.endsWith(".pooler.supabase.com") || (url.port || "5432") !== "5432") process.exit(1);
+      process.stdout.write(url.hostname);
+    ')"
+    [[ "$db_host" =~ ^[a-z0-9.-]+\.pooler\.supabase\.com$ ]]
+    pid="$(docker inspect --format '{{.State.Pid}}' "$container")"
+    install_policy "$container" "$pid" "$(ipv4_set api.openai.com)" "$(ipv4_set "$db_host")"
+    [[ "$(docker inspect --format '{{.State.Pid}}' "$container")" == "$pid" ]]
+    write_status "$(docker exec "$container" readlink /proc/self/ns/net)" ready
+    echo 'DEV AI namespace policy installed before releasing startup.'
+    ;;
+  rehearse)
+    rehearse
+    write_status "$revision" rehearsed
+    ;;
+  stop)
+    write_status stopped armed
+    write_status stopped ready
+    container="$(find_ai)"
+    if [[ -n "$container" ]]; then
+      [[ "$container" =~ ^[a-f0-9]{12,64}$ ]]
+      # A positively identified eligibility-only container can remain running.
+      if ! docker exec "$container" node -e '
+        process.exit(process.env.DEPLOY_ENV === "dev" && process.env.AI_DEV_LIVE_PILOT_ENABLED === "false" ? 0 : 1);
+      ' >/dev/null 2>&1; then
+        stop_container "$container"
+      fi
+    fi
+    echo 'DEV AI egress stop latched.'
+    ;;
+  *)
+    exit 1
+    ;;
+esac

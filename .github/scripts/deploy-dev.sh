@@ -72,7 +72,11 @@ case "$recovery_skip_migrations_and_seeds" in
 esac
 case "$ai_live" in
   false) unset COMPOSE_PROFILES ;;
-  true) export COMPOSE_PROFILES=ai-live ;;
+  true)
+    bash "${DEPLOY_PATH}/.github/scripts/dev-ai-egress-control.sh" require-armed "$BUILD_SHA" ||
+      die "DEV AI egress has not been armed"
+    export COMPOSE_PROFILES=ai-live
+    ;;
   *) die "Invalid DEV AI live flag" ;;
 esac
 
@@ -99,6 +103,7 @@ if [[ "$ai_live" == true ]]; then
   )
   ai_service_values=(
     "AI_DEV_LIVE_PILOT_POLICY=${AI_DEV_LIVE_PILOT_POLICY}"
+    "AI_DEV_EGRESS_GATE_PATH=/run/workphelo-ai-egress/ready"
     "AI_DEV_OPENAI_PROJECT=proj_7rmM2YsAWT2cG22kfp0e5p42"
     "AI_DEV_OPENAI_API_KEY=${AI_DEV_OPENAI_API_KEY}"
     "DATABASE_URL=${DEV_AI_DATABASE_URL}"
@@ -415,6 +420,9 @@ if [[ "$ai_live" == true ]]; then
     -e DEV_AI_SHARED_DB_TARGET_SHA256="$DEV_AI_SHARED_DB_TARGET_SHA256" ai-service node -e '
     const {verifyDevSharedDatabase}=require("./dist/config/dev-shared-database-preflight.js");
     const timeout=setTimeout(()=>process.exit(1),8000);
+    const { checkDevEgress } = require("./dist/config/dev-egress-gate");
+    if (typeof checkDevEgress !== "function" || process.env.AI_DEV_EGRESS_GATE_PATH !== "/run/workphelo-ai-egress/ready")
+      process.exit(1);
     verifyDevSharedDatabase(process.env.DATABASE_URL,process.env.DEV_AI_SHARED_DB_TARGET_SHA256)
       .catch(()=>{process.exitCode=1;}).finally(()=>clearTimeout(timeout));
   ' || die "Shared DEV AI database target, schema, or permissions are not ready"
@@ -446,6 +454,10 @@ section "Deploy"
 if ! docker_compose up -d --remove-orphans --no-build; then
   print_compose_failure_diagnostics
   die "Docker Compose rollout failed"
+fi
+if [[ "$ai_live" == true ]]; then
+  bash "${DEPLOY_PATH}/.github/scripts/dev-ai-egress-control.sh" apply "$BUILD_SHA" ||
+    die "DEV AI namespace firewall was not applied"
 fi
 log "✓ Compose rollout finished"
 
