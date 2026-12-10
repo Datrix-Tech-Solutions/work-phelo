@@ -10,8 +10,11 @@ image_for() {
   [[ "$id" =~ ^[a-f0-9]{12,64}$ ]] || return 1
   docker exec "$id" node -e '
     const env=process.env;
-    if (env.DEPLOY_ENV!=="dev" || env.AI_DEV_LIVE_PILOT_ENABLED==="true") process.exit(1);
-  ' >/dev/null 2>&1 || return 1
+    if (env.DEPLOY_ENV!=="dev" ||
+        (process.argv[1]!=="auth-service" && env.AI_DEV_LIVE_PILOT_ENABLED!=="false")) {
+      process.exit(1);
+    }
+  ' "$service" >/dev/null 2>&1 || return 1
   docker inspect --format '{{if eq .State.Health.Status "healthy"}}{{.Image}}{{end}}' "$id"
 }
 
