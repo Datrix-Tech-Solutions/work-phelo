@@ -352,7 +352,7 @@ health check grants up to 20 minutes of startup grace while still requiring a
 successful `/health` before Gateway starts. If the failed revision already applied
 its ERP migrations, set the DEV environment variable
 `DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS=true` for a reviewed recovery rollout. It skips
-the deploy script's migration and seed commands, requires live AI to remain
+the deploy script's migration and seed commands after checking migration status, requires live AI to remain
 off, and retains all health checks. Auth's existing startup backfill still runs.
 Clear the recovery flag after verifying Auth, Gateway and web health. Do not use
 this mode to roll out a revision with pending ERP migrations.

@@ -7,7 +7,8 @@ import { MarketingRabbitPublisher } from '../messaging/rabbitmq.publisher';
 export interface NotifiableTransportRequest {
   id: string;
   travelDate: string; // YYYY-MM-DD
-  departureTime: string;
+  /** Null when the request has no set departure time. */
+  departureTime: string | null;
   /** Null when the trip has no planned return time. */
   returnTime: string | null;
   /** Empty when no destination was chosen. */
@@ -30,9 +31,15 @@ const dayMonthYear = (iso: string) => iso.split('-').reverse().join('/');
 const toPlace = (req: NotifiableTransportRequest) =>
   req.destination ? ` to ${req.destination}` : '';
 
-/** "08:00–17:00", or just "08:00" when there is no return time. */
-const timeRange = (req: NotifiableTransportRequest) =>
-  req.returnTime ? `${req.departureTime}–${req.returnTime}` : req.departureTime;
+/** "08:00–17:00", "08:00", "until 17:00", or "no set time" when no time was given. */
+const timeRange = (req: NotifiableTransportRequest) => {
+  if (!req.departureTime) {
+    return req.returnTime ? `until ${req.returnTime}` : 'no set time';
+  }
+  return req.returnTime
+    ? `${req.departureTime}–${req.returnTime}`
+    : req.departureTime;
+};
 
 /** Where a request lives in the UI: live ones in the active tab, finished ones in history. */
 const ACTIVE_PATH = '/marketing/requests/all-requests';
@@ -181,7 +188,7 @@ export class RequestNotifier {
     return {
       // Stable per request, event and person, so a redelivery can't double up. A reschedule can
       // happen more than once, so the schedule is part of its id.
-      eventId: `transport:${req.id}:${type}:${recipientUserId}${type === 'TRANSPORT_RESCHEDULED' ? `:${req.travelDate}:${req.departureTime}` : ''}`,
+      eventId: `transport:${req.id}:${type}:${recipientUserId}${type === 'TRANSPORT_RESCHEDULED' ? `:${req.travelDate}:${req.departureTime ?? ''}` : ''}`,
       tenantId,
       recipientUserId,
       type,

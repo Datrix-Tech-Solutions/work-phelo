@@ -621,7 +621,8 @@ export interface FleetTrip {
   overdue: boolean;
   /** YYYY-MM-DD */
   travelDate: string;
-  departureTime: string;
+  /** Null when there is no set departure time. */
+  departureTime: string | null;
   /** Null when the trip had no planned return time. */
   returnTime: string | null;
   destination: string;
@@ -776,7 +777,8 @@ export interface TransportRequest {
   /** YYYY-MM-DD */
   travelDate: string;
   /** 24h HH:mm */
-  departureTime: string;
+  /** Null when there is no set departure time. */
+  departureTime: string | null;
   /** Null when no return time was given; the trip then stays out until it is completed. */
   returnTime: string | null;
   /** The places chosen, joined into one line (or the old typed destination). */
@@ -897,7 +899,8 @@ export interface CreateTransportRequestPayload {
   /** An approved appointment the trip is for; its prospect is always a destination. */
   appointmentId?: string;
   travelDate: string;
-  departureTime: string;
+  /** Optional: with none the trip holds its vehicle for the whole day and takes the real time when started. */
+  departureTime?: string;
   returnTime?: string;
   stops?: TransportStopRef[];
   /** Searched destination, used for miscellaneous trips instead of stops. */
@@ -916,9 +919,11 @@ export interface CreateTransportRequestPayload {
 export type UpdateTransportRequestPayload = Partial<
   Omit<
     CreateTransportRequestPayload,
-    'returnTime' | 'preferredVehicleAssetId' | 'preferredDriverEmployeeId'
+    'departureTime' | 'returnTime' | 'preferredVehicleAssetId' | 'preferredDriverEmployeeId'
   >
 > & {
+  /** Null clears the departure time. */
+  departureTime?: string | null;
   /** Null clears the return time. */
   returnTime?: string | null;
   /** Null clears the preference. */
@@ -951,7 +956,7 @@ export type AllocationBlock = 'MAINTENANCE' | 'DOCUMENTS' | 'OVERDUE' | 'BOOKED'
 
 export interface TransportRequestWindow {
   travelDate: string;
-  departureTime: string;
+  departureTime?: string;
   /** Optional: a trip without one stays out until it is completed. */
   returnTime?: string;
 }
@@ -1008,7 +1013,8 @@ export interface OfficerTrip {
   state: TripState;
   overdue: boolean;
   travelDate: string;
-  departureTime: string;
+  /** Null when there is no set departure time. */
+  departureTime: string | null;
   returnTime: string | null;
   destination: string;
   requesterName: string;
@@ -1066,7 +1072,8 @@ export interface CompletedTrip {
   requestId: string;
   /** YYYY-MM-DD */
   travelDate: string;
-  departureTime: string;
+  /** Null when there is no set departure time. */
+  departureTime: string | null;
   returnTime: string | null;
   /** When it really got back (HH:mm); null for trips completed before this was recorded. */
   actualReturnTime: string | null;
@@ -1791,7 +1798,8 @@ export interface TransportDashboardSummary {
     destination: string;
     /** YYYY-MM-DD */
     travelDate: string;
-    departureTime: string;
+    /** Null when there is no set departure time. */
+    departureTime: string | null;
     requestedAt: string;
   }[];
   /** Today's approved trips that are not completed, earliest first, capped. */
@@ -1799,7 +1807,8 @@ export interface TransportDashboardSummary {
     requestId: string;
     requesterName: string;
     destination: string;
-    departureTime: string;
+    /** Null when there is no set departure time. */
+    departureTime: string | null;
     returnTime: string | null;
     vehicleName: string | null;
     driverName: string | null;
@@ -1851,7 +1860,8 @@ export interface TransportDashboardTrip {
   destination: string;
   /** YYYY-MM-DD */
   travelDate: string;
-  departureTime: string;
+  /** Null when there is no set departure time. */
+  departureTime: string | null;
   returnTime: string | null;
   vehicleName: string | null;
   status: TransportRequestStatus;

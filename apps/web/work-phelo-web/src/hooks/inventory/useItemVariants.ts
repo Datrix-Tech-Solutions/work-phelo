@@ -6,6 +6,8 @@ export interface ItemVariant {
   id: string;
   itemId: string;
   name: string;
+  /** System-generated EAN-13; null on variants made before barcodes existed. */
+  barcode: string | null;
   status: 'ACTIVE' | 'INACTIVE';
 }
 
@@ -32,6 +34,19 @@ export function useItemVariants() {
     createVariant: (itemId: string, name: string) => create.mutateAsync({ itemId, name }),
     deleteVariant: remove.mutateAsync,
   };
+}
+
+/** Gives an item, and each variant of it, a barcode where one is missing. */
+export function useGenerateBarcodes() {
+  const queryClient = useQueryClient();
+  const generate = useMutation({
+    mutationFn: (itemId: string) => inventoryApi.post(`/items/${itemId}/generate-barcodes`, {}),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: inventoryKeys.items });
+      queryClient.invalidateQueries({ queryKey: inventoryKeys.variants });
+    },
+  });
+  return { generateBarcodes: generate.mutateAsync, isGenerating: generate.isPending };
 }
 
 /** The names of each item's active variants, by item id. */

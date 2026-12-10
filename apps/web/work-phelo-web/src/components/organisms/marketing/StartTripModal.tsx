@@ -50,7 +50,9 @@ function StartForm({ request, onClose }: { request: TransportRequest; onClose: (
   const mileage = mileageEdit ?? options?.mileage ?? 0;
   const condition = conditionEdit ?? options?.condition ?? '';
 
-  const minutesLate = departure ? minutesBetween(request.departureTime, departure) : null;
+  // Only a trip with a planned departure can be early or late.
+  const minutesLate =
+    departure && request.departureTime ? minutesBetween(request.departureTime, departure) : null;
 
   function handleStart() {
     const next: Errors = {};

@@ -3,6 +3,7 @@ import type { InventoryItem } from '@/hooks/inventory/useInventoryItems';
 export const ITEM_EXPORT_HEADERS = [
   'Name',
   'SKU',
+  'Barcode',
   'Variant',
   'Category',
   'Subcategory',
@@ -19,13 +20,15 @@ export const ITEM_EXPORT_HEADERS = [
 export interface ItemExportLookups {
   /** Active variant names by item id. */
   variantsByItem: Record<string, string[]>;
+  /** A variant's barcode, by item id and variant name; '' when it has none. */
+  variantBarcode: (itemId: string, variantName: string) => string;
   categoryName: (id: string) => string;
   subcategoryName: (id: string | null) => string;
   unitName: (id: string) => string;
 }
 
 /** One row per item, or one per variant for an item that has them: a variant's row repeats the
- *  item's name, SKU and details, and adds the variant's name. */
+ *  item's name, SKU and details, and adds the variant's name and its own barcode. */
 export function buildItemExportRows(items: InventoryItem[], lookups: ItemExportLookups) {
   return items.flatMap((item) => {
     const base = {
@@ -44,8 +47,12 @@ export function buildItemExportRows(items: InventoryItem[], lookups: ItemExportL
     };
     const variants = lookups.variantsByItem[item.id] ?? [];
     return variants.length > 0
-      ? variants.map((variant) => ({ ...base, Variant: variant }))
-      : [{ ...base, Variant: '' }];
+      ? variants.map((variant) => ({
+          ...base,
+          Barcode: lookups.variantBarcode(item.id, variant),
+          Variant: variant,
+        }))
+      : [{ ...base, Barcode: item.barcode ?? '', Variant: '' }];
   });
 }
 
@@ -87,14 +94,14 @@ export function downloadItemsExport(items: InventoryItem[], lookups: ItemExportL
   );
 }
 
-export const CODE_EXPORT_HEADERS = ['Name', 'SKU'] as const;
+export const CODE_EXPORT_HEADERS = ['Name', 'SKU', 'Barcode'] as const;
 
-/** One row per item: its name and SKU. */
+/** One row per item: its name, SKU and barcode. */
 export function buildCodeExportRows(items: InventoryItem[]) {
-  return items.map((item) => ({ Name: item.name, SKU: item.sku }));
+  return items.map((item) => ({ Name: item.name, SKU: item.sku, Barcode: item.barcode ?? '' }));
 }
 
-/** Builds and downloads the item names and SKUs as an .xlsx file. */
+/** Builds and downloads the item names, SKUs and barcodes as an .xlsx file. */
 export function downloadCodesExport(items: InventoryItem[]) {
   return downloadSheet(
     'Codes',

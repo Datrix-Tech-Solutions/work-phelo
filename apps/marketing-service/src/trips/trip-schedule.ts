@@ -15,7 +15,8 @@ export interface WallClock {
 export interface TripWindow {
   /** YYYY-MM-DD */
   travelDate: string;
-  departureTime: string;
+  /** Null when the trip has no set departure time. */
+  departureTime: string | null;
   /** Planned return (HH:mm). Null when none was given: the trip then holds its vehicle until completed. */
   returnTime: string | null;
   /** Someone has started the trip. Only a started trip is on route. */

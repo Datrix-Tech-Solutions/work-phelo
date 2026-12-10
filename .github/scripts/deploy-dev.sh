@@ -423,6 +423,12 @@ log "✓ Infrastructure services healthy"
 
 section "Database Migrations"
 if [[ "$recovery_skip_migrations_and_seeds" == true ]]; then
+  for service in auth-service hr-service notification-service subscription-service marketing-service reinsurance-service accounting-service inventory-service; do
+    if ! docker_compose run --rm --no-deps "$service" sh -c \
+      "npx prisma@5.22.0 migrate status --schema /app/apps/$service/prisma/schema.prisma" >/dev/null 2>&1; then
+      die "DEV recovery cannot verify applied migrations for $service"
+    fi
+  done
   log "DEV recovery: skipped database migrations"
 else
   docker_compose run --rm auth-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/auth-service/prisma/schema.prisma"

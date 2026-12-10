@@ -90,11 +90,24 @@ export interface StopSnapshot {
   sortOrder: number;
 }
 
-/** "10:00–12:00", or "from 10:00, no return time" when no return time was given. */
-const windowText = (departureTime: string, returnTime: string | null) =>
-  returnTime
+/**
+ * "10:00–12:00", "from 10:00, no return time", "no set time, until 12:00" or "no set time".
+ * A trip with no departure time holds its vehicle for the whole day.
+ */
+const windowText = (
+  departureTime: string | null,
+  returnTime: string | null,
+) => {
+  if (!departureTime) {
+    return returnTime ? `no set time, until ${returnTime}` : 'no set time';
+  }
+  return returnTime
     ? `${departureTime}–${returnTime}`
     : `from ${departureTime}, no return time`;
+};
+
+/** A trip with no departure time is treated as starting at the beginning of its day. */
+const START_OF_DAY = '00:00';
 
 /** The stored fields holding what a requester asked for. */
 interface RequestPreferences {
@@ -398,7 +411,7 @@ export class RequestsService {
           : dto.purpose,
         appointmentId: appointment?.id ?? null,
         travelDate: this.toDate(dto.travelDate),
-        departureTime: dto.departureTime,
+        departureTime: dto.departureTime ?? null,
         returnTime: dto.returnTime ?? null,
         destination: appointment
           ? this.summarize(stops)
@@ -491,7 +504,11 @@ export class RequestsService {
 
     const schedule = {
       travelDate: dto.travelDate ?? this.fromDate(existing.travelDate),
-      departureTime: dto.departureTime ?? existing.departureTime,
+      // null clears the departure time; undefined leaves it alone.
+      departureTime:
+        dto.departureTime !== undefined
+          ? dto.departureTime
+          : existing.departureTime,
       // null clears the return time; undefined leaves it alone.
       returnTime:
         dto.returnTime !== undefined ? dto.returnTime : existing.returnTime,
@@ -708,14 +725,14 @@ export class RequestsService {
       dto,
       window: {
         travelDate: this.toDate(dto.travelDate),
-        departureTime: dto.departureTime,
+        departureTime: dto.departureTime ?? null,
         returnTime: dto.returnTime ?? null,
       },
       expectedStatus: Status.APPROVED,
       staleMessage: 'This trip is no longer approved',
       data: ({ reviewerName }) => ({
         travelDate: this.toDate(dto.travelDate),
-        departureTime: dto.departureTime,
+        departureTime: dto.departureTime ?? null,
         returnTime: dto.returnTime ?? null,
         previousTravelDate: existing.travelDate,
         previousDepartureTime: existing.departureTime,
@@ -809,6 +826,8 @@ export class RequestsService {
         startedByUserId: user.id,
         startedByName: starterName,
         actualDepartureTime: dto.actualDepartureTime,
+        // A trip that had no planned departure takes the real one, so it reads like any other.
+        departureTime: existing.departureTime ?? dto.actualDepartureTime,
         startingMileage: dto.startingMileage ?? null,
         startingCondition: dto.startingCondition,
         startNotes: dto.notes || null,
@@ -853,7 +872,8 @@ export class RequestsService {
         'A trip can only be completed after its return time',
       );
     }
-    if (dto.actualReturnTime <= existing.departureTime) {
+    const departed = existing.departureTime ?? existing.actualDepartureTime;
+    if (departed && dto.actualReturnTime <= departed) {
       throw new BadRequestException(
         'The actual return time must be after the departure time',
       );
@@ -990,11 +1010,9 @@ export class RequestsService {
 
     const custom = query.travelDate || query.departureTime || query.returnTime;
     if (custom) {
-      // The return time is optional, but the day and departure are needed to check anything.
-      if (!query.travelDate || !query.departureTime) {
-        throw new BadRequestException(
-          'Give the date and departure time together',
-        );
+      // The times are optional, but the day is needed to check anything.
+      if (!query.travelDate) {
+        throw new BadRequestException('Give the date with the times');
       }
       this.assertSchedule(
         query.travelDate,
@@ -1008,7 +1026,7 @@ export class RequestsService {
           id: request.id,
           tenantId: request.tenantId,
           travelDate: this.toDate(query.travelDate),
-          departureTime: query.departureTime,
+          departureTime: query.departureTime ?? null,
           returnTime: query.returnTime ?? null,
         }
       : request;
@@ -1034,7 +1052,7 @@ export class RequestsService {
         id,
         tenantId: user.tenantId,
         travelDate: this.toDate(query.travelDate),
-        departureTime: query.departureTime,
+        departureTime: query.departureTime ?? null,
         returnTime: query.returnTime ?? null,
       },
       id,
@@ -1048,7 +1066,7 @@ export class RequestsService {
       id: string;
       tenantId: string;
       travelDate: Date;
-      departureTime: string;
+      departureTime: string | null;
       returnTime: string | null;
     },
     excludeId: string,
@@ -1164,7 +1182,7 @@ export class RequestsService {
     dto: ApproveTransportRequestDto;
     window: {
       travelDate: Date;
-      departureTime: string;
+      departureTime: string | null;
       returnTime: string | null;
     };
     expectedStatus: Status;
@@ -1353,15 +1371,17 @@ export class RequestsService {
     id: string;
     tenantId: string;
     travelDate: Date;
-    departureTime: string;
+    departureTime: string | null;
     returnTime: string | null;
   }): Prisma.MarketingTransportRequestWhereInput {
+    // A trip with no departure time holds its whole day, so it starts at the beginning of it.
+    const startsAt = w.departureTime ?? START_OF_DAY;
     // The other trip ends after this one starts (or has no end).
     const endsAfterStart: Prisma.MarketingTransportRequestWhereInput = {
       OR: [
         { returnTime: null },
         { travelDate: { gt: w.travelDate } },
-        { travelDate: w.travelDate, returnTime: { gt: w.departureTime } },
+        { travelDate: w.travelDate, returnTime: { gt: startsAt } },
       ],
     };
     // The other trip starts before this one ends (always true if this one has no end).
@@ -1373,7 +1393,11 @@ export class RequestsService {
                 { travelDate: { lt: w.travelDate } },
                 {
                   travelDate: w.travelDate,
-                  departureTime: { lt: w.returnTime },
+                  // The other trip may have no departure time: then it starts with the day.
+                  OR: [
+                    { departureTime: null },
+                    { departureTime: { lt: w.returnTime } },
+                  ],
                 },
               ],
             },
@@ -1496,7 +1520,7 @@ export class RequestsService {
 
   private assertSchedule(
     travelDate: string,
-    departureTime: string,
+    departureTime: string | null | undefined,
     returnTime: string | null | undefined,
     checkPast: boolean,
   ) {
@@ -1512,7 +1536,7 @@ export class RequestsService {
       }
     }
     // The return time is optional; when given it must come after the departure.
-    if (returnTime && returnTime <= departureTime) {
+    if (returnTime && departureTime && returnTime <= departureTime) {
       throw new BadRequestException(
         'Return time must be after the departure time',
       );
@@ -1865,9 +1889,10 @@ export class RequestsService {
             condition: row.startingCondition,
             notes: row.startNotes,
             // Positive = left late, negative = early.
-            minutesLate: row.actualDepartureTime
-              ? minutesBetween(row.departureTime, row.actualDepartureTime)
-              : null,
+            minutesLate:
+              row.actualDepartureTime && row.departureTime
+                ? minutesBetween(row.departureTime, row.actualDepartureTime)
+                : null,
           }
         : null,
       completion: row.completedAt

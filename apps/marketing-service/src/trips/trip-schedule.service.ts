@@ -17,7 +17,8 @@ import {
 export interface ScheduledTrip {
   requestId: string;
   travelDate: string;
-  departureTime: string;
+  /** Null when the trip had no set departure time. */
+  departureTime: string | null;
   /** Null when the trip had no planned return time. */
   returnTime: string | null;
   destination: string;
@@ -40,7 +41,7 @@ export interface ScheduledTrip {
 export interface CompletedTrip {
   requestId: string;
   travelDate: string;
-  departureTime: string;
+  departureTime: string | null;
   returnTime: string | null;
   /** When the vehicle really got back (HH:mm); null for trips completed before this was recorded. */
   actualReturnTime: string | null;
@@ -114,7 +115,12 @@ export class TripScheduleService {
         status: MarketingTransportRequestStatus.APPROVED,
         OR: owners,
       },
-      orderBy: [{ travelDate: 'asc' }, { departureTime: 'asc' }, { id: 'asc' }],
+      // A trip with no set time starts with its day, so it sorts first.
+      orderBy: [
+        { travelDate: 'asc' },
+        { departureTime: { sort: 'asc', nulls: 'first' } },
+        { id: 'asc' },
+      ],
     });
 
     const live = options.withVehicleInfo
@@ -181,7 +187,7 @@ export class TripScheduleService {
         where,
         orderBy: [
           { travelDate: 'desc' },
-          { departureTime: 'desc' },
+          { departureTime: { sort: 'desc', nulls: 'last' } },
           { id: 'asc' },
         ],
         skip: (page - 1) * limit,

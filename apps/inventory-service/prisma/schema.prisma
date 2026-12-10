@@ -227,6 +227,8 @@ model InventoryItem {
   tenantId           String
   name               String
   sku                String
+  // System-generated EAN-13; null on items created before barcodes existed.
+  barcode            String?
   categoryId         String
   subcategoryId      String?
   unitOfMeasureId    String
@@ -251,6 +253,7 @@ model InventoryItem {
   transferLines      StockTransferLine[]
 
   @@unique([tenantId, sku])
+  @@unique([tenantId, barcode])
   @@unique([tenantId, id])
   @@index([tenantId, categoryId])
   @@index([tenantId, subcategoryId])
@@ -375,6 +378,8 @@ model ItemVariant {
   tenantId  String
   itemId    String
   name      String
+  // System-generated EAN-13; null on variants created before barcodes existed.
+  barcode   String?
   status    InventoryConfigurationStatus @default(ACTIVE)
   createdAt DateTime                     @default(now())
   updatedAt DateTime                     @updatedAt
@@ -384,6 +389,7 @@ model ItemVariant {
   lots      StockLot[]
 
   @@unique([tenantId, itemId, name])
+  @@unique([tenantId, barcode])
   @@unique([tenantId, id])
   @@schema("inventory")
 }

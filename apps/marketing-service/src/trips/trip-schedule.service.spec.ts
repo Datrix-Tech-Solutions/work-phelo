@@ -210,7 +210,7 @@ describe('TripScheduleService', () => {
       });
       expect(query.orderBy).toEqual([
         { travelDate: 'desc' },
-        { departureTime: 'desc' },
+        { departureTime: { sort: 'desc', nulls: 'last' } },
         { id: 'asc' },
       ]);
     });

@@ -86,7 +86,7 @@ export const transportRequests: ReportDefinition = {
           ],
           rows: requests.map((r) => [
             formatDate(r.travelDate),
-            r.departureTime,
+            r.departureTime ?? '—',
             r.requester.name,
             r.requester.department ?? '—',
             r.destination,
@@ -98,7 +98,7 @@ export const transportRequests: ReportDefinition = {
           ]),
           csvRows: requests.map((r) => [
             r.travelDate,
-            r.departureTime,
+            r.departureTime ?? '',
             r.requester.name,
             r.requester.department ?? '',
             r.destination,

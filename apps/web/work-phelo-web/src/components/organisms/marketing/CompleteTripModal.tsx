@@ -52,6 +52,8 @@ function CompleteForm({ request, onClose }: { request: TransportRequest; onClose
   const [notes, setNotes] = useState('');
   const [errors, setErrors] = useState<Errors>({});
   const startingMileage = request.start?.mileage ?? null;
+  // When the vehicle really left; a trip with no planned departure has only this.
+  const departed = request.start?.actualDepartureTime ?? request.departureTime;
   const actualReturnTime = returnEdit ?? options?.now.time ?? '';
   const condition = conditionEdit ?? options?.condition ?? request.start?.condition ?? '';
   // Places already on the trip can't be added again.
@@ -78,7 +80,7 @@ function CompleteForm({ request, onClose }: { request: TransportRequest; onClose
     const next: Errors = {};
     if (!actualReturnTime) {
       next.return = 'Enter the time the vehicle got back.';
-    } else if (actualReturnTime <= (request.start?.actualDepartureTime ?? request.departureTime)) {
+    } else if (departed && actualReturnTime <= departed) {
       next.return = 'The return time must be after the departure time.';
     }
     if (ending !== null && startingMileage !== null && ending < startingMileage) {
