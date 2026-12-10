@@ -34,10 +34,10 @@ export const PERMISSION_TAG_GROUPS: PermissionTagGroup[] = [
     tags: [{ key: 'grant_all_permissions', label: 'Grant All Permissions' }],
   },
   {
-    group: 'Dashboard & Reports',
+    group: 'Dashboard & Analytics',
     tags: [
       { key: 'view_hr_dashboard', label: 'View HR Dashboard' },
-      { key: 'view_hr_reports', label: 'View HR Reports' },
+      { key: 'view_hr_reports', label: 'View HR Analytics' },
     ],
   },
   {
@@ -139,7 +139,7 @@ export const PERMISSION_TAG_MAPPING: Record<
   // Administration
   grant_all_permissions: null,
 
-  // Dashboard & Reports
+  // Dashboard & Analytics
   view_hr_dashboard: [{ resource: 'hr.dashboard', action: 'VIEW' }],
   view_hr_reports: [{ resource: 'hr.reports', action: 'VIEW' }],
 

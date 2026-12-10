@@ -128,9 +128,9 @@ export const HR_NAV_GROUPS: NavGroup[] = [
       // },
       {
         key: 'reports',
-        label: 'Reports',
+        label: 'Analytics',
         icon: <ReportsIcon />,
-        href: 'reports',
+        href: 'analytics',
         enabled: true,
         active: true,
       },

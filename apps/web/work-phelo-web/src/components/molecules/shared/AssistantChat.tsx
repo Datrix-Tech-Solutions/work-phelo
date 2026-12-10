@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, SendHorizontal, Trash2 } from 'lucide-react';
 import { Button } from '@/components/atoms/Button';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
@@ -13,7 +13,7 @@ import {
   useDeleteAiConversation,
   useSendAiQuestion,
 } from '@/hooks/useAiConversations';
-import { cn } from '@/lib/utils';
+import { cardClass, cn } from '@/lib/utils';
 
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', {
@@ -36,7 +36,16 @@ function ErrorLine({ error, onRetry }: { error: unknown; onRetry?: () => void })
   );
 }
 
-function ConversationList({ onOpen }: { onOpen: (id: string) => void }) {
+function ConversationList({
+  activeId,
+  onOpen,
+  onNew,
+}: {
+  activeId: string | null;
+  onOpen: (id: string) => void;
+  /** Replaces creating a conversation straight away. */
+  onNew?: () => void;
+}) {
   const list = useAiConversationList();
   const create = useCreateAiConversation();
   const conversations = list.data?.pages.flatMap((p) => p.items) ?? [];
@@ -46,7 +55,12 @@ function ConversationList({ onOpen }: { onOpen: (id: string) => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-col gap-2 p-4 pb-2">
-        <Button size="sm" onClick={startNew} isLoading={create.isPending} loadingText="Starting...">
+        <Button
+          size="sm"
+          onClick={onNew ?? startNew}
+          isLoading={create.isPending}
+          loadingText="Starting..."
+        >
           New conversation
         </Button>
         {create.isError && <ErrorLine error={create.error} />}
@@ -65,7 +79,11 @@ function ConversationList({ onOpen }: { onOpen: (id: string) => void }) {
                 <button
                   type="button"
                   onClick={() => onOpen(conversation.id)}
-                  className="flex w-full flex-col px-4 py-3 text-left hover:bg-gray-50"
+                  aria-current={conversation.id === activeId || undefined}
+                  className={cn(
+                    'flex w-full flex-col px-4 py-3 text-left hover:bg-gray-50',
+                    conversation.id === activeId && 'bg-gray-100',
+                  )}
                 >
                   <span className="text-sm font-semibold text-gray-900">
                     Conversation · {formatDate(conversation.createdAt)}
@@ -113,11 +131,87 @@ function Bubble({ mine, children }: { mine: boolean; children: React.ReactNode }
   );
 }
 
-function ConversationView({ id, onBack }: { id: string; onBack: () => void }) {
-  const conversation = useAiConversation(id);
-  const send = useSendAiQuestion(id);
+function Composer({
+  draft,
+  onDraftChange,
+  canSend,
+  onSend,
+}: {
+  draft: string;
+  onDraftChange: (draft: string) => void;
+  canSend: boolean;
+  onSend: () => void;
+}) {
   const eligibility = useAiEligibility().data;
   const suggestions = eligibility?.livePilot?.questions ?? eligibility?.demo?.questions ?? [];
+
+  return (
+    <div className="mx-auto w-full max-w-3xl shrink-0">
+      <div className="shrink-0 border-t border-gray-100 px-2 pt-2">
+        <SearchSelect
+          placeholder="Suggested questions"
+          options={suggestions.map((question) => ({ value: question, label: question }))}
+          // Picking one only fills the box below, so it can be read or edited before sending.
+          value=""
+          onChange={onDraftChange}
+        />
+      </div>
+
+      <form
+        className="shrink-0 p-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSend();
+        }}
+      >
+        <div className="rounded-xl border border-gray-200 p-2 transition focus-within:border-(--module-btn-bg,var(--color-brand)) focus-within:ring-2 focus-within:ring-(--module-btn-bg,var(--color-brand))/20">
+          <textarea
+            rows={2}
+            maxLength={2000}
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter sends and Shift+Enter breaks the line, unless a word is still being composed.
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              onSend();
+            }}
+            aria-label="Message"
+            placeholder="Type a message"
+            className="block w-full resize-none bg-transparent px-1 text-sm text-gray-900 focus:outline-none"
+          />
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={!canSend || !draft.trim()}
+              aria-label="Send message"
+              className="rounded-lg p-1.5 text-(--module-btn-bg,var(--color-brand)) transition hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <SendHorizontal className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function ConversationView({
+  id,
+  expanded,
+  firstQuestion,
+  onFirstQuestionSent,
+  onBack,
+}: {
+  id: string;
+  expanded: boolean;
+  /** Typed before the conversation existed, so it is sent as soon as this opens. */
+  firstQuestion: string | null;
+  onFirstQuestionSent: () => void;
+  onBack: () => void;
+}) {
+  const conversation = useAiConversation(id);
+  const send = useSendAiQuestion(id);
   const remove = useDeleteAiConversation();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [draft, setDraft] = useState('');
@@ -135,6 +229,17 @@ function ConversationView({ id, onBack }: { id: string; onBack: () => void }) {
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'nearest' });
   }, [messages.length, send.isPending]);
+
+  const { mutate } = send;
+  useEffect(() => {
+    if (!firstQuestion) return;
+    // Deferred, so that React's double run of effects in development sends it only once.
+    const timer = setTimeout(() => {
+      onFirstQuestionSent();
+      mutate(firstQuestion);
+    });
+    return () => clearTimeout(timer);
+  }, [firstQuestion, onFirstQuestionSent, mutate]);
 
   const canSend = !send.isPending && conversation.isSuccess;
   const ask = (text: string) => {
@@ -154,13 +259,16 @@ function ConversationView({ id, onBack }: { id: string; onBack: () => void }) {
         <button
           type="button"
           onClick={onBack}
-          className="flex items-center text-xs font-semibold text-gray-600 hover:text-gray-900"
+          className={cn(
+            'flex items-center text-xs font-semibold text-gray-600 hover:text-gray-900',
+            expanded && 'md:hidden',
+          )}
         >
           <ChevronLeft className="h-4 w-4" />
           Conversations
         </button>
         {confirmingDelete ? (
-          <span className="flex items-center gap-2">
+          <span className="ml-auto flex items-center gap-2">
             <Button size="xs" variant="secondary" onClick={() => setConfirmingDelete(false)}>
               Cancel
             </Button>
@@ -179,93 +287,103 @@ function ConversationView({ id, onBack }: { id: string; onBack: () => void }) {
             type="button"
             onClick={() => setConfirmingDelete(true)}
             aria-label="Delete conversation"
-            className="p-1 text-gray-400 hover:text-red-600"
+            className="ml-auto p-1 text-gray-400 hover:text-red-600"
           >
             <Trash2 className="h-4 w-4" />
           </button>
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3" aria-live="polite">
-        {remove.isError && <ErrorLine error={remove.error} />}
-        {conversation.isLoading && (
-          <p role="status" className="text-sm text-gray-500">
-            Loading messages…
-          </p>
-        )}
-        {conversation.isSuccess && messages.length === 0 && !send.isPending && (
-          <p className="text-sm text-gray-500">Type a message to start.</p>
-        )}
-        {messages.map((message) => (
-          <Bubble key={message.id} mine={message.role === 'USER'}>
-            {message.content}
-          </Bubble>
-        ))}
-        {send.isPending && (
-          <>
-            {messages.length <= countAtSend && <Bubble mine>{send.variables}</Bubble>}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 p-3" aria-live="polite">
+          {remove.isError && <ErrorLine error={remove.error} />}
+          {conversation.isLoading && (
+            <p role="status" className="text-sm text-gray-500">
+              Loading messages…
+            </p>
+          )}
+          {conversation.isSuccess && messages.length === 0 && !send.isPending && (
+            <p className="text-sm text-gray-500">Type a message to start.</p>
+          )}
+          {messages.map((message) => (
+            <Bubble key={message.id} mine={message.role === 'USER'}>
+              {message.content}
+            </Bubble>
+          ))}
+          {(send.isPending || send.isError) && messages.length <= countAtSend && (
+            <Bubble mine>{send.variables}</Bubble>
+          )}
+          {send.isPending && (
             <p role="status" className="text-xs text-gray-400">
               Replying…
             </p>
-          </>
-        )}
-        {conversation.isError && (
-          <ErrorLine error={conversation.error} onRetry={() => void conversation.refetch()} />
-        )}
-        {send.isError && (
-          <ErrorLine error={send.error} onRetry={() => send.mutate(send.variables)} />
-        )}
-        <div ref={endRef} />
+          )}
+          {conversation.isError && (
+            <ErrorLine error={conversation.error} onRetry={() => void conversation.refetch()} />
+          )}
+          {send.isError && (
+            <ErrorLine error={send.error} onRetry={() => send.mutate(send.variables)} />
+          )}
+          <div ref={endRef} />
+        </div>
       </div>
 
-      <div className="shrink-0 border-t border-gray-100 px-2 pt-2">
-        <SearchSelect
-          placeholder="Suggested questions"
-          options={suggestions.map((question) => ({ value: question, label: question }))}
-          // Picking one only fills the box below, so it can be read or edited before sending.
-          value=""
-          onChange={setDraft}
-        />
-      </div>
-
-      <form
-        className="flex shrink-0 items-end gap-2 p-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          sendDraft();
-        }}
-      >
-        <textarea
-          rows={2}
-          maxLength={2000}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            // Enter sends and Shift+Enter breaks the line, unless a word is still being composed.
-            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
-            e.preventDefault();
-            sendDraft();
-          }}
-          aria-label="Message"
-          placeholder="Type a message"
-          className="min-w-0 flex-1 resize-none rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-900 focus:border-(--module-btn-bg,var(--color-brand)) focus:outline-none"
-        />
-        <Button
-          type="submit"
-          size="xs"
-          disabled={!canSend || !draft.trim()}
-          aria-label="Send message"
-          className="h-8"
-        >
-          <SendHorizontal className="h-4 w-4" />
-        </Button>
-      </form>
+      <Composer draft={draft} onDraftChange={setDraft} canSend={canSend} onSend={sendDraft} />
     </div>
   );
 }
 
-export function AssistantChat() {
+function NewConversation({
+  onStarted,
+  onBack,
+}: {
+  onStarted: (id: string, question: string) => void;
+  onBack: () => void;
+}) {
+  const create = useCreateAiConversation();
+  const [draft, setDraft] = useState('');
+
+  const start = () => {
+    const question = draft.trim();
+    if (!question || create.isPending) return;
+    create.mutate(undefined, { onSuccess: (c) => onStarted(c.id, question) });
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <button
+        type="button"
+        onClick={onBack}
+        className="flex items-center self-start p-2 text-xs font-semibold text-gray-600 hover:text-gray-900 md:hidden"
+      >
+        <ChevronLeft className="h-4 w-4" />
+        Conversations
+      </button>
+      <div className="flex flex-1 flex-col justify-center gap-3 py-4">
+        <p className="text-center text-lg font-semibold text-gray-900">Start a new conversation</p>
+        {create.isError && (
+          <div className="mx-auto">
+            <ErrorLine error={create.error} />
+          </div>
+        )}
+        <Composer
+          draft={draft}
+          onDraftChange={setDraft}
+          canSend={!create.isPending}
+          onSend={start}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Opened from the history list to write a conversation that does not exist yet. */
+const NEW = 'new';
+
+export function AssistantChat({ expanded }: { expanded: boolean }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const [firstQuestion, setFirstQuestion] = useState<string | null>(null);
+  const clearFirstQuestion = useCallback(() => setFirstQuestion(null), []);
   const eligibility = useAiEligibility();
   const available =
     eligibility.data?.inferenceAvailable === true || eligibility.data?.demo?.configured === true;
@@ -284,13 +402,60 @@ export function AssistantChat() {
     );
   }
 
+  const conversationId = openId === NEW ? null : openId;
+  const open = (id: string) => {
+    setFirstQuestion(null);
+    setOpenId(id);
+  };
+
+  // Both sizes share one structure, so expanding keeps the open chat and what is typed in it.
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {openId ? (
-        <ConversationView key={openId} id={openId} onBack={() => setOpenId(null)} />
-      ) : (
-        <ConversationList onOpen={setOpenId} />
-      )}
+    <div className={cn('flex min-h-0 flex-1', expanded && 'gap-3 p-3')}>
+      <div
+        className={cn(
+          'min-h-0 flex-col',
+          expanded
+            ? cardClass(cn('w-full overflow-hidden md:flex md:w-72', openId ? 'hidden' : 'flex'))
+            : conversationId
+              ? 'hidden'
+              : 'flex flex-1',
+        )}
+      >
+        <ConversationList
+          activeId={conversationId}
+          onOpen={open}
+          onNew={expanded ? () => setOpenId(NEW) : undefined}
+        />
+      </div>
+      <div
+        className={cn(
+          'min-h-0 min-w-0 flex-1 flex-col',
+          expanded
+            ? cardClass(cn('overflow-hidden md:flex', openId ? 'flex' : 'hidden'))
+            : conversationId
+              ? 'flex'
+              : 'hidden',
+        )}
+      >
+        {conversationId ? (
+          <ConversationView
+            key={conversationId}
+            id={conversationId}
+            expanded={expanded}
+            firstQuestion={firstQuestion}
+            onFirstQuestionSent={clearFirstQuestion}
+            onBack={() => setOpenId(null)}
+          />
+        ) : (
+          <NewConversation
+            onStarted={(id, question) => {
+              setFirstQuestion(question);
+              setOpenId(id);
+            }}
+            onBack={() => setOpenId(null)}
+          />
+        )}
+      </div>
     </div>
   );
 }

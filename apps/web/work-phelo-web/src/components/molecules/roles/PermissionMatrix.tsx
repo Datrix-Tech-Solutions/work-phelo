@@ -95,7 +95,7 @@ const RESOURCE_GROUPS: ResourceGroup[] = [
     resources: ['hr.dashboard', 'hr.reports'],
     resourceLabels: {
       'hr.dashboard': 'HR Dashboard',
-      'hr.reports': 'Reports',
+      'hr.reports': 'Analytics',
     },
     resourceActions: {
       'hr.dashboard': ['VIEW'],

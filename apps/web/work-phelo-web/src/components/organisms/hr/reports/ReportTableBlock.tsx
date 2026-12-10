@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Column, DataTable } from '@/components/organisms/shared/DataTable';
-import { useRunReportBlock } from '@/hooks/hr/useReports';
+import { useFilterCaption, useRunReportBlock } from '@/hooks/hr/useReports';
 import { apiErrorMessage } from '@/lib/apiError';
 import { formatDate } from '@/lib/formatters';
 import { ReportBlock, ReportPeriod } from '@/types/reports';
@@ -27,6 +27,7 @@ export function ReportTableBlock({ block, period }: ReportTableBlockProps) {
     pageSize: PAGE_SIZE,
   });
   const result = data?.type === 'TABLE' ? data : null;
+  const filtered = useFilterCaption(block, period);
 
   const columns: Column<Row>[] = (result?.columns ?? []).map((column) => ({
     key: column.key,
@@ -55,6 +56,7 @@ export function ReportTableBlock({ block, period }: ReportTableBlockProps) {
   return (
     <div className="flex flex-col gap-2">
       {block.title && <h3 className="text-sm font-semibold text-gray-900">{block.title}</h3>}
+      {filtered && <p className="text-xs text-gray-500">Filtered to {filtered}</p>}
       <DataTable
         columns={columns}
         data={rows}

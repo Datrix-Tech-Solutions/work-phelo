@@ -1,18 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { ReactNode, useState } from 'react';
 import { ScatterChart } from '@mui/x-charts/ScatterChart';
 import { Skeleton } from '@/components/atoms/Skeleton';
 import { PieBreakdown } from '@/components/molecules/hr/projects/PieBreakdown';
 import { ChartTooltip } from '@/components/molecules/shared/ChartTooltip';
 import { PeriodBarChart } from '@/components/molecules/shared/PeriodBarChart';
 import { PeriodLineChart } from '@/components/molecules/shared/PeriodLineChart';
-import { useRunReportBlock } from '@/hooks/hr/useReports';
+import { useFilterCaption, useRunReportBlock } from '@/hooks/hr/useReports';
 import { useElementSize } from '@/hooks/useElementSize';
 import { apiErrorMessage } from '@/lib/apiError';
 import { CHART_TYPE_LABELS } from '@/lib/hr/reportBuilder';
-import { cardClass, cn } from '@/lib/utils';
-import { ChartResult, ReportBlock, ReportPeriod } from '@/types/reports';
+import { cardClass } from '@/lib/utils';
+import { ChartResult, ChartType, ReportBlock, ReportPeriod } from '@/types/reports';
 
 const COLORS = [
   '#2a78d6',
@@ -27,18 +27,18 @@ const COLORS = [
   '#84cc16',
 ];
 
-/** Past these, a card is too crowded at normal width: bars side by side, or points along a line. */
-const WIDE_BARS = 8;
-const WIDE_POINTS = 12;
+// Heights in pixels. A horizontal bar chart gets a row per group on top of its heading and axis.
+const CARD_HEIGHT = 240;
+const MAX_CARD_HEIGHT = 960;
+const CARD_CHROME = 90;
+const GROUP_HEIGHT = 26;
+const COMPARED_GROUP_HEIGHT = 36;
 
-/** Whether a chart has enough along its horizontal axis to need a wider card. Horizontal bars,
- * pies and scatters gain little from extra width. */
-function needsWideCard(result: ChartResult) {
-  if (result.chartType === 'LINE' || result.chartType === 'AREA') {
-    return result.rows.length > WIDE_POINTS;
-  }
-  if (result.chartType === 'BAR') return result.rows.length * result.measures.length > WIDE_BARS;
-  return result.chartType === 'BAR_STACKED' && result.rows.length > WIDE_BARS;
+function chartHeight(chartType: ChartType | undefined, result: ChartResult | null) {
+  if (chartType !== 'BAR_HORIZONTAL' || !result) return CARD_HEIGHT;
+  const perGroup = result.measures.length > 1 ? COMPARED_GROUP_HEIGHT : GROUP_HEIGHT;
+  const wanted = CARD_CHROME + result.rows.length * perGroup;
+  return Math.min(MAX_CARD_HEIGHT, Math.max(CARD_HEIGHT, wanted));
 }
 
 const AXIS_TEXT = { fontSize: 11, fill: 'var(--color-gray-700)' };
@@ -111,31 +111,19 @@ interface ReportChartBlockProps {
   period: ReportPeriod;
   /** Shown when the block has no title of its own. */
   fallbackTitle: string;
-  className?: string;
 }
 
-/** One chart of a report, drawn as the matching dashboard card. It sizes itself within the
- * report's wrapping row: it grows to share the space, a wide one claiming more, up to half the row. */
-export function ReportChartBlock({
-  block,
-  period,
-  fallbackTitle,
-  className: extraClassName,
-}: ReportChartBlockProps) {
+/** One chart of a report, drawn as the matching dashboard card. It sets its own height; the grid sets its width. */
+export function ReportChartBlock({ block, period, fallbackTitle }: ReportChartBlockProps) {
   const { data, isLoading, isError, error } = useRunReportBlock('CHART', block, period);
   const result = data?.type === 'CHART' ? data : null;
   const chartType = result?.chartType ?? block.chartType;
-  const className = cn(
-    // Never more than half the row (less half the gap), except on small screens.
-    'min-w-0 lg:max-w-[calc(50%-0.375rem)]',
-    result && needsWideCard(result) ? 'flex-[2_1_44rem]' : 'flex-[1_1_22rem]',
-    extraClassName,
-  );
-
   const title = block.title || fallbackTitle;
+  const filtered = useFilterCaption(block, period);
   const subtitle = [
     chartType ? CHART_TYPE_LABELS[chartType] : '',
     result?.groupBy ? `by ${result.groupBy.label.toLowerCase()}` : '',
+    filtered,
     result?.truncated ? 'incomplete, dataset too large' : '',
   ]
     .filter(Boolean)
@@ -167,15 +155,19 @@ export function ReportChartBlock({
     errorText,
     emptyText: EMPTY_TEXT,
     axisFormatter: formatTick,
-    className,
+    className: 'h-full',
   };
 
+  const frame = (chart: ReactNode) => (
+    <div style={{ height: chartHeight(chartType, result) }}>{chart}</div>
+  );
+
   if (chartType === 'LINE' || chartType === 'AREA') {
-    return <PeriodLineChart {...shared} area={chartType === 'AREA'} />;
+    return frame(<PeriodLineChart {...shared} area={chartType === 'AREA'} />);
   }
 
   if (chartType === 'BAR' || chartType === 'BAR_STACKED' || chartType === 'BAR_HORIZONTAL') {
-    return (
+    return frame(
       <PeriodBarChart
         {...shared}
         stacked={chartType === 'BAR_STACKED'}
@@ -183,7 +175,7 @@ export function ReportChartBlock({
         wholeNumbers={series.every((s) =>
           s.data.every((value) => value === null || Number.isInteger(value)),
         )}
-      />
+      />,
     );
   }
 
@@ -197,13 +189,8 @@ export function ReportChartBlock({
     }));
   const isEmpty = chartType === 'SCATTER' ? !result?.points?.length : slices.length === 0;
 
-  return (
-    <div
-      className={cn(
-        cardClass('relative hover:z-20 flex flex-col gap-2 p-3 h-60', 'glass'),
-        className,
-      )}
-    >
+  return frame(
+    <div className={cardClass('relative hover:z-20 flex h-full flex-col gap-2 p-3', 'glass')}>
       <div className="flex flex-col">
         <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
         <span className="text-xs text-gray-400">{subtitle}</span>
@@ -225,6 +212,6 @@ export function ReportChartBlock({
           formatValue={formatNumber}
         />
       )}
-    </div>
+    </div>,
   );
 }

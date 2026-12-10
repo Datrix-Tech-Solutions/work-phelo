@@ -1,29 +1,31 @@
 'use client';
 
-import { ReportChartBlock } from '@/components/organisms/hr/reports/ReportChartBlock';
+import { ReportChartGrid } from '@/components/organisms/hr/reports/ReportChartGrid';
+import { ReportPivotBlock } from '@/components/organisms/hr/reports/ReportPivotBlock';
 import { ReportTableBlock } from '@/components/organisms/hr/reports/ReportTableBlock';
-import { ReportSpec } from '@/types/reports';
+import { ReportBlock, ReportSpec } from '@/types/reports';
 
 interface ReportViewProps {
   spec: ReportSpec;
+  /** Called when charts are dragged into a new order. */
+  onReorder: (blocks: ReportBlock[]) => void;
 }
 
-/** Draws a report: its table, or its charts, as many to a row as fit. */
-export function ReportView({ spec }: ReportViewProps) {
+/** Draws a report: its table, or its charts, which can be moved around. */
+export function ReportView({ spec, onReorder }: ReportViewProps) {
   if (spec.type === 'TABLE') {
-    return spec.blocks[0] ? <ReportTableBlock block={spec.blocks[0]} period={spec.period} /> : null;
+    const [block] = spec.blocks;
+    if (!block) return null;
+    if (block.pivot) return <ReportPivotBlock block={block} period={spec.period} />;
+    // A changed report starts again on page one with its own sort.
+    return (
+      <ReportTableBlock
+        key={JSON.stringify([block, spec.period])}
+        block={block}
+        period={spec.period}
+      />
+    );
   }
 
-  return (
-    <div className="flex flex-wrap gap-3">
-      {spec.blocks.map((block, index) => (
-        <ReportChartBlock
-          key={index}
-          block={block}
-          period={spec.period}
-          fallbackTitle={`Chart ${index + 1}`}
-        />
-      ))}
-    </div>
-  );
+  return <ReportChartGrid blocks={spec.blocks} period={spec.period} onReorder={onReorder} />;
 }

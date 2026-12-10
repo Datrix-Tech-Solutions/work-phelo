@@ -25,6 +25,7 @@ import { ModuleGuard } from '../auth/guards/module.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RequireModule } from '../auth/decorators/module.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { ReportEmployeesDto } from './dto/report-employees.dto';
 import { RunReportDto } from './dto/run-report.dto';
 import { SaveReportDto } from './dto/save-report.dto';
 import { UpdateReportDto } from './dto/update-report.dto';
@@ -57,6 +58,15 @@ export class ReportsController {
   @ApiResponse({ status: 400, description: 'Block does not fit the catalog' })
   run(@Req() req: AuthenticatedRequest, @Body() dto: RunReportDto) {
     return this.reportsService.run(req.user, dto);
+  }
+
+  @Post('employees')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Employees a dataset can be narrowed to' })
+  @ApiResponse({ status: 200, description: 'Employees returned' })
+  @ApiResponse({ status: 403, description: 'No access to the dataset' })
+  employees(@Req() req: AuthenticatedRequest, @Body() dto: ReportEmployeesDto) {
+    return this.reportsService.employees(req.user, dto);
   }
 
   @Get('saved')

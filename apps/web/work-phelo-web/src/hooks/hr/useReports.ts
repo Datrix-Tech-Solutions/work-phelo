@@ -1,8 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { filterCaption } from '@/lib/hr/reportBuilder';
 import {
+  EMPLOYEE_FILTER,
   ReportBlock,
   ReportCatalog,
+  ReportEmployee,
   ReportPeriod,
   ReportResult,
   ReportSpec,
@@ -22,14 +25,14 @@ export function useReportCatalog() {
   });
 }
 
-/** Runs one block. Each block of a report loads and fails on its own. */
-export function useRunReportBlock(
+/** The query that runs one block, shared by whatever needs its result. */
+export const runReportBlockQuery = (
   type: ReportType,
   block: ReportBlock,
   period: ReportPeriod,
   paging?: { page: number; pageSize: number },
-) {
-  return useQuery({
+) =>
+  queryOptions({
     queryKey: ['reports', 'run', type, block, period, paging] as const,
     queryFn: async () => {
       const res = await api.post<ReportResult>('/hr/reports/run', {
@@ -40,9 +43,44 @@ export function useRunReportBlock(
       });
       return res.data;
     },
-    placeholderData: (previous) => previous,
     retry: false,
   });
+
+/** Runs one block. Each block of a report loads and fails on its own. */
+export function useRunReportBlock(
+  type: ReportType,
+  block: ReportBlock,
+  period: ReportPeriod,
+  paging?: { page: number; pageSize: number },
+) {
+  return useQuery({
+    ...runReportBlockQuery(type, block, period, paging),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** The employees a dataset can be narrowed to for these dates. */
+export const reportEmployeesQuery = (dataset: string, period: ReportPeriod) =>
+  queryOptions({
+    queryKey: ['reports', 'employees', dataset, period] as const,
+    queryFn: async () => {
+      const res = await api.post<ReportEmployee[]>('/hr/reports/employees', {
+        dataset,
+        period: period.from || period.to ? period : undefined,
+      });
+      return res.data;
+    },
+    retry: false,
+  });
+
+/** A block's filters in words, with employee ids turned into names. */
+export function useFilterCaption(block: ReportBlock, period: ReportPeriod) {
+  const byEmployee = block.filters?.some((f) => f.field === EMPLOYEE_FILTER && f.values.length > 0);
+  const { data } = useQuery({
+    ...reportEmployeesQuery(block.dataset, period),
+    enabled: !!byEmployee,
+  });
+  return filterCaption(block, data && new Map(data.map((e) => [e.id, e.name])));
 }
 
 export function useSavedReports() {

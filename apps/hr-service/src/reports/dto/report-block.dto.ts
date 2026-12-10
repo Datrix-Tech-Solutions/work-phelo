@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsDefined,
   IsIn,
   IsOptional,
   IsString,
@@ -56,6 +57,29 @@ export class ReportMeasureDto {
   @ApiProperty({ enum: AGGREGATIONS })
   @IsIn(AGGREGATIONS)
   aggregation!: Aggregation;
+}
+
+export class ReportPivotDto {
+  @ApiProperty({
+    type: ReportGroupByDto,
+    description: 'Down the side. The field "__employee" gives a row each.',
+  })
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => ReportGroupByDto)
+  rows!: ReportGroupByDto;
+
+  @ApiPropertyOptional({ type: ReportGroupByDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ReportGroupByDto)
+  columns?: ReportGroupByDto;
+
+  @ApiProperty({ type: ReportMeasureDto })
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => ReportMeasureDto)
+  value!: ReportMeasureDto;
 }
 
 export class ReportScatterDto {
@@ -116,6 +140,16 @@ export class ReportBlockDto {
   @ValidateNested()
   @Type(() => ReportSortDto)
   sort?: ReportSortDto;
+
+  @ApiPropertyOptional({
+    type: ReportPivotDto,
+    description:
+      'Table blocks only: sum the records up instead of listing them.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ReportPivotDto)
+  pivot?: ReportPivotDto;
 
   @ApiPropertyOptional({ enum: CHART_TYPES })
   @IsOptional()
