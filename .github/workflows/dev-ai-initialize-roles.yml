@@ -79,6 +79,8 @@ jobs:
           directory="$(mktemp -d /tmp/workphelo-dev-ai-role-init.XXXXXX)"
           trap 'rm -rf -- "$directory"' EXIT
           tar -xf - -C "$directory"
+          # The non-root Auth image reads only the reviewed code through its bind mount.
+          chmod 0444 "$directory/initializer.cjs"
           for service in auth-service ai-service api-gateway; do
             id="$(docker ps -q --filter label=com.docker.compose.project=workphelo-dev --filter "label=com.docker.compose.service=$service")"
             [ -n "$id" ] || exit 1

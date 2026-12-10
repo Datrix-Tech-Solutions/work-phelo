@@ -91,6 +91,9 @@ jobs:
           bundle="$(mktemp -d /tmp/workphelo-dev-ai-db.XXXXXX)"
           trap 'rm -rf -- "$bundle"' EXIT
           tar -xf - -C "$bundle"
+          # Only reviewed code and migration files are mounted in the non-root containers.
+          find "$bundle/assets" -type d -exec chmod 0555 {} +
+          find "$bundle/assets" -type f -exec chmod 0444 {} +
           timeout 9m bash "$bundle/bootstrap.sh" "$bundle"
           REMOTE
           )"
