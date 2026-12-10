@@ -41,6 +41,11 @@ node - <<'"'"'NODE'"'"'
 const { databaseTarget } = require("/reviewed/dev-ai-shared-database-target.cjs");
 const { createAiClient } = require("./dist/persistence/ai-database.service");
 require.resolve("./dist/config/dev-shared-database-preflight.js");
+const safeCodes = new Set([
+  "P1000", "P1001", "P1002", "P1003", "P1010", "P1011", "P1013", "P1017",
+  "P2010", "28000", "28P01", "3D000", "42501", "53300", "57P03"
+]);
+let stage = "configuration";
 async function check() {
   const url = new URL(process.env.DATABASE_URL);
   if (url.username !== "pilot_app" || url.searchParams.getAll("schema").length !== 1 ||
@@ -48,16 +53,19 @@ async function check() {
       [...url.searchParams.keys()].some(key => !["schema","sslmode","sslcert","sslaccept",
         "connection_limit","connect_timeout","pool_timeout","statement_cache_size","pgbouncer"].includes(key)) ||
       databaseTarget(url.toString()) !== process.env.DEV_AI_SHARED_DB_TARGET_SHA256) throw new Error();
+  stage = "connection";
   const db = createAiClient(process.env.DATABASE_URL);
   try {
     const [row] = await db.$queryRaw`SELECT current_database() AS db, current_user AS role`;
+    stage = "server identity";
     if (row.role !== "pilot_app" || row.db !== decodeURIComponent(url.pathname.slice(1))) throw new Error();
   } finally {
     await db.$disconnect();
   }
 }
-check().catch(() => {
-  console.error("Restricted DEV AI runtime identity or target unavailable.");
+check().catch(error => {
+  const code = [error?.meta?.code, error?.errorCode, error?.code].find(value => safeCodes.has(value));
+  console.error("Restricted DEV AI runtime check stopped at " + stage + " (" + (code ?? "unclassified") + ").");
   process.exitCode = 1;
 });
 NODE

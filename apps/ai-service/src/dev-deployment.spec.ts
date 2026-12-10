@@ -309,6 +309,9 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(workflow).toContain('find "$bundle/assets" -type f -exec chmod 0444 {} +');
     expect(host).toContain('source=$bundle/assets,target=/reviewed,readonly');
     expect(host).toContain('--env-file "$bundle/$flavor.env"');
+    expect(host).toContain('safeCodes.has(value)');
+    expect(host).not.toContain('error.message');
+    expect(host).not.toContain('error.stack');
     expect(host).toContain('migrate status');
     expect(host).not.toContain('migrate reset');
     expect(migrator).toContain("identity.role !== 'ai_dev_migrator'");
