@@ -289,6 +289,41 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(preflight).toContain("'DELETE,TRUNCATE,TRIGGER'");
   });
 
+  it('binds restricted pooler logins to the authoritative DEV project without copying credentials', () => {
+    const { databaseTarget, bindAiConnection } = loadGateway(
+      join(root, '.github/scripts/dev-ai-shared-database-target.cjs'),
+    ) as {
+      databaseTarget: (url: string) => string;
+      bindAiConnection: (reference: string, url: string, role: string) => string;
+    };
+    const project = 'a'.repeat(20);
+    const host = 'aws-fixture.pooler.supabase.com:5432/postgres';
+    const reference = `postgresql://postgres.${project}:erp-fixture@${host}?sslmode=require`;
+    const runtime = `postgresql://pilot_app:ai-fixture@${host}?schema=ai&sslmode=require`;
+    const bind = (value: string) => bindAiConnection(reference, value, 'pilot_app');
+    const routed = bind(runtime);
+    expect(new URL(routed).username).toBe(`pilot_app.${project}`);
+    expect(new URL(routed).password).toBe('ai-fixture');
+    expect(databaseTarget(routed)).toBe(databaseTarget(reference));
+    expect(bind(routed)).toBe(routed);
+    expect(() => databaseTarget(runtime)).toThrow();
+    expect(() => bind(runtime.replace('pilot_app:', `pilot_app.${'b'.repeat(20)}:`))).toThrow();
+    expect(() => bind(runtime.replace('5432', '6543'))).toThrow();
+    expect(() => bind(runtime.replace('sslmode=require', 'sslmode=disable'))).toThrow();
+    expect(() => bind(runtime.replace('ai-fixture', 'erp-fixture'))).toThrow();
+
+    const migrator = bindAiConnection(
+      reference,
+      runtime.replace('pilot_app:ai-fixture', 'ai_dev_migrator:migrator-fixture'),
+      'ai_dev_migrator',
+    );
+    expect(new URL(migrator).username).toBe(`ai_dev_migrator.${project}`);
+    expect(databaseTarget(migrator)).toBe(databaseTarget(reference));
+    const directReference = 'postgresql://postgres:erp-fixture@localhost:5432/postgres';
+    const directRuntime = 'postgresql://pilot_app:ai-fixture@localhost:5432/postgres?schema=ai';
+    expect(bindAiConnection(directReference, directRuntime, 'pilot_app')).toBe(directRuntime);
+  });
+
   it('runs the shared database bootstrap only by explicit DEV invocation with separate roles', () => {
     const workflow = readFileSync(
       join(root, '.github/workflows/dev-ai-database-bootstrap.yml'),

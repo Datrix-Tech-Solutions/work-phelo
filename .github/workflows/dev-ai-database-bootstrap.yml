@@ -8,6 +8,7 @@ on:
       - .github/workflows/dev-ai-database-bootstrap.yml
       - .github/scripts/dev-ai-database-bootstrap.sh
       - .github/scripts/dev-ai-db-migrator.cjs
+      - .github/scripts/dev-ai-shared-database-target.cjs
 
 permissions:
   contents: read
@@ -44,6 +45,8 @@ jobs:
         id: database
         env:
           DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DEV_AI_DATABASE_URL: ${{ secrets.DEV_AI_DATABASE_URL }}
+          DEV_AI_MIGRATION_DATABASE_URL: ${{ secrets.DEV_AI_MIGRATION_DATABASE_URL }}
         run: node .github/scripts/dev-ai-shared-database-target.cjs
       - name: Migrate with the dedicated identity and verify the restricted runtime
         env:
@@ -52,8 +55,8 @@ jobs:
           DEV_HOST_KEY: ${{ vars.DEV_AI_BOOTSTRAP_SSH_HOST_KEY }}
           DEV_HOST_FINGERPRINT: ${{ vars.DEV_AI_BOOTSTRAP_SSH_FINGERPRINT }}
           DEV_SSH_KEY: ${{ secrets.DEV_SSH_KEY }}
-          MIGRATION_DATABASE_URL: ${{ secrets.DEV_AI_MIGRATION_DATABASE_URL }}
-          RUNTIME_DATABASE_URL: ${{ secrets.DEV_AI_DATABASE_URL }}
+          MIGRATION_DATABASE_URL: ${{ steps.database.outputs.migration_url }}
+          RUNTIME_DATABASE_URL: ${{ steps.database.outputs.runtime_url }}
           SHARED_TARGET: ${{ steps.database.outputs.target_sha256 }}
         run: |
           set -euo pipefail

@@ -380,6 +380,8 @@ jobs:
       - name: Bind the live AI database to the shared DEV target
         if: vars.AI_DEV_LIVE_PILOT_ENABLED == 'true'
         id: shared_ai_database
+        env:
+          DEV_AI_DATABASE_URL: ${{ secrets.DEV_AI_DATABASE_URL }}
         run: node .github/scripts/dev-ai-shared-database-target.cjs
 
       # ── 10. SSH deploy via extracted script ───────────────────────────────
@@ -392,7 +394,7 @@ jobs:
           AI_DEV_LIVE_PILOT_ENABLED: ${{ vars.AI_DEV_LIVE_PILOT_ENABLED }}
           DEV_AI_ADMISSION_REDIS_IMAGE: ${{ vars.DEV_AI_ADMISSION_REDIS_IMAGE }}
           DEV_AI_ADMISSION_REDIS_ACL_FILE: ${{ vars.DEV_AI_ADMISSION_REDIS_ACL_FILE }}
-          DEV_AI_DATABASE_URL: ${{ secrets.DEV_AI_DATABASE_URL }}
+          DEV_AI_DATABASE_URL: ${{ steps.shared_ai_database.outputs.runtime_url }}
           DEV_AI_SHARED_DB_TARGET_SHA256: ${{ steps.shared_ai_database.outputs.target_sha256 }}
           AI_DEV_OPENAI_API_KEY: ${{ secrets.AI_DEV_OPENAI_API_KEY }}
           AI_DEV_LIVE_PILOT_POLICY: ${{ secrets.AI_DEV_LIVE_PILOT_POLICY }}
