@@ -59,3 +59,62 @@ export function printLabels(labels: BarcodeLabel[]) {
   };
   document.body.appendChild(frame);
 }
+
+/** The bars of an EAN-13 as a string of modules: '1' is black, '0' is white. */
+function ean13Modules(code: string): string {
+  const out: { encodings?: { data: string }[] } = {};
+  // Given a plain object, JsBarcode hands back the encoding instead of drawing it.
+  JsBarcode(out, code, { format: 'EAN13', flat: true });
+  return (out.encodings ?? []).map((e) => e.data).join('');
+}
+
+/**
+ * Downloads the labels as an A4 PDF, 3 across and 8 down. Bars are drawn as vectors so they stay
+ * sharp enough to scan at any zoom.
+ */
+export async function downloadLabelsPdf(labels: BarcodeLabel[], fileName = 'barcode-labels.pdf') {
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const columns = 3;
+  const rows = 8;
+  const cellWidth = 66;
+  const cellHeight = 35;
+  const left = (210 - columns * cellWidth) / 2;
+  const top = (297 - rows * cellHeight) / 2;
+  const moduleWidth = 0.4;
+
+  /** One line of text, shortened with an ellipsis to fit the label. */
+  const fit = (text: string) => {
+    if (doc.getTextWidth(text) <= cellWidth - 6) return text;
+    let cut = text;
+    while (cut && doc.getTextWidth(`${cut}...`) > cellWidth - 6) cut = cut.slice(0, -1);
+    return `${cut}...`;
+  };
+
+  let index = 0;
+  for (const label of labels) {
+    const modules = ean13Modules(label.code);
+    for (let copy = 0; copy < label.copies; copy++, index++) {
+      const slot = index % (columns * rows);
+      if (index > 0 && slot === 0) doc.addPage();
+      const x = left + (slot % columns) * cellWidth;
+      const y = top + Math.floor(slot / columns) * cellHeight;
+      const centre = x + cellWidth / 2;
+
+      doc.setFont('helvetica', 'bold').setFontSize(9);
+      doc.text(fit(label.title), centre, y + 6, { align: 'center' });
+
+      const start = centre - (modules.length * moduleWidth) / 2;
+      doc.setFillColor(0, 0, 0);
+      // Neighbouring black modules are drawn as one bar.
+      for (const bar of modules.matchAll(/1+/g))
+        doc.rect(start + bar.index * moduleWidth, y + 8, bar[0].length * moduleWidth, 17, 'F');
+
+      doc.setFont('helvetica', 'normal').setFontSize(9);
+      doc.text(label.code, centre, y + 28.5, { align: 'center' });
+      doc.setFontSize(8);
+      doc.text(fit(label.subtitle), centre, y + 32.5, { align: 'center' });
+    }
+  }
+  doc.save(fileName);
+}

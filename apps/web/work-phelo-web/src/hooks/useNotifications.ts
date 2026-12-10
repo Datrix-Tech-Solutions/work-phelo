@@ -26,8 +26,9 @@ export function useNotifications() {
   });
 }
 
-export function useUnreadCount({ inBackground = false } = {}) {
+export function useUnreadCount({ inBackground = false, enabled = true } = {}) {
   return useQuery({
+    enabled,
     queryKey: notificationKeys.unreadCount(),
     queryFn: () =>
       api.get<UnreadCountResponse>('/notification/in-app/unread-count').then((r) => r.data),

@@ -33,6 +33,7 @@ import {
   UpdateProspectDto,
   UpdateProspectProductDto,
 } from './dto/update-prospect.dto';
+import { ClientWonNotifier } from './client-won-notifier.service';
 import { MarketingCrmSettingsPermission } from '../crm-settings/crm-settings.permissions';
 
 const INVALID_REFERENCE_MESSAGE = 'Invalid prospect reference';
@@ -84,6 +85,7 @@ export class ProspectsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly assignees: AssigneesService,
+    private readonly wonNotifier: ClientWonNotifier,
   ) {}
 
   async findOne(user: RequestUser, id: string) {
@@ -284,6 +286,20 @@ export class ProspectsService {
         await this.updateProducts(tx, user, existing, dto.products);
       }
     });
+
+    if (dto.pipelineStageId !== undefined) {
+      void this.wonNotifier.stageChanged({
+        tenantId: user.tenantId,
+        prospectId: existing.id,
+        companyName: dto.companyName
+          ? this.formatText(dto.companyName)
+          : existing.companyName,
+        stageId: dto.pipelineStageId,
+        previousStageId: existing.pipelineStageId,
+        assignedUserId: newAssignee || existing.assignedUserId,
+        actorUserId: user.id,
+      });
+    }
 
     // Someone who just handed a record on can still see the result of their edit.
     return this.findProspectDetail(user, id, canEditAll || !!newAssignee);
@@ -899,7 +915,7 @@ export class ProspectsService {
       dto.assignedUserId,
     );
 
-    return this.prisma.$transaction((tx) => {
+    const created = await this.prisma.$transaction((tx) => {
       return tx.marketingProspect.create({
         data: {
           tenantId: user.tenantId,
@@ -975,6 +991,19 @@ export class ProspectsService {
         },
       });
     });
+
+    // Not awaited: the notifier never rejects, and saving must not wait on it.
+    void this.wonNotifier.stageChanged({
+      tenantId: user.tenantId,
+      prospectId: created.id,
+      companyName: created.companyName,
+      stageId: created.pipelineStageId,
+      previousStageId: null,
+      assignedUserId: created.assignedUserId,
+      actorUserId: user.id,
+    });
+
+    return created;
   }
 
   private async assertReferences(tenantId: string, dto: CreateProspectDto) {
