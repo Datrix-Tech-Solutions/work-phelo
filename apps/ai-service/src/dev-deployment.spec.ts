@@ -305,6 +305,8 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(workflow).toContain('secrets.DEV_AI_DATABASE_URL');
     expect(workflow).toContain('StrictHostKeyChecking=yes');
     expect(workflow).not.toContain('AI_DEV_OPENAI_API_KEY');
+    expect(workflow).toContain('find "$bundle/assets" -type d -exec chmod 0555 {} +');
+    expect(workflow).toContain('find "$bundle/assets" -type f -exec chmod 0444 {} +');
     expect(host).toContain('source=$bundle/assets,target=/reviewed,readonly');
     expect(host).toContain('--env-file "$bundle/$flavor.env"');
     expect(host).toContain('migrate status');
@@ -329,6 +331,9 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(workflow).toContain("github.ref == 'refs/heads/dev'");
     expect(workflow).toContain('"$ENABLED" == true && "$LIVE" == false');
     expect(workflow).toContain('encrypted-dev-ai-role-credentials');
+    expect(workflow).toContain('chmod 0444 "$directory/initializer.cjs"');
+    expect(workflow).toContain('--env-file "$directory/initializer.env"');
+    expect(workflow).toContain('source=$directory/initializer.cjs,target=/reviewed-initializer.cjs,readonly');
     expect(workflow.indexOf('actions/upload-artifact@v4')).toBeLessThan(
       workflow.indexOf('Create the two restricted roles'),
     );
