@@ -93,8 +93,17 @@ export const PURPOSE_LABELS: Record<TransportPurpose, string> = {
   PERSONAL: 'Miscellaneous',
 };
 
-/** "08:00 AM – 05:00 PM", or "08:00 AM · no return time" when none was given. */
-export function formatWindow(departureTime: string, returnTime: string | null): string {
+/** What to show when a request has no set departure time. */
+export const NO_SET_TIME = 'No set time';
+
+/**
+ * "08:00 AM – 05:00 PM", "08:00 AM · no return time", "No set time · until 05:00 PM" or
+ * "No set time" when the times weren't given.
+ */
+export function formatWindow(departureTime: string | null, returnTime: string | null): string {
+  if (!departureTime) {
+    return returnTime ? `${NO_SET_TIME} · until ${formatClock(returnTime)}` : NO_SET_TIME;
+  }
   return returnTime
     ? `${formatClock(departureTime)} – ${formatClock(returnTime)}`
     : `${formatClock(departureTime)} · no return time`;

@@ -87,6 +87,16 @@ describe('RequestNotifier', () => {
       expect(events[0].message).toContain('20/10/2026');
     });
 
+    it('says "no set time" when the request has no departure time', async () => {
+      await notifier.requested(
+        TENANT,
+        request({ departureTime: null, returnTime: null }),
+      );
+
+      expect(sentMany()[0].message).toContain('no set time');
+      expect(sentMany()[0].message).not.toContain('null');
+    });
+
     it('never throws when the broker or lookup fails', async () => {
       rabbit.resolvePermissionRecipients.mockRejectedValue(new Error('down'));
 

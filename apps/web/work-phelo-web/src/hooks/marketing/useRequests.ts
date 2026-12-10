@@ -97,7 +97,7 @@ export function useRequestAllocationOptions(
 
 /**
  * Which vehicles and drivers are free for a date and times, for the request form. Pass null until
- * the date and departure are known.
+ * the date is known; without a departure time the whole day is checked.
  */
 export function useRequestAvailability(window: TransportRequestWindow | null) {
   return useQuery({

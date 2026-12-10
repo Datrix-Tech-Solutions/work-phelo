@@ -17,6 +17,7 @@ import { DeleteInventoryRecordModal } from '@/components/organisms/inventory/Del
 import { EditItemValueModal } from '@/components/organisms/inventory/EditItemValueModal';
 import { EditReorderLevelModal } from '@/components/organisms/inventory/EditReorderLevelModal';
 import { ItemPanel } from '@/components/organisms/inventory/ItemPanel';
+import { PrintBarcodeLabelsModal } from '@/components/organisms/inventory/PrintBarcodeLabelsModal';
 import { AssignVariantModal } from '@/components/organisms/inventory/AssignVariantModal';
 import { ItemBatchesTable } from '@/components/organisms/inventory/ItemBatchesTable';
 import { TabBar } from '@/components/molecules/shared/TabBar';
@@ -28,7 +29,11 @@ import {
   useDeleteInventoryItem,
   useInventoryItems,
 } from '@/hooks/inventory/useInventoryItems';
-import { useItemVariants, useVariantBalances } from '@/hooks/inventory/useItemVariants';
+import {
+  useGenerateBarcodes,
+  useItemVariants,
+  useVariantBalances,
+} from '@/hooks/inventory/useItemVariants';
 import { useInventoryUnits } from '@/hooks/inventory/useInventoryUnits';
 import { useStockMovements } from '@/hooks/inventory/useStockMovements';
 import { useToast } from '@/hooks/useToast';
@@ -60,6 +65,8 @@ export default function InventoryItemDetailsPage({
   const { balances } = useVariantBalances();
   const [tab, setTab] = useState('movements');
   const [assignOpen, setAssignOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
+  const { generateBarcodes, isGenerating } = useGenerateBarcodes();
   const { canSomewhere, hasRole } = useWarehouseAccess();
   const [editOpen, setEditOpen] = useState(false);
   const [valueOpen, setValueOpen] = useState(false);
@@ -111,6 +118,17 @@ export default function InventoryItemDetailsPage({
   }
 
   const status = STOCK_STATUS_BADGE[getStockStatus(item)];
+  // Anything made before barcodes existed has none until one is generated.
+  const missingBarcodes =
+    !item.barcode || variants.some((v) => v.itemId === id && v.status === 'ACTIVE' && !v.barcode);
+  const handleGenerateBarcodes = async () => {
+    try {
+      await generateBarcodes(id);
+      toast.success('Barcodes generated');
+    } catch (err) {
+      toast.error(extractError(err, 'Could not generate barcodes'));
+    }
+  };
   const withUnit = (n: string) => `${n} ${unitSymbol(item.unitId)}`;
 
   return (
@@ -130,6 +148,20 @@ export default function InventoryItemDetailsPage({
                   Assign to Variant
                 </Button>
               )}
+            {hasRole('items:EDIT') && missingBarcodes && (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={handleGenerateBarcodes}
+                isLoading={isGenerating}
+                loadingText="Generating…"
+              >
+                Generate Barcodes
+              </Button>
+            )}
+            <Button size="xs" variant="outline" onClick={() => setPrintOpen(true)}>
+              Print Labels
+            </Button>
             {hasRole('items:EDIT') && (
               <>
                 <Button size="xs" variant="outline" onClick={() => setEditOpen(true)}>
@@ -158,6 +190,7 @@ export default function InventoryItemDetailsPage({
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-5">
             <DetailField label="Item Name" value={item.name} />
             <DetailField label="SKU" value={item.sku} />
+            <DetailField label="Barcode" value={item.barcode ?? '—'} />
             <DetailField
               label="Category"
               value={categories.find((c) => c.id === item.categoryId)?.name ?? '—'}
@@ -258,6 +291,12 @@ export default function InventoryItemDetailsPage({
             toast.success('Item deactivated');
             router.push(base);
           }}
+        />
+        <PrintBarcodeLabelsModal
+          key={`print-${id}-${printOpen}`}
+          item={printOpen ? item : null}
+          variants={variants}
+          onClose={() => setPrintOpen(false)}
         />
         <AssignVariantModal itemId={id} isOpen={assignOpen} onClose={() => setAssignOpen(false)} />
       </div>

@@ -209,7 +209,7 @@ export class TransportDashboardService {
             : closedWhere(tenantId, range),
       orderBy: [
         { travelDate: 'desc' },
-        { departureTime: 'desc' },
+        { departureTime: { sort: 'desc', nulls: 'last' } },
         { id: 'asc' },
       ],
       select: {

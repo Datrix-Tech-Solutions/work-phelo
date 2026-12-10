@@ -31,7 +31,9 @@ export function ApprovedTripModal({ request, onClose, onStart }: Props) {
   const now = localNow();
   const departureReached =
     request.travelDate < now.date ||
-    (request.travelDate === now.date && request.departureTime <= now.time);
+    // With no planned departure, the travel day is enough.
+    (request.travelDate === now.date &&
+      (!request.departureTime || request.departureTime <= now.time));
   const canStart = request.startable && departureReached;
 
   const driver = request.allocation?.driver;
@@ -83,7 +85,8 @@ export function ApprovedTripModal({ request, onClose, onStart }: Props) {
 
         {!canStart && (
           <p className="text-xs text-gray-500">
-            The trip can be started from {formatClock(request.departureTime)} on{' '}
+            The trip can be started
+            {request.departureTime ? ` from ${formatClock(request.departureTime)}` : ''} on{' '}
             {formatTravelDate(request.travelDate)}.
           </p>
         )}

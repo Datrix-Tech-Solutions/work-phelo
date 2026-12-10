@@ -34,13 +34,24 @@ interface Props {
   /** Rescheduling is approving again with a new date and times. */
   mode?: 'approve' | 'reschedule';
   onClose: () => void;
+  /**
+   * Called with the approved request. For a trip today the button reads Approve & Start Trip and
+   * `startNow` is true: the caller should go straight to starting it.
+   */
+  onApproved?: (request: TransportRequest, options: { startNow: boolean }) => void;
 }
 
-export function ApproveRequestModal({ request, mode = 'approve', onClose }: Props) {
+export function ApproveRequestModal({ request, mode = 'approve', onClose, onApproved }: Props) {
   if (!request) return null;
   // Keyed by request and mode so the form starts fresh each time it opens.
   return (
-    <ApproveForm key={`${request.id}-${mode}`} request={request} mode={mode} onClose={onClose} />
+    <ApproveForm
+      key={`${request.id}-${mode}`}
+      request={request}
+      mode={mode}
+      onClose={onClose}
+      onApproved={onApproved}
+    />
   );
 }
 
@@ -48,23 +59,28 @@ function ApproveForm({
   request,
   mode,
   onClose,
+  onApproved,
 }: {
   request: TransportRequest;
   mode: 'approve' | 'reschedule';
   onClose: () => void;
+  onApproved?: Props['onApproved'];
 }) {
   const toast = useToast();
   const approve = useApproveRequest();
   const reschedule = useRescheduleRequest();
   const isReschedule = mode === 'reschedule';
   const isPending = approve.isPending || reschedule.isPending;
+  // A trip for today can be started the moment it is approved, using the current time.
+  const startsToday = !isReschedule && !!onApproved && request.travelDate === todayIso();
 
   // Rescheduling starts from how the trip is allocated now; approving starts from what the
   // requester asked for, which the approver can keep or change.
   const current = isReschedule ? request.allocation : null;
   const asked = isReschedule ? null : request.requested;
   const [travelDate, setTravelDate] = useState(request.travelDate);
-  const [departureTime, setDepartureTime] = useState(request.departureTime);
+  // Blank means no set departure time, which is allowed.
+  const [departureTime, setDepartureTime] = useState(request.departureTime ?? '');
   // Blank means no planned return time, which is allowed.
   const [returnTime, setReturnTime] = useState(request.returnTime ?? '');
   const [vehicleAssetId, setVehicleAssetId] = useState(
@@ -90,13 +106,16 @@ function ApproveForm({
   }>({});
 
   // Availability is worked out for the date and times being chosen, so it follows edits to them.
-  const windowValid =
-    !!travelDate && !!departureTime && (!returnTime || returnTime > departureTime);
+  const windowValid = !!travelDate && (!returnTime || !departureTime || returnTime > departureTime);
   const { data: options } = useRequestAllocationOptions(
     request.id,
     !isReschedule || windowValid,
     isReschedule && windowValid
-      ? { travelDate, departureTime, ...(returnTime ? { returnTime } : {}) }
+      ? {
+          travelDate,
+          ...(departureTime ? { departureTime } : {}),
+          ...(returnTime ? { returnTime } : {}),
+        }
       : undefined,
   );
 
@@ -154,7 +173,6 @@ function ApproveForm({
     const next: typeof errors = {};
     if (isReschedule) {
       if (!travelDate) next.date = 'Travel date is required.';
-      if (!departureTime) next.departure = 'Departure time is required.';
       if (departureTime && returnTime && returnTime <= departureTime) {
         next.return = 'Return time must be after the departure time.';
       }
@@ -191,13 +209,23 @@ function ApproveForm({
           id: request.id,
           ...allocation,
           travelDate,
-          departureTime,
+          ...(departureTime ? { departureTime } : {}),
           ...(returnTime ? { returnTime } : {}),
         },
         done,
       );
     } else {
-      approve.mutate({ id: request.id, ...allocation }, done);
+      approve.mutate(
+        { id: request.id, ...allocation },
+        {
+          ...done,
+          onSuccess: (approved) => {
+            toast.success('Request approved');
+            onClose();
+            onApproved?.(approved, { startNow: startsToday });
+          },
+        },
+      );
     }
   }
 
@@ -264,7 +292,7 @@ function ApproveForm({
             />
             <div className="grid grid-cols-2 gap-4">
               <div className="flex flex-col gap-(--field-label-gap,0.125rem)">
-                <label className="text-sm font-bold text-gray-900">Departure</label>
+                <label className="text-sm font-bold text-gray-900">Departure (optional)</label>
                 <input
                   type="time"
                   value={departureTime}
@@ -362,7 +390,7 @@ function ApproveForm({
             isLoading={isPending}
             loadingText={isReschedule ? 'Rescheduling…' : 'Approving…'}
           >
-            {isReschedule ? 'Reschedule' : 'Approve'}
+            {isReschedule ? 'Reschedule' : startsToday ? 'Approve & Start Trip' : 'Approve'}
           </Button>
         </div>
       </div>

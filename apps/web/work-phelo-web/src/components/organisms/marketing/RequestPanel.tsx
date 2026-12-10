@@ -111,9 +111,11 @@ interface Props {
   appointment?: Appointment | null;
   /**
    * When given, and the person can approve, the panel offers Send & Approve: the request is raised
-   * and approved with the chosen vehicle and driver in one go, then handed to this.
+   * and approved with the chosen vehicle and driver in one go, then handed to this. For a trip
+   * today the button reads Approve & Start Trip and `startNow` is true: the caller should go
+   * straight to starting it.
    */
-  onApproved?: (request: TransportRequest) => void;
+  onApproved?: (request: TransportRequest, options: { startNow: boolean }) => void;
 }
 
 export function RequestPanel({ isOpen, onClose, request, appointment, onApproved }: Props) {
@@ -158,7 +160,7 @@ export function RequestPanel({ isOpen, onClose, request, appointment, onApproved
             destination: request.purpose !== 'MARKETING' ? request.destination : '',
             tripPurpose: request.businessPurpose ?? '',
             travelDate: request.travelDate,
-            departureTime: request.departureTime,
+            departureTime: request.departureTime ?? '',
             returnTime: request.returnTime ?? '',
             passengerIds: request.passengers.map((p) => p.employeeId),
             notes: request.notes ?? '',
@@ -199,17 +201,19 @@ export function RequestPanel({ isOpen, onClose, request, appointment, onApproved
       },
   );
 
-  // Which vehicles and drivers are free is checked once the date and departure are known. It is
-  // only a hint: the approver decides, and two requesters can ask for the same free vehicle.
+  // Which vehicles and drivers are free is checked once the date is known (the whole day, when no
+  // departure time is given). It is only a hint: the approver decides, and two requesters can ask
+  // for the same free vehicle.
   const windowValid =
     !!values.travelDate &&
-    !!values.departureTime &&
-    (!values.returnTime || values.returnTime > values.departureTime);
+    (!values.returnTime || !values.departureTime || values.returnTime > values.departureTime);
+  // A trip for today can be started the moment it is approved, using the current time.
+  const startsToday = values.travelDate === todayIso();
   const { data: availability } = useRequestAvailability(
     isOpen && windowValid
       ? {
           travelDate: values.travelDate,
-          departureTime: values.departureTime,
+          ...(values.departureTime ? { departureTime: values.departureTime } : {}),
           ...(values.returnTime ? { returnTime: values.returnTime } : {}),
         }
       : null,
@@ -315,7 +319,6 @@ export function RequestPanel({ isOpen, onClose, request, appointment, onApproved
   function validate(forApproval = false): boolean {
     const next: FormErrors = {};
     if (!values.travelDate) next.travelDate = 'Travel date is required.';
-    if (!values.departureTime) next.departureTime = 'Departure time is required.';
     // The return time is optional, but when given it must come after the departure.
     if (values.departureTime && values.returnTime && values.returnTime <= values.departureTime) {
       next.returnTime = 'Return time must be after the departure time.';
@@ -335,7 +338,6 @@ export function RequestPanel({ isOpen, onClose, request, appointment, onApproved
     const common = {
       purpose: values.purpose,
       travelDate: values.travelDate,
-      departureTime: values.departureTime,
       passengerIds: values.passengerIds,
     };
     const notes = values.notes.trim();
@@ -351,6 +353,8 @@ export function RequestPanel({ isOpen, onClose, request, appointment, onApproved
         {
           id: request.id,
           ...common,
+          // Clearing the field removes the departure time.
+          departureTime: values.departureTime || null,
           notes,
           // Clearing the field removes the return time.
           returnTime: values.returnTime || null,
@@ -382,6 +386,7 @@ export function RequestPanel({ isOpen, onClose, request, appointment, onApproved
     createRequest.mutate(
       {
         ...common,
+        ...(values.departureTime ? { departureTime: values.departureTime } : {}),
         ...(appointment ? { appointmentId: appointment.id } : {}),
         ...(notes ? { notes } : {}),
         ...(values.returnTime ? { returnTime: values.returnTime } : {}),
@@ -415,7 +420,7 @@ export function RequestPanel({ isOpen, onClose, request, appointment, onApproved
       created = await createRequest.mutateAsync({
         purpose: values.purpose,
         travelDate: values.travelDate,
-        departureTime: values.departureTime,
+        ...(values.departureTime ? { departureTime: values.departureTime } : {}),
         passengerIds: values.passengerIds,
         ...(notes ? { notes } : {}),
         ...(values.returnTime ? { returnTime: values.returnTime } : {}),
@@ -444,7 +449,7 @@ export function RequestPanel({ isOpen, onClose, request, appointment, onApproved
         ...(selfDriven ? { selfDriven: true } : { driverEmployeeId: pickedDriver }),
       });
       onClose();
-      onApproved?.(approved);
+      onApproved?.(approved, { startNow: startsToday });
     } catch (error) {
       // The request exists and is pending, so it can still be approved from the list.
       toast.error(
@@ -489,7 +494,7 @@ export function RequestPanel({ isOpen, onClose, request, appointment, onApproved
               isLoading={isApproving}
               loadingText="Approving…"
             >
-              Send &amp; Approve
+              {startsToday ? 'Approve & Start Trip' : 'Send & Approve'}
             </Button>
           )}
         </div>
@@ -634,7 +639,7 @@ export function RequestPanel({ isOpen, onClose, request, appointment, onApproved
             }
           />
           <div className="flex flex-col gap-(--field-label-gap,0.125rem)">
-            <label className="text-sm font-bold text-gray-900">Expected Departure</label>
+            <label className="text-sm font-bold text-gray-900">Expected Departure (optional)</label>
             <input
               type="time"
               value={values.departureTime}

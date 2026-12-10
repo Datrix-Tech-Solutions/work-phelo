@@ -145,7 +145,11 @@ export function RequestsView({ statuses, allowCreate = false, showViewAction = t
       <RequestPanel
         isOpen={addOpen}
         onClose={() => setAddOpen(false)}
-        onApproved={setJustApproved}
+        onApproved={(approved, { startNow }) => {
+          // A trip for today goes straight to its start details; the time is taken from the clock.
+          if (startNow) setStarting(approved);
+          else setJustApproved(approved);
+        }}
       />
       <ApprovedTripModal
         request={justApproved}
@@ -189,7 +193,14 @@ export function RequestsView({ statuses, allowCreate = false, showViewAction = t
           setCancelling(row);
         }}
       />
-      <ApproveRequestModal request={approving} onClose={() => setApproving(null)} />
+      <ApproveRequestModal
+        request={approving}
+        onClose={() => setApproving(null)}
+        onApproved={(approved, { startNow }) => {
+          // A trip for today goes straight to its start details; the time is taken from the clock.
+          if (startNow) setStarting(approved);
+        }}
+      />
       <ApproveRequestModal
         request={rescheduling}
         mode="reschedule"
