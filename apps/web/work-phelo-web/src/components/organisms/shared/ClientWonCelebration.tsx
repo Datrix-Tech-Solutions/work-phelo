@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Trophy } from 'lucide-react';
+import { Trophy, X } from 'lucide-react';
 import { notificationKeys, useMarkRead, useUnreadCount } from '@/hooks/useNotifications';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/auth.store';
@@ -11,6 +11,7 @@ import type { Notification } from '@/types/notification';
 const CLIENT_WON_TYPE = 'MARKETING_CLIENT_WON';
 /** Someone back from a long absence is not walked through every old win. */
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const VISIBLE_MS = 7000;
 const CONFETTI_COLORS = ['#2a78d6', '#eb6834', '#8b5cf6', '#16a34a', '#f59e0b', '#ec4899'];
 
 // Fixed spread rather than Math.random, so rendering stays pure.
@@ -39,6 +40,11 @@ function toWin(n: Notification): ClientWin {
   };
 }
 
+function onVisibilityChange(notify: () => void) {
+  document.addEventListener('visibilitychange', notify);
+  return () => document.removeEventListener('visibilitychange', notify);
+}
+
 /** Unread wins waiting to be shown, oldest first. */
 function usePendingWins() {
   const userId = useAuthStore((s) => s.user?.id);
@@ -64,7 +70,8 @@ function usePendingWins() {
 }
 
 /**
- * Celebrates each client the marketing team wins, above the floating button. Any click dismisses it.
+ * Celebrates each client the marketing team wins, above the floating button. It leaves on its own
+ * after a few seconds; pointing at it keeps it there and offers a close button.
  * Mounted once for the app.
  */
 export function ClientWonCelebration() {
@@ -77,23 +84,26 @@ export function ClientWonCelebration() {
   const win = queue[0];
   const winId = win?.notificationId;
 
-  const close = () => {
+  const [hovered, setHovered] = useState(false);
+  // A win that arrives while the tab is hidden waits to be seen.
+  const tabHidden = useSyncExternalStore(
+    onVisibilityChange,
+    () => document.hidden,
+    () => false,
+  );
+
+  const close = useCallback(() => {
     if (!winId) return;
+    setHovered(false);
     setClosed((ids) => [...ids, winId]);
     markRead(winId);
-  };
+  }, [winId, markRead]);
 
   useEffect(() => {
-    if (!win) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
-    // The press is not swallowed: whatever the user was clicking still gets it.
-    window.addEventListener('pointerdown', close, true);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointerdown', close, true);
-      window.removeEventListener('keydown', onKey);
-    };
-  });
+    if (!winId || hovered || tabHidden) return;
+    const timer = window.setTimeout(close, VISIBLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [winId, hovered, tabHidden, close]);
 
   if (!win) return null;
 
@@ -102,7 +112,9 @@ export function ClientWonCelebration() {
     <div
       key={winId}
       role="status"
-      className="client-won-card fixed bottom-20 right-4 z-[200] w-80 overflow-hidden rounded-2xl border border-gray-200/70 bg-white/95 shadow-[0_16px_40px_-12px_rgba(0,0,0,0.25)] backdrop-blur-md"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      className="client-won-card group fixed bottom-20 right-4 z-[200] w-80 overflow-hidden rounded-2xl border border-gray-200/70 bg-white/95 shadow-[0_16px_40px_-12px_rgba(0,0,0,0.25)] backdrop-blur-md"
     >
       <div className="pointer-events-none absolute inset-0" aria-hidden>
         {CONFETTI.map((c, i) => (
@@ -121,7 +133,16 @@ export function ClientWonCelebration() {
           />
         ))}
       </div>
-      <div className="flex items-center gap-3 p-4">
+      <button
+        type="button"
+        aria-label="Close"
+        onClick={close}
+        // Shown on hover or keyboard focus, and always where there is no pointer to hover with.
+        className="absolute right-2 top-2 z-10 rounded-full p-1 text-gray-400 opacity-0 transition hover:bg-gray-100 hover:text-gray-700 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+      >
+        <X size={14} />
+      </button>
+      <div className="flex items-center gap-3 py-4 pl-4 pr-9">
         <div className="client-won-trophy flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-linear-to-br from-amber-300 to-orange-500 text-white shadow-sm">
           <Trophy size={22} strokeWidth={1.75} />
         </div>
@@ -139,7 +160,7 @@ export function ClientWonCelebration() {
           )}
         </div>
         {queue.length > 1 && (
-          <span className="self-start rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500">
+          <span className="self-end rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500">
             +{queue.length - 1}
           </span>
         )}
