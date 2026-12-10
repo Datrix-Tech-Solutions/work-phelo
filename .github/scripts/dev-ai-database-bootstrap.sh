@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+bundle="$1"
+project=workphelo-dev
+image_for() {
+  local service="$1" id
+  id="$(docker ps -q --filter "label=com.docker.compose.project=$project" \
+    --filter "label=com.docker.compose.service=$service")"
+  [[ "$id" =~ ^[a-f0-9]{12,64}$ ]] || return 1
+  docker exec "$id" node -e '
+    const env=process.env;
+    if (env.DEPLOY_ENV!=="dev" ||
+        (process.argv[1]!=="auth-service" && env.AI_DEV_LIVE_PILOT_ENABLED!=="false")) {
+      process.exit(1);
+    }
+  ' "$service" >/dev/null 2>&1 || return 1
+  docker inspect --format '{{if eq .State.Health.Status "healthy"}}{{.Image}}{{end}}' "$id"
+}
+
+auth_image="$(image_for auth-service)"
+ai_image="$(image_for ai-service)"
+gateway_image="$(image_for api-gateway)"
+for image in "$auth_image" "$ai_image" "$gateway_image"; do
+  [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'DEV Auth, Gateway and AI must be healthy with the pilot off.' >&2; exit 1; }
+done
+
+isolated_run() {
+  local flavor="$1" image="$2"
+  shift 2
+  docker run --rm --network workphelo-dev-network --cap-drop ALL --security-opt no-new-privileges \
+    --mount "type=bind,source=$bundle/assets,target=/reviewed,readonly" \
+    --env-file "$bundle/$flavor.env" \
+    -e CHECKPOINT_DISABLE=1 -e PRISMA_HIDE_UPDATE_MESSAGE=1 \
+    --entrypoint /bin/sh "$image" "$@"
+}
+
+# The runtime fixture has the newly merged preflight. Never assume a deploy has adopted it.
+isolated_run runtime "$ai_image" -c '
+node - <<'"'"'NODE'"'"'
+const { databaseTarget } = require("/reviewed/dev-ai-shared-database-target.cjs");
+const { createAiClient } = require("./dist/persistence/ai-database.service");
+require.resolve("./dist/config/dev-shared-database-preflight.js");
+async function check() {
+  const url = new URL(process.env.DATABASE_URL);
+  if (url.username !== "pilot_app" || url.searchParams.getAll("schema").length !== 1 ||
+      url.searchParams.get("schema") !== "ai" ||
+      [...url.searchParams.keys()].some(key => !["schema","sslmode","sslcert","sslaccept",
+        "connection_limit","connect_timeout","pool_timeout","statement_cache_size","pgbouncer"].includes(key)) ||
+      databaseTarget(url.toString()) !== process.env.DEV_AI_SHARED_DB_TARGET_SHA256) throw new Error();
+  const db = createAiClient(process.env.DATABASE_URL);
+  try {
+    const [row] = await db.$queryRaw`SELECT current_database() AS db, current_user AS role`;
+    if (row.role !== "pilot_app" || row.db !== decodeURIComponent(url.pathname.slice(1))) throw new Error();
+  } finally {
+    await db.$disconnect();
+  }
+}
+check().catch(() => {
+  console.error("Restricted DEV AI runtime identity or target unavailable.");
+  process.exitCode = 1;
+});
+NODE
+' || exit 1
+
+isolated_run migration "$auth_image" -c '
+  set -e
+  if ! node -e '"'"'if(require("/app/node_modules/prisma/package.json").version!=="5.22.0") process.exit(1)'"'"'; then
+    echo "The deployed migration tool must be Prisma 5.22.0." >&2; exit 1
+  fi
+  node /reviewed/dev-ai-db-migrator.cjs check
+  if ! node /app/node_modules/prisma/build/index.js migrate deploy --schema /reviewed/prisma/schema.prisma >/dev/null 2>&1; then
+    echo "AI migrate deploy failed. Inspect migration history using the dedicated identity." >&2; exit 1
+  fi
+  if ! node /app/node_modules/prisma/build/index.js migrate status --schema /reviewed/prisma/schema.prisma >/dev/null 2>&1; then
+    echo "AI migrate status could not verify the complete migration chain." >&2; exit 1
+  fi
+  node /reviewed/dev-ai-db-migrator.cjs grant
+'
+
+isolated_run runtime "$ai_image" -c '
+  node - <<'"'"'NODE'"'"'
+const { verifyDevSharedDatabase } = require("./dist/config/dev-shared-database-preflight");
+const { createAiClient } = require("./dist/persistence/ai-database.service");
+async function run() {
+  await verifyDevSharedDatabase(process.env.DATABASE_URL, process.env.DEV_AI_SHARED_DB_TARGET_SHA256);
+  const db = createAiClient(process.env.DATABASE_URL);
+  try {
+    const [row] = await db.$queryRaw`
+      SELECT count(*) AS count, COALESCE(sum("costMicros"),0)::bigint AS held,
+        COALESCE(max("policyRevision"),0) AS revision FROM ai."AiDevPilotAttempt"
+    `;
+    console.log("Hosted AI ledger verified: attempts=" + row.count + " heldMicros=" + row.held + " highestRevision=" + row.revision);
+  } finally {
+    await db.$disconnect();
+  }
+}
+run().catch(() => {
+  console.error("Shared AI runtime grants or ledger verification failed.");
+  process.exitCode = 1;
+});
+NODE
+'
