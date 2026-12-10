@@ -320,3 +320,15 @@ requires the database-level CREATE privilege even when the schema exists.
 Restrict that privilege to a controlled migration session and revoke it after
 applying the chain. Never grant it to the runtime role. Retain existing holds, encryption keys, and migration history. This
 assessment does not authorize or run a hosted migration.
+
+### Recover DEV after a slow Auth startup
+
+Auth listens only after its startup permission backfill succeeds. Its DEV
+health check grants up to 20 minutes of startup grace while still requiring a
+successful `/health` before Gateway starts. If the failed revision already applied
+its ERP migrations, set the DEV environment variable
+`DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS=true` for a reviewed recovery rollout. It skips
+the deploy script's migration and seed commands after checking migration status, requires live AI to remain
+off, and retains all health checks. Auth's existing startup backfill still runs.
+Clear the recovery flag after verifying Auth, Gateway and web health. Do not use
+this mode to roll out a revision with pending ERP migrations.

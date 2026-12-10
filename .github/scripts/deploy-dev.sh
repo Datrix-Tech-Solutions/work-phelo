@@ -64,6 +64,12 @@ log "✓ ${COMPOSE_ENV_FILE}"
 
 # Execution is opt-in. Keep deployment-only values out of shared Compose inputs.
 ai_live="${AI_DEV_LIVE_PILOT_ENABLED:-false}"
+recovery_skip_migrations_and_seeds="${DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS:-false}"
+case "$recovery_skip_migrations_and_seeds" in
+  false) ;;
+  true) [[ "$ai_live" == false ]] || die "DEV recovery requires live AI off" ;;
+  *) die "Invalid DEV recovery flag" ;;
+esac
 case "$ai_live" in
   false) unset COMPOSE_PROFILES ;;
   true) export COMPOSE_PROFILES=ai-live ;;
@@ -424,15 +430,25 @@ fi
 log "✓ Infrastructure services healthy"
 
 section "Database Migrations"
-docker_compose run --rm auth-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/auth-service/prisma/schema.prisma"
-docker_compose run --rm hr-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/hr-service/prisma/schema.prisma"
-docker_compose run --rm notification-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/notification-service/prisma/schema.prisma"
-docker_compose run --rm subscription-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/subscription-service/prisma/schema.prisma" || true
-docker_compose run --rm marketing-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/marketing-service/prisma/schema.prisma"
-docker_compose run --rm reinsurance-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/reinsurance-service/prisma/schema.prisma"
-docker_compose run --rm accounting-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/accounting-service/prisma/schema.prisma"
-docker_compose run --rm inventory-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/inventory-service/prisma/schema.prisma"
-log "✓ Migrations complete"
+if [[ "$recovery_skip_migrations_and_seeds" == true ]]; then
+  for service in auth-service hr-service notification-service subscription-service marketing-service reinsurance-service accounting-service inventory-service; do
+    if ! docker_compose run --rm --no-deps "$service" sh -c \
+      "npx prisma@5.22.0 migrate status --schema /app/apps/$service/prisma/schema.prisma" >/dev/null 2>&1; then
+      die "DEV recovery cannot verify applied migrations for $service"
+    fi
+  done
+  log "DEV recovery: skipped database migrations"
+else
+  docker_compose run --rm auth-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/auth-service/prisma/schema.prisma"
+  docker_compose run --rm hr-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/hr-service/prisma/schema.prisma"
+  docker_compose run --rm notification-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/notification-service/prisma/schema.prisma"
+  docker_compose run --rm subscription-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/subscription-service/prisma/schema.prisma" || true
+  docker_compose run --rm marketing-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/marketing-service/prisma/schema.prisma"
+  docker_compose run --rm reinsurance-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/reinsurance-service/prisma/schema.prisma"
+  docker_compose run --rm accounting-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/accounting-service/prisma/schema.prisma"
+  docker_compose run --rm inventory-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/inventory-service/prisma/schema.prisma"
+  log "✓ Migrations complete"
+fi
 
 section "Deploy"
 if ! docker_compose up -d --remove-orphans --no-build; then
@@ -457,25 +473,29 @@ wait_for_container_health api-gateway
 wait_for_container_health nextjs
 
 section "Database Seed"
-if docker_compose_exec \
-  -e SUPER_ADMIN_EMAIL="${SUPER_ADMIN_EMAIL}" \
-  -e SUPER_ADMIN_PASSWORD="${SUPER_ADMIN_PASSWORD}" \
-  -e NODE_ENV=development \
-  auth-service \
-  node /app/apps/auth-service/dist/prisma/seed.js; then
-  log "✓ Auth seed complete"
+if [[ "$recovery_skip_migrations_and_seeds" == true ]]; then
+  log "DEV recovery: skipped database seed"
 else
-  log "✗ Auth seed FAILED: database not seeded with super admin user"
-  exit 1
-fi
+  if docker_compose_exec \
+    -e SUPER_ADMIN_EMAIL="${SUPER_ADMIN_EMAIL}" \
+    -e SUPER_ADMIN_PASSWORD="${SUPER_ADMIN_PASSWORD}" \
+    -e NODE_ENV=development \
+    auth-service \
+    node /app/apps/auth-service/dist/prisma/seed.js; then
+    log "✓ Auth seed complete"
+  else
+    log "✗ Auth seed FAILED: database not seeded with super admin user"
+    exit 1
+  fi
 
-if docker_compose_exec \
-  -e NODE_ENV=development \
-  hr-service \
-  node /app/apps/hr-service/dist/prisma/seed.js; then
-  log "✓ HR seed complete"
-else
-  log "⚠ HR seed FAILED: demo employees not seeded (non-fatal)"
+  if docker_compose_exec \
+    -e NODE_ENV=development \
+    hr-service \
+    node /app/apps/hr-service/dist/prisma/seed.js; then
+    log "✓ HR seed complete"
+  else
+    log "⚠ HR seed FAILED: demo employees not seeded (non-fatal)"
+  fi
 fi
 
 section "Reachability"

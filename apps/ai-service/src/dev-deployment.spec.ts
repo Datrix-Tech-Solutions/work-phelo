@@ -293,17 +293,38 @@ describe('DEV eligibility-only deployment contract', () => {
         compose
           .replace(/^ {2}ai-admission-redis:[\s\S]*?(?=^ {2}api-gateway:)/m, '')
           .replace('      - ai-admission\n', '')
+          .replace('      start_period: 1200s\n', '      start_period: 240s\n')
           .replace(/^secrets:\n {2}ai-admission-acl:\n {4}file:[^\n]*\n\n/m, '')
           .replace(/^ {2}ai-admission:\n {4}internal: true\n/m, '')
           .replace(/^ {2}ai_admission_data:\n {4}name: workphelo-dev-ai-admission-data\n/m, ''),
       ),
     ).toBe('2b80ffb0815397b3e20771bc179e411edc0ff1a3022e889ddfc96a617185acf8');
-    expect(
-      hash(script.split('section "Database Migrations"')[1].split('section "Deploy"')[0]),
-    ).toBe('fef009e7b7f442b49269363530a6d36662344e6fe561aa3fdf9cb3111753dd85');
-    expect(
-      hash(script.split('section "Database Seed"')[1].split('section "Reachability"')[0]),
-    ).toBe('2a57559423e9f7c74b29aa77be46cb367c71a5acdd43a64be110a92b5085a6f1');
+    const normalDatabaseBlock = (section: string, next: string) => {
+      const block = script.split(`section "${section}"`)[1].split(`section "${next}"`)[0];
+      expect(block).toContain('if [[ "$recovery_skip_migrations_and_seeds" == true ]]; then');
+      const normal = block.split('\nelse\n')[1].replace(/\nfi\n\n$/, '');
+      return '\n' + normal.replace(/^ {2}/gm, '') + '\n\n';
+    };
+    const recoveryMigrationCheck = script
+      .split('section "Database Migrations"')[1]
+      .split('\nelse\n')[0];
+    expect(recoveryMigrationCheck).toContain('prisma@5.22.0 migrate status');
+    expect(recoveryMigrationCheck).not.toContain('migrate deploy');
+    expect(hash(normalDatabaseBlock('Database Migrations', 'Deploy'))).toBe(
+      'fef009e7b7f442b49269363530a6d36662344e6fe561aa3fdf9cb3111753dd85',
+    );
+    expect(hash(normalDatabaseBlock('Database Seed', 'Reachability'))).toBe(
+      '2a57559423e9f7c74b29aa77be46cb367c71a5acdd43a64be110a92b5085a6f1',
+    );
+    expect(script).toContain(
+      '[[ "$ai_live" == false ]] || die "DEV recovery requires live AI off"',
+    );
+    expect(workflow).toContain(
+      'DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS: ${{ vars.DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS }}',
+    );
+    expect(compose.split('\n  auth-service:\n')[1].split('\n  hr-service:')[0]).toContain(
+      'start_period: 1200s',
+    );
     expect(
       hash(
         script

@@ -19,7 +19,7 @@ report_service() {
   docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' "$container"
 }
 
-for service in ai-service api-gateway ai-admission-redis; do
+for service in auth-service ai-service api-gateway ai-admission-redis; do
   report_service "$service"
 done
 
@@ -143,7 +143,7 @@ async function inspect() {
   const url = new URL(process.env.DATABASE_URL);
   if (process.env.DEPLOY_ENV !== 'dev' || !['postgres:', 'postgresql:'].includes(url.protocol) ||
       url.searchParams.get('schema') !== 'w_auth') throw new Error();
-  const { PrismaClient } = require('@prisma/client');
+  const { PrismaClient } = require('./prisma/generated/client');
   const db = new PrismaClient({ log: [], errorFormat: 'minimal' });
   try {
     await db.$transaction(async (tx) => {
