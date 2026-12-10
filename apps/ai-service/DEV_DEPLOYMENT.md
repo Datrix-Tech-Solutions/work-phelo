@@ -410,3 +410,32 @@ secret, revoke database-level CREATE from the migrator and disable its login.
 Keep the runtime credential and ledger. A failed migration needs DBA review of
 the existing migration history. The workflow never resets or repairs it
 automatically.
+
+### Initialize fresh shared DEV AI roles using the deployment identity
+
+Use **Initialize shared DEV AI roles** only when the read-only hosted inventory
+confirms that the existing deployment reference can create roles and grant
+CONNECT and CREATE on the verified database, and that the `ai` schema and both
+AI roles are absent. This operation uses the deployment identity only for the
+two role definitions and scoped database grants. It does not run migrations.
+
+Generate a temporary RSA 3072-bit key pair in an authorized private directory.
+Set `DEV_AI_ROLE_EXPORT_PUBLIC_KEY` in the DEV environment to the base64-DER SPKI
+public key and retain the private key locally. Set
+`DEV_AI_INITIALIZE_ROLES=true` with `AI_DEV_LIVE_PILOT_ENABLED=false`. Run the
+role workflow on `dev`, or rerun all jobs of its passive run after review.
+After the exact run succeeds, download only its
+`encrypted-dev-ai-role-credentials` artifact and run:
+
+```sh
+node .github/scripts/dev-ai-role-credential-export.cjs stage \
+  <encrypted-export.json> <private-key.pem> <successful-run-id> <reviewed-head-sha>
+```
+
+The tool checks the run and revision, opens the credential export locally, sends
+the separate connection URLs to GitHub over stdin, and refuses to overwrite
+existing DEV AI secret names. It retains the database endpoint and existing TLS
+mode, certificate and validation settings. It refuses an ERP client certificate
+identity, which requires a separately provisioned identity. Clear the role
+initialization opt-in and public key variable, then follow the separate migration
+workflow with live inference still off.

@@ -313,6 +313,33 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(migrator).toContain('SET TRANSACTION READ ONLY');
   });
 
+  it('initializes only absent shared DEV AI roles and transfers credentials encrypted', () => {
+    const workflow = readFileSync(
+      join(root, '.github/workflows/dev-ai-initialize-roles.yml'),
+      'utf8',
+    );
+    const initializer = readFileSync(
+      join(root, '.github/scripts/dev-ai-initialize-roles.cjs'),
+      'utf8',
+    );
+    const exporter = readFileSync(
+      join(root, '.github/scripts/dev-ai-role-credential-export.cjs'),
+      'utf8',
+    );
+    expect(workflow).toContain("github.ref == 'refs/heads/dev'");
+    expect(workflow).toContain('"$ENABLED" == true && "$LIVE" == false');
+    expect(workflow).toContain('encrypted-dev-ai-role-credentials');
+    expect(workflow.indexOf('actions/upload-artifact@v4')).toBeLessThan(
+      workflow.indexOf('Create the two restricted roles'),
+    );
+    expect(workflow).not.toContain('AI_DEV_OPENAI_API_KEY');
+    expect(initializer).toContain('state.roles_exist');
+    expect(initializer).toContain('state.schema_exists');
+    expect(initializer).toContain('SCRAM-SHA-256');
+    expect(exporter).toContain('aes-256-gcm');
+    expect(exporter).toContain('rsa');
+  });
+
   it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');

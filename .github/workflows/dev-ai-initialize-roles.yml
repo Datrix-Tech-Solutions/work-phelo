@@ -1,0 +1,110 @@
+name: Initialize shared DEV AI roles
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/dev-ai-initialize-roles.yml
+      - .github/scripts/dev-ai-initialize-roles.cjs
+      - .github/scripts/dev-ai-role-credential-export.cjs
+
+permissions:
+  contents: read
+
+jobs:
+  describe:
+    if: github.repository == 'Datrix-Tech-Solutions/work-phelo' && github.ref == 'refs/heads/dev' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Passive run. No DEV database or secrets were accessed.'
+
+  initialize_roles:
+    if: github.repository == 'Datrix-Tech-Solutions/work-phelo' && github.ref == 'refs/heads/dev' && (github.event_name == 'workflow_dispatch' || github.run_attempt > 1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency:
+      group: deploy-dev-refs/heads/dev
+      cancel-in-progress: false
+    environment: dev
+    steps:
+      - name: Require DEV role initialization with inference off
+        env:
+          ENABLED: ${{ vars.DEV_AI_INITIALIZE_ROLES }}
+          LIVE: ${{ vars.AI_DEV_LIVE_PILOT_ENABLED }}
+        run: |
+          [[ "$ENABLED" == true && "$LIVE" == false ]] || exit 1
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Derive separate credentials from the verified shared DEV target
+        env:
+          DEV_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
+          DEV_AI_ROLE_EXPORT_PUBLIC_KEY: ${{ vars.DEV_AI_ROLE_EXPORT_PUBLIC_KEY }}
+        run: |
+          umask 077
+          directory="$(mktemp -d "$RUNNER_TEMP/dev-ai-role-init.XXXXXX")"
+          printf 'ROLE_WORK=%s\n' "$directory" >> "$GITHUB_ENV"
+          node .github/scripts/dev-ai-role-credential-export.cjs prepare "$directory"
+      - name: Store the encrypted credential export before creating roles
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-dev-ai-role-credentials
+          path: ${{ env.ROLE_WORK }}/export.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Create the two restricted roles with the authorized DEV identity
+        env:
+          DEV_HOST: ${{ vars.DEV_SERVER_HOST }}
+          DEV_USER: ${{ vars.DEV_SERVER_USER }}
+          DEV_HOST_KEY: ${{ vars.DEV_AI_BOOTSTRAP_SSH_HOST_KEY }}
+          DEV_HOST_FINGERPRINT: ${{ vars.DEV_AI_BOOTSTRAP_SSH_FINGERPRINT }}
+          DEV_SSH_KEY: ${{ secrets.DEV_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$DEV_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || exit 1
+          [[ "$DEV_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || exit 1
+          [[ "$DEV_HOST_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]] || exit 1
+          [[ "$DEV_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ && -n "$DEV_SSH_KEY" ]] || exit 1
+          umask 077
+          fingerprint="$(printf '%s\n' "$DEV_HOST_KEY" | ssh-keygen -lf - | awk '{print $2}')"
+          [[ "$fingerprint" == "$DEV_HOST_FINGERPRINT" ]] || exit 1
+          printf '%s\n' "$DEV_SSH_KEY" > "$ROLE_WORK/identity"
+          printf '%s %s\n' "$DEV_HOST" "$DEV_HOST_KEY" > "$ROLE_WORK/known_hosts"
+          unset DEV_SSH_KEY
+          cp .github/scripts/dev-ai-initialize-roles.cjs "$ROLE_WORK/initializer.cjs"
+          remote="$(cat <<'REMOTE'
+          set -eu
+          umask 077
+          directory="$(mktemp -d /tmp/workphelo-dev-ai-role-init.XXXXXX)"
+          trap 'rm -rf -- "$directory"' EXIT
+          tar -xf - -C "$directory"
+          for service in auth-service ai-service api-gateway; do
+            id="$(docker ps -q --filter label=com.docker.compose.project=workphelo-dev --filter "label=com.docker.compose.service=$service")"
+            [ -n "$id" ] || exit 1
+            docker exec "$id" node -e '
+              if (process.env.DEPLOY_ENV !== "dev" ||
+                  (process.argv[1] !== "auth-service" && process.env.AI_DEV_LIVE_PILOT_ENABLED !== "false")) process.exit(1);
+            ' "$service" >/dev/null 2>&1 || exit 1
+            image="$(docker inspect --format '{{if eq .State.Health.Status "healthy"}}{{.Image}}{{end}}' "$id")"
+            [ -n "$image" ] || exit 1
+            if [ "$service" = auth-service ]; then auth_image="$image"; fi
+          done
+          timeout 30s docker run --rm --network workphelo-dev-network --cap-drop ALL \
+            --security-opt no-new-privileges --env-file "$directory/initializer.env" \
+            --mount "type=bind,source=$directory/initializer.cjs,target=/reviewed-initializer.cjs,readonly" \
+            --entrypoint node "$auth_image" /reviewed-initializer.cjs
+          REMOTE
+          )"
+          tar -C "$ROLE_WORK" -cf - initializer.env initializer.cjs | timeout 90s ssh -F /dev/null \
+            -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+            -o HostKeyAlgorithms=ssh-ed25519 -o GlobalKnownHostsFile=/dev/null \
+            -o "UserKnownHostsFile=$ROLE_WORK/known_hosts" -o IdentitiesOnly=yes \
+            -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes \
+            -i "$ROLE_WORK/identity" -l "$DEV_USER" -- "$DEV_HOST" "$remote"
+      - name: Remove temporary runner material
+        if: always()
+        run: |
+          if [[ -n "${ROLE_WORK:-}" ]]; then
+            rm -rf -- "$ROLE_WORK"
+          fi
