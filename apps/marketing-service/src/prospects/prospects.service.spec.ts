@@ -23,6 +23,7 @@ import {
   UpdateProspectFollowUpDto,
 } from './dto/prospect-follow-up.dto';
 import { UpdateProspectDto } from './dto/update-prospect.dto';
+import { ClientWonNotifier } from './client-won-notifier.service';
 import { ProspectsService } from './prospects.service';
 
 describe('ProspectsService', () => {
@@ -204,6 +205,7 @@ describe('ProspectsService', () => {
   };
 
   let prisma: ReturnType<typeof makePrisma>;
+  let wonNotifier: { stageChanged: jest.Mock };
   let service: ProspectsService;
   let assignees: {
     forCreate: jest.Mock;
@@ -262,14 +264,29 @@ describe('ProspectsService', () => {
         .fn()
         .mockResolvedValue(new Map([['user-1', 'Ada Lovelace']])),
     };
+    wonNotifier = { stageChanged: jest.fn().mockResolvedValue(undefined) };
     service = new ProspectsService(
       prisma as unknown as PrismaService,
       assignees as unknown as AssigneesService,
+      wonNotifier as unknown as ClientWonNotifier,
     );
   });
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('reports the stage of a new prospect so a win can be announced', async () => {
+    await service.create(user, makeDto());
+
+    expect(wonNotifier.stageChanged).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: 'tenant-1',
+        stageId: makeDto().pipelineStageId,
+        previousStageId: null,
+        actorUserId: 'user-1',
+      }),
+    );
   });
 
   it('assigns the prospect to whoever the assignment rules choose', async () => {

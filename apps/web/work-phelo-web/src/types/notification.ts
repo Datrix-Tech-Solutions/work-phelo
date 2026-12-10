@@ -11,6 +11,7 @@ export interface Notification {
   priority: NotificationPriority;
   entityType?: string;
   entityId?: string;
+  metadata?: Record<string, string> | null;
   createdAt: string;
 }
 
