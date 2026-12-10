@@ -2,10 +2,12 @@ import {
   Aggregation,
   COUNT_FIELD,
   ChartType,
+  EMPLOYEE_FILTER,
   Granularity,
   ReportBlock,
   ReportCatalogDataset,
   ReportCatalogField,
+  ReportMeasure,
   ReportSpec,
 } from '@/types/reports';
 
@@ -76,19 +78,125 @@ export const emptyTableBlock = (dataset: ReportCatalogDataset): ReportBlock => (
   columns: dataset.fields.slice(0, 4).map((field) => field.key),
 });
 
-/** A fresh chart block: a bar chart of the record count, grouped by the first category. */
-export function emptyChartBlock(dataset: ReportCatalogDataset): ReportBlock {
-  const group = groupableFields(dataset, 'BAR')[0];
+/** What each dataset starts on, so a new chart is useful before anything is customised. */
+const CHART_DEFAULTS: Record<string, { groupBy: string; measure?: ReportMeasure }> = {
+  employees: { groupBy: 'department' },
+  leave: { groupBy: 'leaveType', measure: { field: 'totalDays', aggregation: 'sum' } },
+  attendance: { groupBy: 'department', measure: { field: 'hoursWorked', aggregation: 'sum' } },
+  payroll: { groupBy: 'department', measure: { field: 'netSalary', aggregation: 'sum' } },
+  leaveBalances: { groupBy: 'leaveType', measure: { field: 'remainingDays', aggregation: 'sum' } },
+  applications: { groupBy: 'vacancy' },
+  appraisals: { groupBy: 'department', measure: { field: 'finalScore', aggregation: 'avg' } },
+  exits: { groupBy: 'exitType' },
+  assets: { groupBy: 'type' },
+  payrollLines: { groupBy: 'component', measure: { field: 'amount', aggregation: 'sum' } },
+  timeEntries: { groupBy: 'programme', measure: { field: 'hours', aggregation: 'sum' } },
+  projectTasks: { groupBy: 'status' },
+};
+
+/** Limits the API puts on one filter. */
+export const MAX_FILTER_VALUES = 100;
+
+export const filterableFields = (dataset: ReportCatalogDataset) =>
+  fieldsOfKind(dataset, 'category');
+
+/** The picked values of a block's filters, for a heading; empty when nothing is filtered out. */
+export function filterCaption(block: ReportBlock, employeeNames?: Map<string, string>) {
+  return (block.filters ?? [])
+    .filter((filter) => filter.values.length > 0)
+    .map((filter) => {
+      let { values } = filter;
+      if (filter.field === EMPLOYEE_FILTER) {
+        const names = values.map((id) => employeeNames?.get(id));
+        // Ids mean nothing to a reader, so they're only counted until every name is known.
+        if (names.some((name) => !name)) {
+          return `${values.length} selected ${values.length === 1 ? 'employee' : 'employees'}`;
+        }
+        values = names as string[];
+      }
+      const shown = values.slice(0, 3).join(', ');
+      return values.length > 3 ? `${shown} +${values.length - 3} more` : shown;
+    })
+    .join(' · ');
+}
+
+const countMeasure = (): ReportMeasure => ({ field: COUNT_FIELD, aggregation: 'count' });
+
+/**
+ * What a second measure starts on: something the chart isn't already showing. Null when the
+ * dataset has no number to set beside a count of records.
+ */
+export function comparisonMeasure(
+  dataset: ReportCatalogDataset,
+  first: ReportMeasure | undefined,
+): ReportMeasure | null {
+  if (first?.field !== COUNT_FIELD) return countMeasure();
+  const numbers = numberFields(dataset);
+  const preset = CHART_DEFAULTS[dataset.key]?.measure;
+  if (preset && numbers.some((field) => field.key === preset.field)) return { ...preset };
+  return numbers[0] ? { field: numbers[0].key, aggregation: 'sum' } : null;
+}
+
+/**
+ * Moves a chart block to another chart type, keeping whatever still fits. Scatter has its own
+ * fields, and line and area can only be grouped by a date.
+ */
+export function withChartType(
+  dataset: ReportCatalogDataset,
+  block: ReportBlock,
+  chartType: ChartType,
+): ReportBlock {
+  const base = { dataset: block.dataset, title: block.title, filters: block.filters, chartType };
+  if (chartType === 'SCATTER') {
+    const [x, y] = numberFields(dataset);
+    return { ...base, scatter: { x: x?.key ?? '', y: y?.key ?? '' } };
+  }
+  const allowed = groupableFields(dataset, chartType);
+  const group = allowed.find((field) => field.key === block.groupBy?.field) ?? allowed[0];
+  const measures = block.measures?.length ? block.measures : [countMeasure()];
   return {
-    dataset: dataset.key,
-    chartType: 'BAR',
+    ...base,
     groupBy: group
       ? {
           field: group.key,
-          granularity: group.kind === 'date' ? defaultGranularity() : undefined,
+          granularity:
+            group.kind === 'date'
+              ? (block.groupBy?.granularity ?? defaultGranularity())
+              : undefined,
         }
       : undefined,
-    measures: [{ field: COUNT_FIELD, aggregation: 'count' }],
+    measures: measures.slice(0, isOnePointChart(chartType) ? 1 : MAX_MEASURES),
+  };
+}
+
+/**
+ * A fresh chart block for a dataset. Falls back to counting records by the first category when
+ * the usual field isn't there (a field the user has no permission for is left out of the catalog).
+ */
+export function emptyChartBlock(
+  dataset: ReportCatalogDataset,
+  chartType: ChartType = 'BAR',
+): ReportBlock {
+  const preset = CHART_DEFAULTS[dataset.key];
+  const measure = preset?.measure;
+  const available = numberFields(dataset).some((field) => field.key === measure?.field);
+  return withChartType(
+    dataset,
+    {
+      dataset: dataset.key,
+      groupBy: preset ? { field: preset.groupBy } : undefined,
+      measures: measure && available ? [{ ...measure }] : [countMeasure()],
+    },
+    chartTypeProblem(dataset, chartType) ? 'BAR' : chartType,
+  );
+}
+
+/** A fresh summary table: the dataset's usual grouping down the side, nothing across the top. */
+export function emptyPivotBlock(dataset: ReportCatalogDataset): ReportBlock {
+  const { groupBy, measures } = emptyChartBlock(dataset);
+  return {
+    dataset: dataset.key,
+    pivot: { rows: groupBy ?? { field: '' }, value: measures?.[0] ?? countMeasure() },
   };
 }
 
@@ -100,6 +208,9 @@ export function blockProblem(
 ): string | null {
   if (!dataset) return 'Pick a dataset.';
 
+  if (type === 'TABLE' && block.pivot) {
+    return block.pivot.rows.field ? null : 'Pick what goes down the side.';
+  }
   if (type === 'TABLE') {
     return (block.columns?.length ?? 0) === 0 ? 'Pick at least one column.' : null;
   }
@@ -136,3 +247,20 @@ export const measureLabel = (
   const field = dataset?.fields.find((f) => f.key === measure.field);
   return `${AGGREGATION_LABELS[measure.aggregation]} ${(field?.label ?? measure.field).toLowerCase()}`;
 };
+
+/** One sentence saying what a chart will show, for the choices made on the user's behalf. */
+export function chartSummary(dataset: ReportCatalogDataset, block: ReportBlock) {
+  const fieldName = (key?: string) =>
+    (dataset.fields.find((f) => f.key === key)?.label ?? key ?? '').toLowerCase();
+
+  if (block.chartType === 'SCATTER') {
+    return `Showing ${fieldName(block.scatter?.y)} against ${fieldName(block.scatter?.x)}`;
+  }
+  const measures = (block.measures ?? [])
+    .map((measure) => measureLabel(dataset, measure).toLowerCase())
+    .join(' and ');
+  const per = block.groupBy?.granularity
+    ? ` (per ${GRANULARITY_LABELS[block.groupBy.granularity].toLowerCase()})`
+    : '';
+  return `Showing ${measures} by ${fieldName(block.groupBy?.field)}${per}`;
+}

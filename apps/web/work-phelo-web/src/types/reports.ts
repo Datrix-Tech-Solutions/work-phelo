@@ -19,6 +19,15 @@ export type ReportFieldKind = 'category' | 'date' | 'number' | 'text';
 /** The key a measure uses for "count of records". */
 export const COUNT_FIELD = '__count';
 
+/** The filter key for picking particular employees. Its values are employee ids. */
+export const EMPLOYEE_FILTER = '__employee';
+
+export interface ReportEmployee {
+  id: string;
+  name: string;
+  detail: string | null;
+}
+
 export interface ReportCatalogField {
   key: string;
   label: string;
@@ -30,6 +39,8 @@ export interface ReportCatalogDataset {
   label: string;
   description: string;
   dateField: string;
+  /** Records belong to employees. Not sent by an API that can't filter on them. */
+  byEmployee?: boolean;
   fields: ReportCatalogField[];
 }
 
@@ -40,11 +51,26 @@ export interface ReportCatalog {
   granularities: Granularity[];
   maxChartMeasures: number;
   maxBlocksPerReport: number;
+  /** Not sent by an API that can't make pivot tables. */
+  pivot?: boolean;
 }
 
 export interface ReportMeasure {
   field: string;
   aggregation: Aggregation;
+}
+
+/** Keeps only the records whose category field holds one of these values. */
+export interface ReportFilter {
+  field: string;
+  values: string[];
+}
+
+/** A table summed up by one thing down the side and, optionally, another across the top. */
+export interface ReportPivot {
+  rows: { field: string; granularity?: Granularity };
+  columns?: { field: string; granularity?: Granularity };
+  value: ReportMeasure;
 }
 
 export interface ReportBlock {
@@ -53,11 +79,14 @@ export interface ReportBlock {
   // Table
   columns?: string[];
   sort?: { field: string; direction: 'asc' | 'desc' };
+  pivot?: ReportPivot;
   // Chart
   chartType?: ChartType;
   groupBy?: { field: string; granularity?: Granularity };
   measures?: ReportMeasure[];
   scatter?: { x: string; y: string; label?: string };
+  // Any block
+  filters?: ReportFilter[];
 }
 
 export interface ReportPeriod {
@@ -94,7 +123,21 @@ export interface ChartResult {
   truncated: boolean;
 }
 
-export type ReportResult = TableResult | ChartResult;
+export interface PivotResult {
+  type: 'PIVOT';
+  dataset: string;
+  rowLabel: string;
+  columnLabel: string | null;
+  valueLabel: string;
+  columns: string[];
+  rows: { label: string; values: (number | null)[]; total: number | null }[];
+  totals: (number | null)[];
+  total: number | null;
+  cut: { rows: boolean; columns: boolean };
+  truncated: boolean;
+}
+
+export type ReportResult = TableResult | ChartResult | PivotResult;
 
 export interface SavedReportSummary {
   id: string;

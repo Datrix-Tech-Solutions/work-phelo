@@ -1,0 +1,109 @@
+import type { ChartResult, ChartType } from '@/types/reports';
+
+/**
+ * Where the charts of a report sit. A row has up to four places, each at least 22rem wide, and
+ * a chart takes 1, 1.5 or 2 of them. The grid has two columns to a place, so that one and a half
+ * is a whole number. Charts flow in their saved order and keep their size, so a row can end with
+ * a gap.
+ */
+
+export type Places = 1 | 1.5 | 2;
+
+/** The most bars, or points along a line, that fit in one place and in one and a half. */
+const ONE_PLACE_MAX = 6;
+const WIDER_PLACE_MAX = 12;
+
+/** Scatters always take two places and pies one. Upright bars, lines and areas widen with what
+ * is along their bottom axis. Horizontal bars stay at one place and grow taller instead. */
+export function chartPlaces(chartType: ChartType | undefined, result: ChartResult | null): Places {
+  if (chartType === 'SCATTER') return 2;
+  if (!result || chartType === 'PIE' || chartType === 'DONUT' || chartType === 'BAR_HORIZONTAL') {
+    return 1;
+  }
+  const count = result.rows.length * (chartType === 'BAR' ? result.measures.length : 1);
+  if (count <= ONE_PLACE_MAX) return 1;
+  return count <= WIDER_PLACE_MAX ? 1.5 : 2;
+}
+
+/** Grid columns for a width in pixels: the places, 22rem each, plus the 0.75rem gaps. */
+export function gridColumns(width: number) {
+  if (width >= 1444) return 8;
+  if (width >= 1080) return 6;
+  if (width >= 716) return 4;
+  return 2;
+}
+
+/** How many grid columns a chart covers. Where only two places fit, 1.5 takes the whole row. */
+export function chartSpan(places: Places, columns: number) {
+  if (places === 1) return 2;
+  if (places === 1.5 && columns >= 6) return 3;
+  return Math.min(4, columns);
+}
+
+export interface GridSlot {
+  /** Zero-based. */
+  row: number;
+  column: number;
+  span: number;
+}
+
+/** Space no chart covers. A chart dropped here goes to `insertAt` in the order. */
+export interface GridGap extends GridSlot {
+  insertAt: number;
+}
+
+/**
+ * Places charts of the given spans in order, and lists the space left at the end of each row.
+ * When the last row is full, an empty row follows it so a chart can still be moved to the end.
+ */
+export function layoutCharts(spans: number[], columns: number) {
+  const slots: GridSlot[] = [];
+  const gaps: GridGap[] = [];
+  let row = 0;
+  let column = 0;
+
+  spans.forEach((span, index) => {
+    if (column + span > columns) {
+      if (column < columns) {
+        gaps.push({ row, column, span: columns - column, insertAt: index });
+      }
+      row += 1;
+      column = 0;
+    }
+    slots.push({ row, column, span });
+    column += span;
+  });
+
+  if (spans.length > 0) {
+    const full = column >= columns;
+    gaps.push({
+      row: full ? row + 1 : row,
+      column: full ? 0 : column,
+      span: full ? columns : columns - column,
+      insertAt: spans.length,
+    });
+  }
+
+  return { slots, gaps };
+}
+
+/** Two charts can trade places only when they are the same size. */
+export const canSwap = (spans: number[], from: number, to: number) =>
+  from !== to && spans[from] === spans[to];
+
+/** A chart can move into a gap it fits in, unless that would leave the order as it was. */
+export const canMoveToGap = (spans: number[], from: number, gap: GridGap) =>
+  spans[from] <= gap.span && gap.insertAt !== from && gap.insertAt !== from + 1;
+
+export function swapItems<T>(items: T[], from: number, to: number) {
+  const next = [...items];
+  [next[from], next[to]] = [next[to], next[from]];
+  return next;
+}
+
+/** `insertAt` counts positions before the item is taken out. Later items move up. */
+export function moveItem<T>(items: T[], from: number, insertAt: number) {
+  const next = items.filter((_, index) => index !== from);
+  next.splice(from < insertAt ? insertAt - 1 : insertAt, 0, items[from]);
+  return next;
+}

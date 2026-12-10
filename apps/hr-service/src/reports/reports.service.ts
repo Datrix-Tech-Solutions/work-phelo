@@ -23,9 +23,12 @@ import {
   ReportBlock,
   ReportType,
   describeCatalog,
+  employeeDataset,
+  listEmployees,
   runBlock,
   validateBlock,
 } from './report-engine';
+import { ReportEmployeesDto } from './dto/report-employees.dto';
 import { ReportPeriodDto } from './dto/report-period.dto';
 import { RunReportDto } from './dto/run-report.dto';
 import { SaveReportDto } from './dto/save-report.dto';
@@ -61,6 +64,8 @@ export class ReportsService {
       granularities: GRANULARITIES,
       maxChartMeasures: MAX_CHART_MEASURES,
       maxBlocksPerReport: MAX_BLOCKS_PER_REPORT,
+      // Tells the web app that tables can be summed up as pivots.
+      pivot: true,
     };
   }
 
@@ -75,6 +80,14 @@ export class ReportsService {
       pageSize: dto.pageSize,
       truncated: rows.length >= REPORT_ROW_CAP,
     });
+  }
+
+  /** Who appears in a dataset for these dates, so a report can be narrowed to some of them. */
+  async employees(user: RequestUser, dto: ReportEmployeesDto) {
+    const dataset = employeeDataset(dto.dataset, this.canUse(user));
+    const period = this.toPeriod(dto.period);
+    const rows = await dataset.load(this.prisma, user.tenantId, period);
+    return listEmployees(dataset, rows);
   }
 
   // ── Saved reports ─────────────────────────────────────────────────────────

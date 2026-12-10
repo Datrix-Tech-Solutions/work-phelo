@@ -29,7 +29,7 @@ import { ReportSpec, SavedReportSummary } from '@/types/reports';
 
 const TYPE_LABEL = { TABLE: 'Table', CHART: 'Charts' } as const;
 
-export default function HrReportsPage({ params }: { params: Promise<{ tenantSlug: string }> }) {
+export default function HrAnalyticsPage({ params }: { params: Promise<{ tenantSlug: string }> }) {
   const { tenantSlug } = use(params);
   const router = useRouter();
   const toast = useToast();
@@ -121,7 +121,7 @@ export default function HrReportsPage({ params }: { params: Promise<{ tenantSlug
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-gray-900">
-            {opened ? opened.name : 'Reports'}
+            {opened ? opened.name : 'Analytics'}
           </h2>
           <p className="text-sm text-gray-500 mt-0.5">
             {opened?.description ||
@@ -172,15 +172,14 @@ export default function HrReportsPage({ params }: { params: Promise<{ tenantSlug
       </div>
 
       {spec ? (
-        <ReportView spec={spec} />
+        <ReportView spec={spec} onReorder={(blocks) => setSpec({ ...spec, blocks })} />
       ) : savedLoading ? (
         <Skeleton className="h-40 w-full" />
       ) : (
         <div className={cardClass('flex flex-col items-center gap-3 px-6 py-14 text-center')}>
           <h3 className="text-sm font-semibold text-gray-900">No report yet</h3>
           <p className="max-w-sm text-sm text-gray-500">
-            Choose Generate report to build a table or charts from leave, attendance, payroll and
-            employee data.
+            Choose Generate report to build a table or charts from your HR data.
             {saved.length > 0 ? ' Or open one that was saved before.' : ''}
           </p>
           {saved.length > 0 && (
