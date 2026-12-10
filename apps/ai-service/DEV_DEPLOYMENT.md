@@ -247,7 +247,7 @@ Use the GitHub Actions `dev` environment. Set `AI_DEV_LIVE_PILOT_ENABLED` only a
 | Gateway only           | Secrets `AI_REQUEST_SIGNING_KEY`, `AI_REQUEST_SIGNING_KEY_ID`, `AI_ADMISSION_REDIS_URL`, `AI_ADMISSION_KEY_HMAC_SECRET`                                                                                                                                                 |
 | Existing identity      | DEV `JWT_SECRET` continues to bind Auth, Gateway, and AI                                                                                                                                                                                                                |
 
-1. Provision the isolated `workphelo_ai_dev_pilot` database on the approved DEV PostgreSQL server with a dedicated migration identity and restricted `pilot_app` role. Use `?schema=ai`. Review the target and apply and verify the existing five AI migrations through `20261208140000_ai_dev_live_pilot` in the separately authorized migration step above. The application rollout verifies the target database, role, assistant enum and attempt table and does not run AI migrations.
+1. Use the same approved DEV PostgreSQL database as Auth with the isolated `ai` schema. Apply the five existing AI migrations through `20261208140000_ai_dev_live_pilot` using a separate, temporary migration identity and `?schema=ai`. The deployment binds the runtime URL to the shared DEV database target and verifies the `pilot_app` identity, isolation and ledger grants in a read-only transaction. It does not run AI migrations.
 2. Pin the Redis 7 admission image by digest and stage the reviewed ACL file on the host. In the existing `workphelo-dev` Compose project, start only `ai-admission-redis` with `--profile ai-live` and the reviewed inputs, with inference and provider egress off. Verify a private listener, 64 MiB, `noeviction`, and AOF. Disable the default user. The named `ai-admission` user needs connection, `INFO`, `EVAL` and the admission script commands `GET`, `EXISTS`, `TIME`, `TYPE`, `PTTL`, `HMGET`, `SET`, `HSET`, `PEXPIRE`, and `DEL`, key access scoped to admission buckets, and read-only access to `ai:admission:v1:epoch`. Use a separate administrator to set the current epoch and inspect state before recovery. Use `redis://ai-admission:<encoded-password>@ai-admission-redis:6379/0` for the Gateway.
    Redis checks all declared `EVAL` keys as read/write before running the script. Give `EVAL` its own command selector and keep the epoch read-only for the actual script commands. Use this ACL shape with a privately supplied password or password hash. Use the same shape locally.
 
@@ -308,11 +308,12 @@ shared database has an `ai` schema, migration history, attempt ledger and
 table access, schema creation, role membership and elevated privileges. A
 missing hosted schema does not imply that any other ledger may be reset.
 
-AI's Prisma datasource and all five migrations are scoped to `ai`. The
-current normal deployment additionally pins a separate database named
-`workphelo_ai_dev_pilot`. Keep inference off for a shared database until a
-reviewed deployment change explicitly verifies the shared database name,
-`schema=ai`, the AI runtime role and effective permissions. Use a separate
+AI's Prisma datasource and all five migrations are scoped to `ai`. Normal DEV
+deployment compares the AI runtime URL and connected PostgreSQL database
+against the host, port and database name of the existing shared DEV connection.
+The existing ERP connection credential stays outside the AI container. Keep
+inference off until the hosted catalog inventory and documented permission
+checks pass. Use a separate
 migration role, prevent AI access to ERP schemas, and deny the runtime role
 DDL, access to migration history, ledger deletion and updates to reservation
 amounts. The first migration executes `CREATE SCHEMA IF NOT EXISTS ai` and
@@ -320,6 +321,29 @@ requires the database-level CREATE privilege even when the schema exists.
 Restrict that privilege to a controlled migration session and revoke it after
 applying the chain. Never grant it to the runtime role. Retain existing holds, encryption keys, and migration history. This
 assessment does not authorize or run a hosted migration.
+
+For a confirmed fresh `ai` schema, prepare a separate migration identity as
+schema owner and a `pilot_app` login with no role memberships. After the pinned
+Prisma 5.22 migrator reports all five migrations applied, grant the runtime
+access to the conversation, message, receipt, nonce, quota and execution-slot
+tables used by the live and retention paths. Grant the ledger permissions
+separately. The following is a template to review against existing ownership and
+permissions before running any hosted SQL.
+
+```sql
+GRANT USAGE ON SCHEMA ai TO pilot_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  ai."AiConversation", ai."AiConversationMessage", ai."AiSubmissionReceipt",
+  ai."AiRequestNonce", ai."AiTenantUsage", ai."AiOwnerUsage",
+  ai."AiConversationUsage", ai."AiExecutionSlot" TO pilot_app;
+GRANT SELECT, INSERT ON TABLE ai."AiDevPilotAttempt" TO pilot_app;
+GRANT UPDATE ("completedAt", "inputTokens", "outputTokens", "providerRequestId", "providerResponseId")
+  ON TABLE ai."AiDevPilotAttempt" TO pilot_app;
+```
+
+Do not grant access to `ai._prisma_migrations` or other business schemas. If
+`ai` already exists, reconcile existing ownership, grants, ledger and keyrings
+before applying changes. Keep hosted inference off during this preparation.
 
 ### Recover DEV after a slow Auth startup
 
