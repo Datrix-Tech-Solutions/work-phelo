@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { request } from 'node:https';
 import { Readable } from 'node:stream';
+import { checkDevEgress } from '../config/dev-egress-gate';
 import { DEV_LIVE_PROJECT, DevLivePilotPolicy, isDevPilotPrincipal } from '../config/runtime-env';
 import type { ConversationGrant } from '../security/conversation-authorization.service';
 import { DEV_LIVE_MAX_OUTPUT_TOKENS, resolveDevLiveGuidance } from './dev-live-guidance';
@@ -41,6 +42,7 @@ export const requestDevLiveResponses: typeof fetch = async (url, options) => {
     [...headers].length !== 2
   )
     throw new Error('Pilot transport denied');
+  if (!(await checkDevEgress()) || signal.aborted) throw new Error('DEV egress unavailable');
   const body = options.body;
   return new Promise((resolve, reject) => {
     const unavailable = () => reject(new Error('Pilot transport unavailable'));

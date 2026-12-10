@@ -3,6 +3,7 @@ import { ConsoleLogger, INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { Server } from 'http';
+import { waitForDevEgress } from './config/dev-egress-gate';
 import { AppModule, ConfigurationOptions } from './app.module';
 import { configureApplication } from './app.setup';
 import { RuntimeConfigurationError } from './config/runtime-env';
@@ -32,6 +33,7 @@ export function startupErrorMessage(error: unknown): string {
 }
 
 async function bootstrap(): Promise<void> {
+  await waitForDevEgress();
   const app = await createApplication();
   try {
     const port = app.get(ConfigService).getOrThrow<number>('AI_SERVICE_PORT');

@@ -264,6 +264,8 @@ services:
       - '4011'
     env_file:
       - ../apps/ai-service/.env.dev
+    volumes:
+      - ../.dev-ai-egress:/run/workphelo-ai-egress:ro
     healthcheck:
       test:
         [
