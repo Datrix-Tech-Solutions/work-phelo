@@ -9,6 +9,7 @@ import { ModuleSplash } from '@/components/molecules/shared/ModuleSplash';
 import { NavigationLoader } from '@/components/molecules/shared/NavigationLoader';
 import { AutoHideScrollbars } from '@/components/molecules/shared/AutoHideScrollbars';
 import { FloatingButton } from '@/components/molecules/shared/FloatingButton';
+import { ClientWonCelebration } from '@/components/organisms/shared/ClientWonCelebration';
 import { appFont } from '@/lib/fonts';
 
 export const metadata: Metadata = {
@@ -38,6 +39,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <QueryProvider>
             <AuthProvider>{children}</AuthProvider>
             <FloatingButton />
+            <ClientWonCelebration />
           </QueryProvider>
           <ToastContainer />
           <NavigationLoader />

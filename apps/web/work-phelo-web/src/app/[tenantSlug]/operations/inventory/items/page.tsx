@@ -365,7 +365,12 @@ function InventoryItemsInner() {
         item={editTarget}
       />
       <ItemImportDialog isOpen={importOpen} onClose={() => setImportOpen(false)} />
-      <ItemExportDialog isOpen={exportOpen} onClose={() => setExportOpen(false)} items={filtered} />
+      <ItemExportDialog
+        isOpen={exportOpen}
+        onClose={() => setExportOpen(false)}
+        items={filtered}
+        warehouseId={warehouseFilter}
+      />
       <EditItemValueModal
         key={`value-${valueTarget?.id ?? 'none'}`}
         item={valueTarget}
