@@ -405,9 +405,15 @@ deployed pinned Prisma CLI, checks migration history, grants only AI access and
 verifies the runtime role and ledger. It keeps the migration and runtime
 credentials in separate temporary files and does not accept an OpenAI key.
 
-On success, clear `DEV_AI_DB_BOOTSTRAP_ENABLED`, remove the temporary migration
-secret, revoke database-level CREATE from the migrator and disable its login.
-Keep the runtime credential and ledger. A failed migration needs DBA review of
+After migration, run the same explicit workflow with
+`DEV_AI_DB_BOOTSTRAP_MODE=retire` and live inference off. This mode verifies the
+complete migration history and reads the ledger before the existing DEV
+administrative identity revokes the migrator's database CREATE privilege and
+clears its temporary password and login. Clear the bootstrap opt-in, return the
+mode to `migrate`, and remove the retired migration secret. For a future reviewed
+migration, have the DBA issue a new temporary password and grant the minimum
+required privileges, then repeat verification and retirement. Keep the runtime
+credential and ledger. A failed migration needs DBA review of
 the existing migration history. The workflow never resets or repairs it
 automatically.
 
