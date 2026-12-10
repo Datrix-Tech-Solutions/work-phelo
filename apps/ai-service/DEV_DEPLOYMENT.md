@@ -375,10 +375,21 @@ health check grants up to 20 minutes of startup grace while still requiring a
 successful `/health` before Gateway starts. If the failed revision already applied
 its ERP migrations, set the DEV environment variable
 `DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS=true` for a reviewed recovery rollout. It skips
-the deploy script's migration and seed commands after checking migration status, requires live AI to remain
-off, and retains all health checks. Auth's existing startup backfill still runs.
-Clear the recovery flag after verifying Auth, Gateway and web health. Do not use
-this mode to roll out a revision with pending ERP migrations.
+the deploy script's migration and seed commands after checking migration status
+and retains all health checks. Auth's existing startup backfill still runs when
+ordinary deployment recreates Auth. Keep recovery enabled until any planned ERP
+migration and seed run has been reviewed. Service health alone does not establish
+that running the seeds is safe.
+
+Hosted live AI requires this same recovery flag. The rollout still checks the
+eight ERP migration histories and stops if one is not current. It leaves the
+existing ERP containers, their environment files, and their image selections in
+place. It starts only AI, applies the existing provider egress guard, checks AI
+health and then starts Gateway with no dependency recreation. Redis admission,
+shared-schema permission checks, policy binding and normal service health
+checks remain mandatory. A deploy-script change records a passive run of the
+existing egress workflow so the exact merged revision can be rehearsed before
+arming. That run does not open egress.
 
 ### Invoke the shared DEV AI database bootstrap
 

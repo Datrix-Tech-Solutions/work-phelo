@@ -29,6 +29,33 @@ warn_optional_envs
 ensure_deploy_dirs
 mkdir -p "${DEPLOY_PATH}/apps/ai-service"
 
+# A live rollout uses the existing verified ERP deployment and skips ERP writes.
+ai_live="${AI_DEV_LIVE_PILOT_ENABLED:-false}"
+recovery_skip_migrations_and_seeds="${DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS:-false}"
+case "$recovery_skip_migrations_and_seeds" in
+  false|true) ;;
+  *) die "Invalid DEV recovery flag" ;;
+esac
+case "$ai_live" in
+  false) unset COMPOSE_PROFILES ;;
+  true)
+    [[ "$recovery_skip_migrations_and_seeds" == true ]] ||
+      die "DEV AI live rollout requires ERP migration and seed recovery mode"
+    [[ -f "$COMPOSE_ENV_FILE" ]] || die "DEV AI live rollout requires an existing DEV deployment"
+    bash "${DEPLOY_PATH}/.github/scripts/dev-ai-egress-control.sh" require-armed "$BUILD_SHA" ||
+      die "DEV AI egress has not been armed"
+    export COMPOSE_PROFILES=ai-live
+    ai_changed_services=()
+    for service in ai-service api-gateway; do
+      if service_changed "$service"; then
+        ai_changed_services+=("\"$service\"")
+      fi
+    done
+    CHANGED_SERVICES="${ai_changed_services[*]}"
+    ;;
+  *) die "Invalid DEV AI live flag" ;;
+esac
+
 API_GATEWAY_IMAGE="$(resolve_image_ref "$COMPOSE_ENV_FILE" "API_GATEWAY_IMAGE" "api-gateway" "api-gateway" "dev")"
 AUTH_SERVICE_IMAGE="$(resolve_image_ref "$COMPOSE_ENV_FILE" "AUTH_SERVICE_IMAGE" "auth-service" "auth-service" "dev")"
 HR_SERVICE_IMAGE="$(resolve_image_ref "$COMPOSE_ENV_FILE" "HR_SERVICE_IMAGE" "hr-service" "hr-service" "dev")"
@@ -61,24 +88,6 @@ write_env_file "$COMPOSE_ENV_FILE" \
   "WEB_PUBLIC_API_URL=${WEB_PUBLIC_API_URL:-https://dev-api.workphelo.com/api/v1}" \
   "WEB_PUBLIC_APP_BASE_URL=${WEB_PUBLIC_APP_BASE_URL:-https://dev-app.workphelo.com}"
 log "✓ ${COMPOSE_ENV_FILE}"
-
-# Execution is opt-in. Keep deployment-only values out of shared Compose inputs.
-ai_live="${AI_DEV_LIVE_PILOT_ENABLED:-false}"
-recovery_skip_migrations_and_seeds="${DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS:-false}"
-case "$recovery_skip_migrations_and_seeds" in
-  false) ;;
-  true) [[ "$ai_live" == false ]] || die "DEV recovery requires live AI off" ;;
-  *) die "Invalid DEV recovery flag" ;;
-esac
-case "$ai_live" in
-  false) unset COMPOSE_PROFILES ;;
-  true)
-    bash "${DEPLOY_PATH}/.github/scripts/dev-ai-egress-control.sh" require-armed "$BUILD_SHA" ||
-      die "DEV AI egress has not been armed"
-    export COMPOSE_PROFILES=ai-live
-    ;;
-  *) die "Invalid DEV AI live flag" ;;
-esac
 
 ai_gateway_values=()
 ai_service_values=()
@@ -161,7 +170,13 @@ write_env_file "${DEPLOY_PATH}/apps/ai-service/.env.dev" \
   "AI_RETENTION_SCHEDULER_ENABLED=${ai_live}" \
   "${ai_service_values[@]}"
 
-write_env_file "${DEPLOY_PATH}/apps/auth-service/.env.dev" \
+write_erp_env_file() {
+  if [[ "$ai_live" == false ]]; then
+    write_env_file "$@"
+  fi
+}
+
+write_erp_env_file "${DEPLOY_PATH}/apps/auth-service/.env.dev" \
   "PORT=4001" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \
   "NODE_ENV=production" \
@@ -198,7 +213,7 @@ write_env_file "${DEPLOY_PATH}/apps/auth-service/.env.dev" \
   "INTERNAL_SERVICE_AUTH_ALLOWED_SERVICES=${INTERNAL_SERVICE_AUTH_ALLOWED_SERVICES}"
 
 
-write_env_file "${DEPLOY_PATH}/apps/hr-service/.env.dev" \
+write_erp_env_file "${DEPLOY_PATH}/apps/hr-service/.env.dev" \
   "PORT=4002" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \
   "NODE_ENV=production" \
@@ -224,7 +239,7 @@ write_env_file "${DEPLOY_PATH}/apps/hr-service/.env.dev" \
   "INTERNAL_SERVICE_AUTH_SECRET=${INTERNAL_SERVICE_AUTH_SECRET}" \
   "INTERNAL_SERVICE_AUTH_ALLOWED_SERVICES=${INTERNAL_SERVICE_AUTH_ALLOWED_SERVICES}"
 
-write_env_file "${DEPLOY_PATH}/apps/notification-service/.env.dev" \
+write_erp_env_file "${DEPLOY_PATH}/apps/notification-service/.env.dev" \
   "INTERNAL_SERVICE_AUTH_SECRET=${INTERNAL_SERVICE_AUTH_SECRET}" \
   "PORT=4004" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \
@@ -252,7 +267,7 @@ write_env_file "${DEPLOY_PATH}/apps/notification-service/.env.dev" \
   "AGOOSMS_SANDBOX_PATH=${NOTIFY_AGOOSMS_SANDBOX_PATH:-/v1/sms/send}" \
   "AGOOSMS_LIVE_PATH=${NOTIFY_AGOOSMS_LIVE_PATH:-/v1/sms/send}"
 
-write_env_file "${DEPLOY_PATH}/apps/subscription-service/.env.dev" \
+write_erp_env_file "${DEPLOY_PATH}/apps/subscription-service/.env.dev" \
   "PORT=4005" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \
   "NODE_ENV=production" \
@@ -260,7 +275,7 @@ write_env_file "${DEPLOY_PATH}/apps/subscription-service/.env.dev" \
   "DATABASE_URL=${DATABASE_URL}" \
   "RABBITMQ_URL=${RABBITMQ_URL}"
 
-write_env_file "${DEPLOY_PATH}/apps/marketing-service/.env.dev" \
+write_erp_env_file "${DEPLOY_PATH}/apps/marketing-service/.env.dev" \
   "PORT=4006" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \
   "NODE_ENV=production" \
@@ -276,7 +291,7 @@ write_env_file "${DEPLOY_PATH}/apps/marketing-service/.env.dev" \
   "INTERNAL_SERVICE_AUTH_SECRET=${INTERNAL_SERVICE_AUTH_SECRET}" \
   "INTERNAL_SERVICE_AUTH_ALLOWED_SERVICES=${INTERNAL_SERVICE_AUTH_ALLOWED_SERVICES}"
 
-write_env_file "${DEPLOY_PATH}/apps/reinsurance-service/.env.dev" \
+write_erp_env_file "${DEPLOY_PATH}/apps/reinsurance-service/.env.dev" \
   "PORT=4007" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \
   "NODE_ENV=production" \
@@ -295,7 +310,7 @@ write_env_file "${DEPLOY_PATH}/apps/reinsurance-service/.env.dev" \
   "CLOUDINARY_API_SECRET=${CLOUDINARY_API_SECRET}" \
   "REINSURANCE_TENANT_PROFILE_CACHE_TTL_SECONDS=${REINSURANCE_TENANT_PROFILE_CACHE_TTL_SECONDS}"
 
-write_env_file "${DEPLOY_PATH}/apps/accounting-service/.env.dev" \
+write_erp_env_file "${DEPLOY_PATH}/apps/accounting-service/.env.dev" \
   "PORT=4008" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \
   "NODE_ENV=production" \
@@ -308,7 +323,7 @@ write_env_file "${DEPLOY_PATH}/apps/accounting-service/.env.dev" \
   "INTERNAL_SERVICE_AUTH_SECRET=${INTERNAL_SERVICE_AUTH_SECRET}" \
   "INTERNAL_SERVICE_AUTH_ALLOWED_SERVICES=${INTERNAL_SERVICE_AUTH_ALLOWED_SERVICES}"
 
-write_env_file "${DEPLOY_PATH}/apps/inventory-service/.env.dev" \
+write_erp_env_file "${DEPLOY_PATH}/apps/inventory-service/.env.dev" \
   "DATABASE_URL=$(db_url_for_schema inventory)" \
   "INVENTORY_SERVICE_PORT=4009" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \
@@ -330,7 +345,9 @@ echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
 log "✓ Authenticated with GHCR"
 
 section "Pull Images"
-docker_compose pull redis rabbitmq
+if [[ "$ai_live" == false ]]; then
+  docker_compose pull redis rabbitmq
+fi
 ensure_image_available "$API_GATEWAY_IMAGE" "api-gateway" "api-gateway"
 ensure_image_available "$AUTH_SERVICE_IMAGE" "auth-service" "auth-service"
 ensure_image_available "$HR_SERVICE_IMAGE" "hr-service" "hr-service"
@@ -384,7 +401,9 @@ docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/ai-service/.env.d
 log "✓ Runtime env validation passed"
 
 section "Infrastructure Services"
-docker_compose up -d --no-build redis rabbitmq
+if [[ "$ai_live" == false ]]; then
+  docker_compose up -d --no-build redis rabbitmq
+fi
 wait_for_container_health redis
 wait_for_container_health rabbitmq
 if [[ "$ai_live" == true ]]; then
@@ -451,13 +470,20 @@ else
 fi
 
 section "Deploy"
-if ! docker_compose up -d --remove-orphans --no-build; then
-  print_compose_failure_diagnostics
-  die "Docker Compose rollout failed"
-fi
 if [[ "$ai_live" == true ]]; then
+  wait_for_container_health auth-service
+  docker_compose up -d --no-deps --no-build ai-service ||
+    die "DEV AI service rollout failed"
   bash "${DEPLOY_PATH}/.github/scripts/dev-ai-egress-control.sh" apply "$BUILD_SHA" ||
     die "DEV AI namespace firewall was not applied"
+  wait_for_container_health ai-service
+  docker_compose up -d --no-deps --no-build api-gateway ||
+    die "DEV AI Gateway rollout failed"
+else
+  if ! docker_compose up -d --remove-orphans --no-build; then
+    print_compose_failure_diagnostics
+    die "Docker Compose rollout failed"
+  fi
 fi
 log "✓ Compose rollout finished"
 
@@ -524,7 +550,9 @@ record_successful_deploy_images
 section "Container Status"
 docker_compose ps
 
-post_deploy_capacity_maintenance
+if [[ "$ai_live" == false ]]; then
+  post_deploy_capacity_maintenance
+fi
 
 log ""
 log "✓ Dev deployment complete at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
