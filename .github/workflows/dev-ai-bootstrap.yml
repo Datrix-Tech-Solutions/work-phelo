@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/dev-ai-bootstrap.yml
       - .github/scripts/dev-ai-bootstrap-inventory.sh
+      - .github/scripts/dev-ai-egress-inventory.sh
       - .github/scripts/dev-ai-bootstrap-redis.sh
 
 permissions:
@@ -36,6 +37,7 @@ jobs:
           DEV_HOST_KEY: ${{ vars.DEV_AI_BOOTSTRAP_SSH_HOST_KEY }}
           DEV_HOST_FINGERPRINT: ${{ vars.DEV_AI_BOOTSTRAP_SSH_FINGERPRINT }}
           DEV_SSH_KEY: ${{ secrets.DEV_SSH_KEY }}
+          EGRESS_ONLY: ${{ (github.run_attempt > 1 || github.event_name == 'workflow_dispatch') && vars.DEV_AI_INVENTORY_MODE == 'egress' && vars.AI_DEV_LIVE_PILOT_ENABLED == 'false' }}
           PROVISION_REDIS: ${{ (github.run_attempt > 1 || github.event_name == 'workflow_dispatch') && vars.DEV_AI_BOOTSTRAP_REDIS == 'true' && vars.AI_DEV_LIVE_PILOT_ENABLED == 'false' }}
           BOOTSTRAP_REDIS_IMAGE: ${{ vars.DEV_AI_ADMISSION_REDIS_IMAGE }}
           BOOTSTRAP_REDIS_URL: ${{ secrets.AI_ADMISSION_REDIS_URL }}
@@ -62,14 +64,18 @@ jobs:
             done
           fi
           {
-            if [[ "$PROVISION_REDIS" == true ]]; then
-              for setting in BOOTSTRAP_REDIS_IMAGE BOOTSTRAP_REDIS_URL BOOTSTRAP_REDIS_ADMIN BOOTSTRAP_ADMISSION_HMAC; do
-                printf '%s=%q\n' "$setting" "${!setting}"
-              done
-              cat .github/scripts/dev-ai-bootstrap-redis.sh
-              printf '\n'
+            if [[ "$EGRESS_ONLY" == true ]]; then
+              cat .github/scripts/dev-ai-egress-inventory.sh
+            else
+              if [[ "$PROVISION_REDIS" == true ]]; then
+                for setting in BOOTSTRAP_REDIS_IMAGE BOOTSTRAP_REDIS_URL BOOTSTRAP_REDIS_ADMIN BOOTSTRAP_ADMISSION_HMAC; do
+                  printf '%s=%q\n' "$setting" "${!setting}"
+                done
+                cat .github/scripts/dev-ai-bootstrap-redis.sh
+                printf '\n'
+              fi
+              cat .github/scripts/dev-ai-bootstrap-inventory.sh
             fi
-            cat .github/scripts/dev-ai-bootstrap-inventory.sh
           } | timeout 150s ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=10 \
             -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
             -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$directory/known_hosts" \
