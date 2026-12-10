@@ -448,6 +448,68 @@ describe('DEV eligibility-only deployment contract', () => {
     }
   });
 
+  it('runs live DEV rollout only in recovery mode and replaces only AI and Gateway', () => {
+    const egress = readFileSync(join(root, '.github/workflows/dev-ai-egress.yml'), 'utf8');
+    expect(egress).toContain('      - .github/scripts/deploy-dev.sh');
+    const gate = script
+      .split(
+        '# A live rollout uses the existing verified ERP deployment and skips ERP writes.\n',
+      )[1]
+      .split('API_GATEWAY_IMAGE=')[0];
+    const rollout = script
+      .split('section "Deploy"\n')[1]
+      .split('log "✓ Compose rollout finished"')[0];
+    const run = (live: boolean, recovery: boolean, failApply = false) =>
+      execFileSync(
+        'bash',
+        [
+          '-ec',
+          [
+            'die() { printf "%s\\n" "$*"; exit 0; }',
+            'service_changed() { return 0; }',
+            'bash() { printf "%s\\n" "$2"; [[ "$2" != apply || "$FAIL_APPLY" != true ]]; }',
+            'docker_compose() { printf "%s\\n" "$*"; }',
+            'wait_for_container_health() { printf "healthy %s\\n" "$1"; }',
+            gate,
+            rollout,
+          ].join('\n'),
+        ],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            AI_DEV_LIVE_PILOT_ENABLED: String(live),
+            DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS: String(recovery),
+            COMPOSE_ENV_FILE: join(root, 'package.json'),
+            DEPLOY_PATH: 'fixture',
+            BUILD_SHA: 'a'.repeat(40),
+            FAIL_APPLY: String(failApply),
+          },
+        },
+      )
+        .trim()
+        .split('\n');
+    expect(run(false, true)).toEqual(['up -d --remove-orphans --no-build']);
+    expect(run(true, false)).toEqual([
+      'DEV AI live rollout requires ERP migration and seed recovery mode',
+    ]);
+    expect(run(true, true)).toEqual([
+      'require-armed',
+      'healthy auth-service',
+      'up -d --no-deps --no-build ai-service',
+      'apply',
+      'healthy ai-service',
+      'up -d --no-deps --no-build api-gateway',
+    ]);
+    expect(run(true, true, true)).toEqual([
+      'require-armed',
+      'healthy auth-service',
+      'up -d --no-deps --no-build ai-service',
+      'apply',
+      'DEV AI namespace firewall was not applied',
+    ]);
+  });
+
   it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
@@ -497,9 +559,7 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(hash(normalDatabaseBlock('Database Seed', 'Reachability'))).toBe(
       '2a57559423e9f7c74b29aa77be46cb367c71a5acdd43a64be110a92b5085a6f1',
     );
-    expect(script).toContain(
-      '[[ "$ai_live" == false ]] || die "DEV recovery requires live AI off"',
-    );
+    expect(script).toContain('DEV AI live rollout requires ERP migration and seed recovery mode');
     expect(workflow).toContain(
       'DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS: ${{ vars.DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS }}',
     );
