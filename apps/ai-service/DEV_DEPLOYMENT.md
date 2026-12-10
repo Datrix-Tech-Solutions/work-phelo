@@ -322,13 +322,34 @@ Restrict that privilege to a controlled migration session and revoke it after
 applying the chain. Never grant it to the runtime role. Retain existing holds, encryption keys, and migration history. This
 assessment does not authorize or run a hosted migration.
 
-For a confirmed fresh `ai` schema, prepare a separate migration identity as
-schema owner and a `pilot_app` login with no role memberships. After the pinned
-Prisma 5.22 migrator reports all five migrations applied, grant the runtime
-access to the conversation, message, receipt, nonce, quota and execution-slot
-tables used by the live and retention paths. Grant the ledger permissions
-separately. The following is a template to review against existing ownership and
-permissions before running any hosted SQL.
+For a confirmed fresh `ai` schema, use a DBA connection that has been checked
+against the actual shared DEV target. Create the dedicated roles with no
+membership grants. Substitute the verified database identifier for
+`"<verified-dev-database>"`. Stop on any preexisting role or schema to
+reconcile it before applying this template.
+
+```sql
+CREATE ROLE ai_dev_migrator NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE pilot_app NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE SCHEMA ai AUTHORIZATION ai_dev_migrator;
+REVOKE ALL ON SCHEMA ai FROM PUBLIC;
+GRANT CONNECT ON DATABASE "<verified-dev-database>" TO ai_dev_migrator, pilot_app;
+GRANT CREATE ON DATABASE "<verified-dev-database>" TO ai_dev_migrator;
+```
+
+Set separate credentials through the approved secrets process. Enable LOGIN for
+`pilot_app` when its restricted connection is provisioned, and for the migration
+identity only for the migration session. With its verified
+`DATABASE_URL` scoped to `?schema=ai`, run the pinned Prisma 5.22
+`migrate deploy --schema apps/ai-service/prisma/schema.prisma`, then
+`migrate status` with the same schema and confirm all five migrations applied.
+Revoke database-level CREATE from the migrator and take the login out of service
+after the run. Keep existing ledger rows, ownership and history intact.
+
+Grant the runtime access to the conversation, message, receipt, nonce, quota
+and execution-slot tables used by the live and retention paths. Grant the
+ledger permissions separately. This is a template to review against existing
+ownership and permissions before running any hosted SQL.
 
 ```sql
 GRANT USAGE ON SCHEMA ai TO pilot_app;
