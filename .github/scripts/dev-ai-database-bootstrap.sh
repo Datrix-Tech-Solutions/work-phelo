@@ -71,7 +71,10 @@ check().catch(error => {
 NODE
 ' || exit 1
 
-isolated_run migration "$auth_image" -c '
+if [[ -f "$bundle/retirement.env" ]]; then
+  isolated_run migration "$auth_image" -c 'node /reviewed/dev-ai-db-migrator.cjs verify'
+else
+  isolated_run migration "$auth_image" -c '
   set -e
   if ! node -e '"'"'if(require("/app/node_modules/prisma/package.json").version!=="5.22.0") process.exit(1)'"'"'; then
     echo "The deployed migration tool must be Prisma 5.22.0." >&2; exit 1
@@ -85,6 +88,7 @@ isolated_run migration "$auth_image" -c '
   fi
   node /reviewed/dev-ai-db-migrator.cjs grant
 '
+fi
 
 isolated_run runtime "$ai_image" -c '
   node - <<'"'"'NODE'"'"'
@@ -109,3 +113,7 @@ run().catch(() => {
 });
 NODE
 '
+
+if [[ -f "$bundle/retirement.env" ]]; then
+  isolated_run retirement "$auth_image" -c 'node /reviewed/dev-ai-retire-migrator.cjs'
+fi

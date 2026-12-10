@@ -117,13 +117,13 @@ async function main() {
     throw new Error();
 
   const action = process.argv[2];
-  if (!['check', 'grant'].includes(action)) throw new Error();
+  if (!['check', 'grant', 'verify'].includes(action)) throw new Error();
   const db = new PrismaClient({ log: [], errorFormat: 'minimal' });
   try {
     const count = await db.$transaction(
       async (tx) => {
-        if (action === 'check') await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-        const applied = await inspect(tx, action === 'grant', url);
+        if (action !== 'grant') await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        const applied = await inspect(tx, action !== 'check', url);
         if (action === 'grant') {
           await tx.$executeRaw`GRANT USAGE ON SCHEMA ai TO pilot_app`;
           await tx.$executeRaw`

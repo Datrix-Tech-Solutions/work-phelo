@@ -353,6 +353,26 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(migrator).toContain('SET TRANSACTION READ ONLY');
   });
 
+  it('retires only the AI migrator after verifying migrations and the runtime ledger', () => {
+    const workflow = readFileSync(
+      join(root, '.github/workflows/dev-ai-database-bootstrap.yml'),
+      'utf8',
+    );
+    const host = readFileSync(join(root, '.github/scripts/dev-ai-database-bootstrap.sh'), 'utf8');
+    const retire = readFileSync(join(root, '.github/scripts/dev-ai-retire-migrator.cjs'), 'utf8');
+    expect(workflow).toContain('if [[ "$MODE" == retire ]]; then');
+    expect(workflow).toContain('> "$directory/bundle/retirement.env"');
+    expect(host.indexOf('dev-ai-db-migrator.cjs verify')).toBeLessThan(
+      host.indexOf('Hosted AI ledger verified'),
+    );
+    expect(host.indexOf('Hosted AI ledger verified')).toBeLessThan(
+      host.indexOf('dev-ai-retire-migrator.cjs'),
+    );
+    expect(retire).toContain('ALTER ROLE ai_dev_migrator NOLOGIN PASSWORD NULL');
+    expect(retire).toContain('FROM ai_dev_migrator');
+    expect(retire).not.toMatch(/DROP ROLE|TRUNCATE|DELETE FROM/);
+  });
+
   it('initializes only absent shared DEV AI roles and transfers credentials encrypted', () => {
     const workflow = readFileSync(
       join(root, '.github/workflows/dev-ai-initialize-roles.yml'),

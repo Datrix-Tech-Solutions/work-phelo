@@ -8,6 +8,7 @@ on:
       - .github/workflows/dev-ai-database-bootstrap.yml
       - .github/scripts/dev-ai-database-bootstrap.sh
       - .github/scripts/dev-ai-db-migrator.cjs
+      - .github/scripts/dev-ai-retire-migrator.cjs
       - .github/scripts/dev-ai-shared-database-target.cjs
 
 permissions:
@@ -58,6 +59,8 @@ jobs:
           MIGRATION_DATABASE_URL: ${{ steps.database.outputs.migration_url }}
           RUNTIME_DATABASE_URL: ${{ steps.database.outputs.runtime_url }}
           SHARED_TARGET: ${{ steps.database.outputs.target_sha256 }}
+          MODE: ${{ vars.DEV_AI_DB_BOOTSTRAP_MODE }}
+          DEV_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
         run: |
           set -euo pipefail
           [[ "$DEV_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || exit 1
@@ -71,6 +74,11 @@ jobs:
               exit 1
             fi
           done
+          [[ "${MODE:-migrate}" == migrate || "$MODE" == retire ]] || exit 1
+          if [[ "$MODE" == retire && ( -z "$DEV_DATABASE_URL" || "$DEV_DATABASE_URL" == *$'\n'* || "$DEV_DATABASE_URL" == *$'\r'* ) ]]; then
+            echo 'Missing or invalid private migration retirement input.' >&2
+            exit 1
+          fi
           umask 077
           directory="$(mktemp -d "$RUNNER_TEMP/dev-ai-db-bootstrap.XXXXXX")"
           trap 'rm -rf -- "$directory"' EXIT
@@ -80,14 +88,18 @@ jobs:
           printf '%s %s\n' "$DEV_HOST" "$DEV_HOST_KEY" > "$directory/known_hosts"
           mkdir -p "$directory/bundle/assets/prisma"
           cp .github/scripts/dev-ai-database-bootstrap.sh "$directory/bundle/bootstrap.sh"
-          cp .github/scripts/{dev-ai-db-migrator,dev-ai-shared-database-target}.cjs "$directory/bundle/assets/"
+          cp .github/scripts/{dev-ai-db-migrator,dev-ai-retire-migrator,dev-ai-shared-database-target}.cjs "$directory/bundle/assets/"
           cp apps/ai-service/prisma/schema.prisma "$directory/bundle/assets/prisma/"
           cp -R apps/ai-service/prisma/migrations "$directory/bundle/assets/prisma/"
           printf 'DATABASE_URL=%s\nDEV_AI_SHARED_DB_TARGET_SHA256=%s\n' \
             "$MIGRATION_DATABASE_URL" "$SHARED_TARGET" > "$directory/bundle/migration.env"
           printf 'DATABASE_URL=%s\nDEV_AI_SHARED_DB_TARGET_SHA256=%s\n' \
             "$RUNTIME_DATABASE_URL" "$SHARED_TARGET" > "$directory/bundle/runtime.env"
-          unset DEV_SSH_KEY MIGRATION_DATABASE_URL RUNTIME_DATABASE_URL
+          if [[ "$MODE" == retire ]]; then
+            printf 'DATABASE_URL=%s\nDEV_AI_SHARED_DB_TARGET_SHA256=%s\n' \
+              "$DEV_DATABASE_URL" "$SHARED_TARGET" > "$directory/bundle/retirement.env"
+          fi
+          unset DEV_SSH_KEY MIGRATION_DATABASE_URL RUNTIME_DATABASE_URL DEV_DATABASE_URL
           remote="$(cat <<'REMOTE'
           set -eu
           umask 077
