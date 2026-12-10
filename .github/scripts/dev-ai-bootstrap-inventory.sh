@@ -47,11 +47,11 @@ const { connect } = require('node:tls');
 
 const report = (name, value) => console.log(name + '=' + value);
 const configured = (name) => Boolean(process.env[name]?.trim());
-const dedicatedTarget = () => {
+const aiTarget = () => {
   try {
     const target = new URL(process.env.DATABASE_URL);
     return ['postgres:', 'postgresql:'].includes(target.protocol) &&
-      target.pathname === '/workphelo_ai_dev_pilot' &&
+      target.pathname.length > 1 &&
       target.username === 'pilot_app' &&
       target.searchParams.get('schema') === 'ai';
   } catch {
@@ -69,8 +69,8 @@ async function inventory() {
     'AI_DEV_LIVE_PILOT_POLICY',
   ]) report(name, configured(name) ? 'present' : 'unset');
   report('dev_live_enabled', process.env.AI_DEV_LIVE_PILOT_ENABLED === 'true');
-  if (!dedicatedTarget()) {
-    report('dedicated_database', 'not-configured-in-ai-runtime');
+  if (!aiTarget()) {
+    report('ai_runtime_database', 'not-configured-in-ai-runtime');
   } else {
     const { PrismaClient } = require('./prisma/generated/client');
     const db = new PrismaClient({ log: [], errorFormat: 'minimal' });
@@ -78,19 +78,19 @@ async function inventory() {
       await db.$transaction(async (tx) => {
         await tx.$executeRaw`SET TRANSACTION READ ONLY`;
         const [identity] = await tx.$queryRaw`SELECT current_database() AS db, current_user AS role`;
-        if (identity.db !== 'workphelo_ai_dev_pilot' || identity.role !== 'pilot_app') throw new Error();
+        if (identity.db !== decodeURIComponent(new URL(process.env.DATABASE_URL).pathname.slice(1)) || identity.role !== 'pilot_app') throw new Error();
         await tx.$queryRaw`SELECT CAST(${'ASSISTANT'} AS ai."AiMessageRole")::text`;
         const [ledger] = await tx.$queryRaw`
           SELECT count(*) AS count, COALESCE(sum("costMicros"), 0)::bigint AS held,
             COALESCE(max("policyRevision"), 0) AS revision
           FROM ai."AiDevPilotAttempt"`;
-        report('dedicated_database', 'verified-role-schema-and-ledger');
+        report('ai_runtime_database', 'verified-role-schema-and-ledger');
         report('hosted_attempt_count', ledger.count.toString());
         report('hosted_held_micros', ledger.held.toString());
         report('highest_policy_revision', ledger.revision);
       });
     } catch {
-      report('dedicated_database', 'configured-but-verification-failed');
+      report('ai_runtime_database', 'configured-but-verification-failed');
     } finally {
       await db.$disconnect().catch(() => {});
     }

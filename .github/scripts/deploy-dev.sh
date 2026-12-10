@@ -79,7 +79,7 @@ esac
 ai_gateway_values=()
 ai_service_values=()
 if [[ "$ai_live" == true ]]; then
-  for name in DEV_AI_DATABASE_URL DEV_AI_ADMISSION_REDIS_IMAGE DEV_AI_ADMISSION_REDIS_ACL_FILE \
+  for name in DEV_AI_DATABASE_URL DEV_AI_SHARED_DB_TARGET_SHA256 DEV_AI_ADMISSION_REDIS_IMAGE DEV_AI_ADMISSION_REDIS_ACL_FILE \
     AI_DEV_OPENAI_API_KEY AI_DEV_LIVE_PILOT_POLICY AI_REQUEST_SIGNING_KEY AI_REQUEST_SIGNING_KEY_ID \
     AI_REQUEST_VERIFICATION_KEYS AI_MESSAGE_ENCRYPTION_KEYS AI_MESSAGE_ENCRYPTION_ACTIVE_KEY_ID \
     AI_FINGERPRINT_KEYS AI_FINGERPRINT_ACTIVE_KEY_ID AI_ADMISSION_REDIS_URL AI_ADMISSION_KEY_HMAC_SECRET; do
@@ -363,8 +363,6 @@ docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/ai-service/.env.d
       const c=parseRuntimeEnv(process.env);
       if (!c.AI_AUTHENTICATED_ROUTES_ENABLED || c.AI_ENABLED || c.AI_MOCK_ENABLED || c.AI_INTERNAL_DEMO_ENABLED) process.exit(1);
       if (c.AI_DEV_LIVE_PILOT_ENABLED) {
-        const db=new URL(c.DATABASE_URL);
-        if (db.pathname !== "/workphelo_ai_dev_pilot" || db.username !== "pilot_app") process.exit(1);
         const keys=JSON.parse(c.AI_REQUEST_VERIFICATION_KEYS);
         if (!keys.some(key => key.id === process.env.EXPECTED_AI_SIGNING_KEY_ID)) process.exit(1);
         const {matchesDevPilotEnvelope}=require("./dist/inference/dev-live-pilot.service.js");
@@ -412,20 +410,14 @@ if [[ "$ai_live" == true ]]; then
     };
     check().catch(()=>{process.exitCode=1;}).finally(()=>clearTimeout(timer));' \
     || die "DEV AI admission Redis is not ready"
-  docker_compose run --rm --no-deps ai-service node -e '
-    const {PrismaClient}=require("./prisma/generated/client");
-    const db=new PrismaClient({log:[],errorFormat:"minimal"});
-    const timer=setTimeout(() => process.exit(1),5000);
-    const verify=async()=>{
-      const [target]=await db.$queryRaw`SELECT current_database() AS db, current_user AS role`;
-      if (target?.db !== "workphelo_ai_dev_pilot" || target?.role !== "pilot_app") throw Error();
-      await db.aiDevPilotAttempt.findFirst({select:{operationId:true}});
-      await db.$queryRaw`SELECT CAST(${"ASSISTANT"} AS ai."AiMessageRole")::text`;
-    };
-    verify().catch(()=>{process.exitCode=1;}).finally(async()=>{
-      await db.$disconnect().catch(()=>{process.exitCode=1;});
-      clearTimeout(timer);
-    });' || die "DEV AI database target or migration is not ready"
+  [[ "$DEV_AI_SHARED_DB_TARGET_SHA256" =~ ^[a-f0-9]{64}$ ]] || die "Missing shared DEV database binding"
+  docker_compose run --rm --no-deps \
+    -e DEV_AI_SHARED_DB_TARGET_SHA256="$DEV_AI_SHARED_DB_TARGET_SHA256" ai-service node -e '
+    const {verifyDevSharedDatabase}=require("./dist/config/dev-shared-database-preflight.js");
+    const timeout=setTimeout(()=>process.exit(1),8000);
+    verifyDevSharedDatabase(process.env.DATABASE_URL,process.env.DEV_AI_SHARED_DB_TARGET_SHA256)
+      .catch(()=>{process.exitCode=1;}).finally(()=>clearTimeout(timeout));
+  ' || die "Shared DEV AI database target, schema, or permissions are not ready"
 fi
 log "✓ Infrastructure services healthy"
 

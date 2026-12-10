@@ -273,10 +273,30 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(script).toContain('docker_compose config --quiet');
   });
 
+  it('binds the AI preflight to the real shared DEV database and preserves read-only verification', () => {
+    const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
+    const preflight = readFileSync(
+      join(root, 'apps/ai-service/src/config/dev-shared-database-preflight.ts'),
+      'utf8',
+    );
+    expect(workflow).toContain('node .github/scripts/dev-ai-shared-database-target.cjs');
+    expect(script).not.toContain('workphelo_ai_dev_pilot');
+    expect(script).toContain(
+      'verifyDevSharedDatabase(process.env.DATABASE_URL,process.env.DEV_AI_SHARED_DB_TARGET_SHA256)',
+    );
+    expect(preflight).toContain('SET TRANSACTION READ ONLY');
+    expect(preflight).toContain('pg_auth_members');
+    expect(preflight).toContain("'DELETE,TRUNCATE,TRIGGER'");
+  });
+
   it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
     const withoutAi = workflow
+      .replace(
+        /^ {6}- name: Bind the live AI database to the shared DEV target\n(?: {8}[^\n]+\n)+\n/m,
+        '',
+      )
       .replace(/^ {6}ai-service:.*\n/m, '')
       .replace(/^ {12}ai-service:\n(?: {14}.*\n)+/m, '')
       .replace(/^ {10}- service: ai-service\n {12}dockerfile: apps\/ai-service\/Dockerfile\n/m, '')
