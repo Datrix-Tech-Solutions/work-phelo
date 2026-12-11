@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { matchesDevPilotEnvelope } from './dev-live-pilot.service';
-import { resolveDevLiveGuidance } from './dev-live-guidance';
-import { PRODUCT_GUIDANCE_CATALOG } from './demo-guidance';
+import { listDevLiveGuidance, resolveDevLiveGuidance } from './dev-live-guidance';
+import * as publication from '../guidance/guidance-lookup';
 import { serializeOpenAiResponsesBody } from './openai-responses.adapter';
 
 describe('DEV live guidance allowlist', () => {
@@ -26,14 +26,81 @@ describe('DEV live guidance allowlist', () => {
     expect(createHash('sha256').update(body).digest('hex')).toBe(envelopeSha256);
   });
 
-  it('rejects other catalog entries, edits and arbitrary text', () => {
-    for (const entry of PRODUCT_GUIDANCE_CATALOG.entries.filter(
-      ({ id }) => id !== 'getting-started',
-    )) {
-      expect(resolveDevLiveGuidance(entry.question)).toBeUndefined();
+  const added = [
+    {
+      id: 'employee-records-and-access',
+      question: 'How are employee records different from user access?',
+      bytes: 1049,
+      envelope: 'd1a8261231889b99eed2257ae3c25ff359695bf897e533dd52c6488f0f02295b',
+    },
+    {
+      id: 'reset-workspace-password',
+      question: 'How do I reset my WorkPhelo password?',
+      bytes: 1056,
+      envelope: 'ce918fad4b2e819e82025aab1b81845e1924bdfe82e696e68ce4aca2698aae45',
+    },
+  ];
+
+  it.each(added)('pins the published source and exact wire bytes for $id', (entry) => {
+    const source = publication.lookupPublishedGuidance({ by: 'id', value: entry.id });
+    expect(source).toMatchObject({
+      status: 'matched',
+      source: {
+        id: entry.id,
+        question: entry.question,
+        releaseVersion: 'workphelo-in-app-guidance-v3',
+      },
+    });
+    if (source.status !== 'matched') throw new Error('Missing fixture publication');
+    const guidance = resolveDevLiveGuidance(entry.question)!;
+    expect(guidance.binding).toMatchObject({
+      entryId: entry.id,
+      catalogVersion: source.source.releaseVersion,
+      purpose: 'external-product-guidance',
+    });
+    const wire = serializeOpenAiResponsesBody(guidance.input, 128, true);
+    expect(Buffer.byteLength(wire, 'utf8')).toBe(entry.bytes);
+    expect(createHash('sha256').update(wire).digest('hex')).toBe(entry.envelope);
+    const parsed = JSON.parse(wire) as { input: string };
+    expect(parsed).toMatchObject({ store: false, tools: [], stream: false, background: false });
+    expect(JSON.parse(parsed.input)).toEqual({
+      question: entry.question,
+      reference: source.answer,
+    });
+    expect(resolveDevLiveGuidance(entry.question.toLowerCase())).toBeUndefined();
+    expect(resolveDevLiveGuidance(entry.question + ' ')).toBeUndefined();
+  });
+
+  it('keeps the original question first and refuses other published, draft and arbitrary questions', () => {
+    expect(listDevLiveGuidance().map(({ input }) => input.question)).toEqual([
+      question,
+      ...added.map((entry) => entry.question),
+    ]);
+    for (const input of [
+      question + ' ',
+      'How do I request leave for myself?',
+      'What can this demo do?',
+      'Tell me about my tenant',
+      'Reset my password with a secret value',
+    ])
+      expect(resolveDevLiveGuidance(input)).toBeUndefined();
+  });
+
+  it('fails closed when the publication withdraws or edits reviewed content', () => {
+    const { question } = added[0];
+    const entry = publication.lookupPublishedGuidance({ by: 'question', value: question });
+    if (entry.status !== 'matched') throw new Error('Missing fixture publication');
+    const lookup = jest.spyOn(publication, 'lookupPublishedGuidance');
+    try {
+      lookup.mockReturnValue({ status: 'no_match' });
+      expect(resolveDevLiveGuidance(question)).toBeUndefined();
+      lookup.mockReturnValue({ ...entry, answer: entry.answer + ' Changed.' });
+      expect(resolveDevLiveGuidance(question)).toBeUndefined();
+      lookup.mockReturnValue({ ...entry, source: { ...entry.source, releaseVersion: 'v4' } });
+      expect(resolveDevLiveGuidance(question)).toBeUndefined();
+    } finally {
+      lookup.mockRestore();
     }
-    expect(resolveDevLiveGuidance(question + ' ')).toBeUndefined();
-    expect(resolveDevLiveGuidance('Tell me about my tenant')).toBeUndefined();
   });
 
   it('requires configured allowlist membership and the exact digest', () => {

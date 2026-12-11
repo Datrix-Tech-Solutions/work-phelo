@@ -1,37 +1,57 @@
 import { createHash } from 'node:crypto';
+import { lookupPublishedGuidance } from '../guidance/guidance-lookup';
 import type { AuthorizedGuidance } from './approved-guidance-input';
 import { PRODUCT_GUIDANCE_CATALOG } from './demo-guidance';
 import { serializeOpenAiResponsesBody } from './openai-responses.adapter';
 
 const purpose = 'external-product-guidance';
-const catalogVersion = 'workphelo-product-guidance-v1';
-const entryId = 'getting-started';
-const contentSha256 = '34d6446cce2f8c2cdc6e0070e5a60ed141dc3adb69545f1fe7f3ad2fc415c163';
-const envelopeSha256 = 'e859923981276cf5036d572fed298f2d706faa9713bb88d41d9213ed65067aec';
+const legacy = {
+  catalogVersion: 'workphelo-product-guidance-v1',
+  entryId: 'getting-started',
+  contentSha256: '34d6446cce2f8c2cdc6e0070e5a60ed141dc3adb69545f1fe7f3ad2fc415c163',
+  envelopeSha256: 'e859923981276cf5036d572fed298f2d706faa9713bb88d41d9213ed65067aec',
+} as const;
+
+const reviewed = [
+  {
+    catalogVersion: 'workphelo-in-app-guidance-v3',
+    entryId: 'employee-records-and-access',
+    contentSha256: '0c6b7cec2c5bea6ff2b8fe0bb5f547613bda318a47e03061ee06da6cd5c39b8d',
+    envelopeSha256: 'd1a8261231889b99eed2257ae3c25ff359695bf897e533dd52c6488f0f02295b',
+  },
+  {
+    catalogVersion: 'workphelo-in-app-guidance-v3',
+    entryId: 'reset-workspace-password',
+    contentSha256: 'c578fcf2797caccc8bd7d4761443f3d1ddce8fee4da1640f0114b7909f5542c1',
+    envelopeSha256: 'ce918fad4b2e819e82025aab1b81845e1924bdfe82e696e68ce4aca2698aae45',
+  },
+] as const;
+
 export const DEV_LIVE_MAX_OUTPUT_TOKENS = 128;
+
+type ReviewedPin = Readonly<{
+  catalogVersion: string;
+  entryId: string;
+  contentSha256: string;
+  envelopeSha256: string;
+}>;
+type ResolvedGuidance = Readonly<
+  Omit<AuthorizedGuidance, 'expiresAtMs'> & { envelopeSha256: string }
+>;
 
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 
-/** The live DEV policy can narrow this allowlist, but cannot add or edit content. */
-export function resolveDevLiveGuidance(
-  submittedQuestion: string,
-): Readonly<Omit<AuthorizedGuidance, 'expiresAtMs'> & { envelopeSha256: string }> | undefined {
-  const { version, entries } = PRODUCT_GUIDANCE_CATALOG;
-  if (version !== catalogVersion) return undefined;
-  const candidates = entries.filter(
-    (entry) => entry.id === entryId || entry.question === submittedQuestion,
-  );
-  if (candidates.length !== 1) return undefined;
-  const [entry] = candidates;
-  if (entry.id !== entryId || entry.question !== submittedQuestion) return undefined;
-
-  const input = Object.freeze({ question: entry.question, answer: entry.answer });
+function bindGuidance(
+  { catalogVersion, entryId, contentSha256, envelopeSha256 }: ReviewedPin,
+  { question, answer }: ResolvedGuidance['input'],
+): ResolvedGuidance | undefined {
+  const input = Object.freeze({ question, answer });
   const tuple = JSON.stringify([
     'workphelo.product-guidance.approval.v1',
     catalogVersion,
     entryId,
-    input.question,
-    input.answer,
+    question,
+    answer,
     purpose,
   ]);
   if (
@@ -45,4 +65,41 @@ export function resolveDevLiveGuidance(
     envelopeSha256,
     input,
   });
+}
+
+/** Only reviewed bytes can become a suggestion or an outgoing request. */
+export function listDevLiveGuidance(): readonly ResolvedGuidance[] {
+  const candidates: ResolvedGuidance[] = [];
+  const { version, entries } = PRODUCT_GUIDANCE_CATALOG;
+  const original = entries.filter(({ id }) => id === legacy.entryId);
+  if (version === legacy.catalogVersion && original.length === 1) {
+    const [entry] = original;
+    if (entries.filter(({ question }) => question === entry.question).length === 1) {
+      const guidance = bindGuidance(legacy, entry);
+      if (guidance) candidates.push(guidance);
+    }
+  }
+  for (const pin of reviewed) {
+    const published = lookupPublishedGuidance({ by: 'id', value: pin.entryId });
+    if (
+      published.status !== 'matched' ||
+      published.source.id !== pin.entryId ||
+      published.source.releaseVersion !== pin.catalogVersion
+    )
+      continue;
+    const guidance = bindGuidance(pin, {
+      question: published.source.question,
+      answer: published.answer,
+    });
+    if (guidance) candidates.push(guidance);
+  }
+  return candidates.filter(
+    ({ input }) =>
+      candidates.filter((candidate) => candidate.input.question === input.question).length === 1,
+  );
+}
+
+/** The live DEV policy can narrow this allowlist, but cannot add or edit content. */
+export function resolveDevLiveGuidance(submittedQuestion: string): ResolvedGuidance | undefined {
+  return listDevLiveGuidance().find(({ input }) => input.question === submittedQuestion);
 }

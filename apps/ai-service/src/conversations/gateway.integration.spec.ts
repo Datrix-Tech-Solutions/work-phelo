@@ -1,3 +1,4 @@
+import { listDevLiveGuidance } from '../inference/dev-live-guidance';
 import 'reflect-metadata';
 import { afterCapacity } from './capacity-test.fixture';
 import {
@@ -1678,15 +1679,18 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       const db = createAiClient(livePilotDatabase!);
       // Only the disposable, pilot-specific database is allowed above.
       await db.aiDevPilotAttempt.deleteMany();
-      const candidate = guidance.PRODUCT_GUIDANCE_CATALOG.entries.find(
-        ({ id }) => id === 'getting-started',
-      )!;
-      const input = { question: candidate.question, answer: candidate.answer };
+      const entries = listDevLiveGuidance();
+      const [{ input }, employee, password] = entries;
       const tenantId = randomUUID();
       const userId = randomUUID();
       const otherUserId = randomUUID();
-      const body = serializeOpenAiResponsesBody(input, 128, true);
+      let expectedInput = input;
       const providerAnswer = 'Sign into your organization’s workspace to view your modules.';
+      const answers = new Map([
+        [input.question, providerAnswer],
+        [employee.input.question, 'An HR record and a sign-in account serve different purposes.'],
+        [password.input.question, 'Use the reset link on your workspace sign-in page.'],
+      ]);
       const verifiedCalls: string[] = [];
       const observations = jest
         .spyOn(ConsoleLogger.prototype, 'log')
@@ -1696,7 +1700,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       const send: typeof fetch = async (endpoint, init) => {
         expect(endpoint).toBe('https://api.openai.com/v1/responses');
         expect(init?.redirect).toBe('error');
-        expect(init?.body).toBe(body);
+        expect(init?.body).toBe(serializeOpenAiResponsesBody(expectedInput, 128, true));
         verifiedCalls.push('one attempt');
         try {
           await delay(providerDelayMs, undefined, { signal: init?.signal ?? undefined });
@@ -1719,7 +1723,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
                 content: [
                   {
                     type: 'output_text',
-                    text: JSON.stringify({ answer: providerAnswer }),
+                    text: JSON.stringify({ answer: answers.get(expectedInput.question) }),
                     annotations: [],
                   },
                 ],
@@ -1736,12 +1740,15 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           policy: {
             revision: 2,
             mode: 'persistent' as const,
-            budgetMicros: 6528,
+            budgetMicros: 8704,
             principals: [
               { tenantId, userId },
               { tenantId, userId: otherUserId },
             ],
-            entries: [{ entryId: candidate.id, envelopeSha256: hash(Buffer.from(body)) }],
+            entries: entries.map(({ binding, envelopeSha256 }) => ({
+              entryId: binding.entryId,
+              envelopeSha256,
+            })),
           },
         };
         h = await harness(livePilotDatabase, false, pilotHarness);
@@ -1759,7 +1766,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         expect(eligibility.body).toEqual({
           eligible: true,
           inferenceAvailable: true,
-          livePilot: { questions: [input.question] },
+          livePilot: { questions: entries.map(({ input }) => input.question) },
         });
         const capturedBeforeProd = h.captured.length;
         process.env.DEPLOY_ENV = 'prod';
@@ -1916,22 +1923,51 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         ]);
         expect(verifiedCalls).toHaveLength(1);
 
+        providerDelayMs = 0;
+        expectedInput = employee.input;
+        await call(
+          h,
+          'POST',
+          target + '/messages',
+          { content: expectedInput.question },
+          randomUUID(),
+          token,
+        ).expect(201);
         providerDelayMs = 10500;
+        expectedInput = password.input;
         h.state.authDelay = 250;
         await call(
           h,
           'POST',
           target + '/messages',
-          { content: input.question },
+          { content: expectedInput.question },
           randomUUID(),
           token,
         ).expect(201);
         h.state.authDelay = 0;
         const afterSlow = await call(h, 'GET', target, undefined, undefined, token).expect(200);
+        expect(afterSlow.body).toMatchObject({
+          messages: {
+            items: entries.flatMap(({ input }, index) => [
+              { role: 'USER', sequence: index * 2 + 1, content: input.question },
+              {
+                role: 'ASSISTANT',
+                sequence: index * 2 + 2,
+                content: answers.get(input.question),
+              },
+            ]),
+          },
+        });
         const saved = await db.aiConversationMessage.findMany({ where: { conversationId } });
-        expect(saved).toHaveLength(4);
-        expect(JSON.stringify(saved)).not.toContain(providerAnswer);
-        expect(await db.aiDevPilotAttempt.count({ where: { completedAt: { not: null } } })).toBe(2);
+        expect(saved).toHaveLength(6);
+        for (const answer of answers.values()) expect(JSON.stringify(saved)).not.toContain(answer);
+        expect(
+          saved.every(
+            ({ ciphertext, nonce, authenticationTag }) =>
+              ciphertext.length > 0 && nonce.length === 12 && authenticationTag.length === 16,
+          ),
+        ).toBe(true);
+        expect(await db.aiDevPilotAttempt.count({ where: { completedAt: { not: null } } })).toBe(3);
         const timing = observations.mock.calls
           .map(([message]) => message as unknown)
           .filter(
@@ -1953,6 +1989,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         expect(timing.join('\n')).not.toContain('synthetic-fixture-only');
         expect(timing.join('\n')).not.toContain(providerAnswer);
 
+        expectedInput = input;
         providerDelayMs = 15500;
         const uncertainKey = randomUUID();
         const uncertain = () =>
@@ -1967,7 +2004,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           randomUUID(),
           token,
         ).expect(429);
-        expect(verifiedCalls).toHaveLength(3);
+        expect(verifiedCalls).toHaveLength(4);
         expect(aborted).toBe(1);
         expect(
           await db.aiDevPilotAttempt.findFirst({ where: { completedAt: null } }),
@@ -1978,7 +2015,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           providerRequestId: null,
           providerResponseId: null,
         });
-        expect(await db.aiDevPilotAttempt.count()).toBe(3);
+        expect(await db.aiDevPilotAttempt.count()).toBe(4);
         await call(h, 'GET', target, undefined, undefined, token).expect(200, afterSlow.body);
 
         await h.dispose();
@@ -1986,7 +2023,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         h = await harness(livePilotDatabase, false, pilotHarness);
         await uncertain().expect(503);
         await call(h, 'GET', target, undefined, undefined, h.token(userId, tenantId)).expect(200);
-        expect(verifiedCalls).toHaveLength(3);
+        expect(verifiedCalls).toHaveLength(4);
       } finally {
         observations.mockRestore();
         await h?.dispose();

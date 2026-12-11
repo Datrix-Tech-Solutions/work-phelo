@@ -3,6 +3,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { INFERENCE_PROVIDER, InferenceProvider } from '../inference/inference-provider';
 import { demoGuidance, matchGuidanceCandidate } from '../inference/demo-guidance';
+import { resolveDevLiveGuidance } from '../inference/dev-live-guidance';
 import { DevLivePilotService } from '../inference/dev-live-pilot.service';
 import type { ConversationGrant } from '../security/conversation-authorization.service';
 import { createHash, randomUUID } from 'crypto';
@@ -181,11 +182,12 @@ export class ConversationOperationsService {
         await this.live(tx, conversation);
         return result;
       }
-      const candidate = matchGuidanceCandidate(content);
+      const candidate = live
+        ? resolveDevLiveGuidance(content)?.input
+        : matchGuidanceCandidate(content);
       if (!candidate) throw new ConversationOperationError(400);
       const fingerprint = this.fingerprints.create(input);
-      // The local mock receives only the server-owned question. Candidates are
-      // pending Product review and cannot be used for external inference.
+      // Each execution mode persists its own server-owned question.
       if (live && !liveReply) throw new ConversationOperationError(503);
       let reply = liveReply?.answer;
       if (demo) {
@@ -319,7 +321,8 @@ export class ConversationOperationsService {
     // First serve committed idempotency replays. The write transaction verifies their binding.
     if (await this.database.transaction(async (tx) => !!(await lockTurn(tx)).receipt, deadline))
       return;
-    if (!matchGuidanceCandidate(content)) throw new ConversationOperationError(400);
+    if (!resolveDevLiveGuidance(content) && !matchGuidanceCandidate(content))
+      throw new ConversationOperationError(400);
     let budgetDenied = false;
     const result = await this.livePilot.generate({
       grant,
