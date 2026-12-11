@@ -48,6 +48,7 @@
     "@work-phelo/config": "file:../../packages/config",
     "@work-phelo/internal-auth": "file:../../packages/internal-auth",
     "@work-phelo/payroll-engine": "file:../../packages/payroll-engine",
+    "@work-phelo/report-engine": "file:../../packages/report-engine",
     "@work-phelo/schemas": "file:../../packages/schemas",
     "@work-phelo/types": "file:../../packages/types",
     "@work-phelo/utils": "file:../../packages/utils",

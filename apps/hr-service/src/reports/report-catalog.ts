@@ -1,77 +1,24 @@
+import {
+  REPORT_ROW_CAP,
+  ReportDataset as Dataset,
+  ReportPeriod,
+  UNASSIGNED,
+  dateRange,
+  humanizeEnum,
+  label,
+} from '@work-phelo/report-engine';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
- * The report builder never touches the database with anything the user typed. A report only
- * names a dataset and fields from this catalog; the loaders below decide what is read, and the
- * engine (report-engine.ts) groups and totals the result in memory.
+ * HR's datasets. The report builder never touches the database with anything the user typed:
+ * the loaders below decide what is read, and `@work-phelo/report-engine` does the rest.
  */
-
-/** What a field can be used for. `text` is a column only: it can't be grouped, filtered or summed. */
-export type ReportFieldKind = 'category' | 'date' | 'number' | 'text';
-
-export type ReportValue = string | number | boolean | Date | null;
-export type ReportRow = Record<string, ReportValue>;
-
-export interface ReportField {
-  key: string;
-  label: string;
-  kind: ReportFieldKind;
-  /** Permission rule (for example `payroll:VIEW`) the user needs on top of the reports page. */
-  requires?: string;
-}
-
-export interface ReportPeriod {
-  from?: Date;
-  to?: Date;
-}
-
-export interface ReportDataset {
-  key: string;
-  label: string;
-  description: string;
-  /** Permission rules for this data's own area. Holding any one of them is enough. */
-  requires?: string[];
-  fields: ReportField[];
-  /** The date field the report period applies to. Always one of `fields`. */
-  dateField: string;
-  /**
-   * The field naming the employee a record belongs to, when it belongs to one. Such datasets
-   * also give each row an `employeeId` to filter on; it is not a field, so it's never shown.
-   */
-  employeeField?: string;
-  load: (
-    prisma: PrismaService,
-    tenantId: string,
-    period: ReportPeriod,
-  ) => Promise<ReportRow[]>;
-}
-
-/** Most rows one report block reads. Past this the block says it was cut short. */
-export const REPORT_ROW_CAP = 50_000;
-
-const NOT_SET = 'Not set';
-const UNASSIGNED = 'Unassigned';
-
-const label = (value: string | null | undefined, fallback = NOT_SET) =>
-  value && value.length > 0 ? value : fallback;
-
-/** `FULL_TIME` -> `Full time`. */
-export const humanizeEnum = (value: string | null | undefined) => {
-  if (!value) return NOT_SET;
-  const spaced = value.toLowerCase().replace(/_/g, ' ');
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
-};
+export type ReportDataset = Dataset<PrismaService>;
+export { REPORT_ROW_CAP };
+export type { ReportPeriod, ReportRow } from '@work-phelo/report-engine';
 
 const fullName = (e: { firstName: string; lastName: string }) =>
   `${e.firstName} ${e.lastName}`.trim();
-
-const dateRange = (period: ReportPeriod) =>
-  period.from || period.to
-    ? {
-        ...(period.from ? { gte: period.from } : {}),
-        ...(period.to ? { lte: period.to } : {}),
-      }
-    : undefined;
 
 const startOfMonth = (date: Date) =>
   new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));

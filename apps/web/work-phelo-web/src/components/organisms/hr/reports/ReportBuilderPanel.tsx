@@ -13,6 +13,7 @@ import { MeasureField } from '@/components/molecules/hr/reports/MeasureField';
 import { PivotFields } from '@/components/molecules/hr/reports/PivotFields';
 import { ReportFilters } from '@/components/molecules/hr/reports/ReportFilters';
 import { SidePanel } from '@/components/organisms/shared/SidePanel';
+import { MODULE_LABELS } from '@/lib/analytics/modules';
 import {
   CHART_TYPE_LABELS,
   GRANULARITY_LABELS,
@@ -66,7 +67,11 @@ function DatasetField({ catalog, value, onChange }: DatasetFieldProps) {
       options={catalog.datasets.map((d) => ({
         value: d.key,
         label: d.label,
-        sublabel: d.description,
+        // Which module it's from only needs saying when there is more than one.
+        sublabel:
+          d.module && catalog.datasets.some((other) => other.module !== d.module)
+            ? `${MODULE_LABELS[d.module]} · ${d.description}`
+            : d.description,
       }))}
       value={value}
       onChange={(key) => {
@@ -99,7 +104,7 @@ function TableBlockEditor({ catalog, block, period, onChange }: BlockEditorProps
         value={block.dataset}
         onChange={(next) => onChange(block.pivot ? emptyPivotBlock(next) : emptyTableBlock(next))}
       />
-      {catalog.pivot && (
+      {dataset.pivot && (
         <SegmentedToggle
           value={block.pivot ? 'SUMMARY' : 'LIST'}
           onChange={(mode) => {
@@ -424,7 +429,7 @@ export function ReportBuilderPanel({
       isOpen={isOpen}
       onClose={onClose}
       title="Generate report"
-      description="Choose what to see. Everything is calculated from live HR data."
+      description="Choose what to see. Everything is calculated from live data."
       width="sm:w-[960px] sm:max-w-full"
       footer={
         <div className="flex items-center justify-between gap-3">

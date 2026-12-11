@@ -9,6 +9,7 @@ export function WorkPheloWordmark({ className }: WorkPheloWordmarkProps) {
     <span className={cn('text-xl font-bold tracking-tight', className)}>
       <span className="text-orange-500">Work</span>
       <span className="text-brand">Phelo</span>
+      <sup className="ml-0.5 text-[0.7em] text-brand">AI</sup>
     </span>
   );
 }

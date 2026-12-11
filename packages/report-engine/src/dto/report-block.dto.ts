@@ -19,7 +19,7 @@ import {
   Granularity,
   MAX_CHART_MEASURES,
   MAX_TABLE_COLUMNS,
-} from '../report-engine';
+} from '../engine';
 
 export class ReportSortDto {
   @ApiProperty({ example: 'hireDate' })
@@ -47,8 +47,7 @@ export class ReportGroupByDto {
 export class ReportMeasureDto {
   @ApiProperty({
     example: 'totalDays',
-    description:
-      '"__count" counts records; otherwise a number field of the dataset.',
+    description: '"__count" counts records; otherwise a number field of the dataset.',
   })
   @IsString()
   @MaxLength(64)
@@ -143,8 +142,7 @@ export class ReportBlockDto {
 
   @ApiPropertyOptional({
     type: ReportPivotDto,
-    description:
-      'Table blocks only: sum the records up instead of listing them.',
+    description: 'Table blocks only: sum the records up instead of listing them.',
   })
   @IsOptional()
   @ValidateNested()

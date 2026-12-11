@@ -198,13 +198,13 @@ function Composer({
 
 function ConversationView({
   id,
-  expanded,
+  isPage,
   firstQuestion,
   onFirstQuestionSent,
   onBack,
 }: {
   id: string;
-  expanded: boolean;
+  isPage: boolean;
   /** Typed before the conversation existed, so it is sent as soon as this opens. */
   firstQuestion: string | null;
   onFirstQuestionSent: () => void;
@@ -261,7 +261,7 @@ function ConversationView({
           onClick={onBack}
           className={cn(
             'flex items-center text-xs font-semibold text-gray-600 hover:text-gray-900',
-            expanded && 'md:hidden',
+            isPage && 'md:hidden',
           )}
         >
           <ChevronLeft className="h-4 w-4" />
@@ -380,8 +380,15 @@ function NewConversation({
 /** Opened from the history list to write a conversation that does not exist yet. */
 const NEW = 'new';
 
-export function AssistantChat({ expanded }: { expanded: boolean }) {
-  const [openId, setOpenId] = useState<string | null>(null);
+export function AssistantChat({
+  isPage = false,
+  openId,
+  onOpenChange: setOpenId,
+}: {
+  isPage?: boolean;
+  openId: string | null;
+  onOpenChange: (id: string | null) => void;
+}) {
   const [firstQuestion, setFirstQuestion] = useState<string | null>(null);
   const clearFirstQuestion = useCallback(() => setFirstQuestion(null), []);
   const eligibility = useAiEligibility();
@@ -391,13 +398,13 @@ export function AssistantChat({ expanded }: { expanded: boolean }) {
   if (eligibility.isPending)
     return (
       <p role="status" className="p-4 text-sm text-gray-500">
-        Checking assistant access…
+        Checking your Workphelo AI access…
       </p>
     );
   if (eligibility.isError || !available) {
     return (
       <p role="status" className="p-4 text-sm text-gray-500">
-        The assistant is unavailable for this account.
+        The Workphelo AI assistant is unavailable for this account.
       </p>
     );
   }
@@ -408,13 +415,13 @@ export function AssistantChat({ expanded }: { expanded: boolean }) {
     setOpenId(id);
   };
 
-  // Both sizes share one structure, so expanding keeps the open chat and what is typed in it.
+  // The pop-up shows the list or a chat. The page shows both side by side.
   return (
-    <div className={cn('flex min-h-0 flex-1', expanded && 'gap-3 p-3')}>
+    <div className={cn('flex min-h-0 flex-1', isPage && 'gap-3 p-3')}>
       <div
         className={cn(
           'min-h-0 flex-col',
-          expanded
+          isPage
             ? cardClass(cn('w-full overflow-hidden md:flex md:w-72', openId ? 'hidden' : 'flex'))
             : conversationId
               ? 'hidden'
@@ -424,13 +431,13 @@ export function AssistantChat({ expanded }: { expanded: boolean }) {
         <ConversationList
           activeId={conversationId}
           onOpen={open}
-          onNew={expanded ? () => setOpenId(NEW) : undefined}
+          onNew={isPage ? () => setOpenId(NEW) : undefined}
         />
       </div>
       <div
         className={cn(
           'min-h-0 min-w-0 flex-1 flex-col',
-          expanded
+          isPage
             ? cardClass(cn('overflow-hidden md:flex', openId ? 'flex' : 'hidden'))
             : conversationId
               ? 'flex'
@@ -441,7 +448,7 @@ export function AssistantChat({ expanded }: { expanded: boolean }) {
           <ConversationView
             key={conversationId}
             id={conversationId}
-            expanded={expanded}
+            isPage={isPage}
             firstQuestion={firstQuestion}
             onFirstQuestionSent={clearFirstQuestion}
             onBack={() => setOpenId(null)}

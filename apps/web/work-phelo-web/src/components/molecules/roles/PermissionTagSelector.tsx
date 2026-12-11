@@ -37,7 +37,7 @@ export const PERMISSION_TAG_GROUPS: PermissionTagGroup[] = [
     group: 'Dashboard & Analytics',
     tags: [
       { key: 'view_hr_dashboard', label: 'View HR Dashboard' },
-      { key: 'view_hr_reports', label: 'View HR Analytics' },
+      { key: 'view_hr_reports', label: 'View Analytics' },
     ],
   },
   {

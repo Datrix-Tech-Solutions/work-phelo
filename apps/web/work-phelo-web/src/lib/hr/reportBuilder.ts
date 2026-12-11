@@ -10,6 +10,7 @@ import {
   ReportMeasure,
   ReportSpec,
 } from '@/types/reports';
+import { datasetModule } from '@/lib/analytics/modules';
 
 /**
  * Rules the builder form follows. They mirror the checks the API makes in
@@ -92,6 +93,14 @@ const CHART_DEFAULTS: Record<string, { groupBy: string; measure?: ReportMeasure 
   payrollLines: { groupBy: 'component', measure: { field: 'amount', aggregation: 'sum' } },
   timeEntries: { groupBy: 'programme', measure: { field: 'hours', aggregation: 'sum' } },
   projectTasks: { groupBy: 'status' },
+  'marketing.prospects': { groupBy: 'pipelineStage' },
+  'marketing.pipeline': {
+    groupBy: 'product',
+    measure: { field: 'expectedValue', aggregation: 'sum' },
+  },
+  'marketing.clients': { groupBy: 'businessType' },
+  'marketing.interactions': { groupBy: 'medium' },
+  'marketing.followUps': { groupBy: 'status' },
 };
 
 /** Limits the API puts on one filter. */
@@ -99,6 +108,18 @@ export const MAX_FILTER_VALUES = 100;
 
 export const filterableFields = (dataset: ReportCatalogDataset) =>
   fieldsOfKind(dataset, 'category');
+
+const selectedNoun = (datasetKey: string, count: number) => {
+  if (datasetModule(datasetKey) === 'hr') return count === 1 ? 'employee' : 'employees';
+  return count === 1 ? 'person' : 'people';
+};
+
+/**
+ * The fields to offer where picking particular people is also on offer. A plain field naming the
+ * same people is left out, or the list would show them twice.
+ */
+export const fieldsBesidePeople = (dataset: ReportCatalogDataset, fields: ReportCatalogField[]) =>
+  fields.filter((field) => !dataset.byEmployee || field.label !== dataset.personLabel);
 
 /** The picked values of a block's filters, for a heading; empty when nothing is filtered out. */
 export function filterCaption(block: ReportBlock, employeeNames?: Map<string, string>) {
@@ -110,7 +131,7 @@ export function filterCaption(block: ReportBlock, employeeNames?: Map<string, st
         const names = values.map((id) => employeeNames?.get(id));
         // Ids mean nothing to a reader, so they're only counted until every name is known.
         if (names.some((name) => !name)) {
-          return `${values.length} selected ${values.length === 1 ? 'employee' : 'employees'}`;
+          return `${values.length} selected ${selectedNoun(block.dataset, values.length)}`;
         }
         values = names as string[];
       }

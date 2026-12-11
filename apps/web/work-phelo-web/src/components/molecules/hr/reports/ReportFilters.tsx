@@ -6,7 +6,7 @@ import { MultiSelect } from '@/components/atoms/MultiSelect';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { reportEmployeesQuery, runReportBlockQuery } from '@/hooks/hr/useReports';
 import { apiErrorMessage } from '@/lib/apiError';
-import { MAX_FILTER_VALUES, filterableFields } from '@/lib/hr/reportBuilder';
+import { MAX_FILTER_VALUES, fieldsBesidePeople, filterableFields } from '@/lib/hr/reportBuilder';
 import {
   COUNT_FIELD,
   EMPLOYEE_FILTER,
@@ -57,8 +57,14 @@ function FilterValues({ dataset, filter, label, period, onChange }: FilterValues
   );
 }
 
-/** Picks particular employees, from those with records in the report's dates. */
-function EmployeeValues({ dataset, filter, period, onChange }: Omit<FilterValuesProps, 'label'>) {
+/** Picks particular people, from those with records in the report's dates. */
+function EmployeeValues({
+  dataset,
+  filter,
+  period,
+  anyLabel,
+  onChange,
+}: Omit<FilterValuesProps, 'label'> & { anyLabel: string }) {
   const { data = [], isLoading, isError, error } = useQuery(reportEmployeesQuery(dataset, period));
   const options = data.map((e) => ({
     value: e.id,
@@ -76,10 +82,10 @@ function EmployeeValues({ dataset, filter, period, onChange }: Omit<FilterValues
     <MultiSelect
       label="Is any of"
       size="md"
-      placeholder={isLoading ? 'Loading…' : 'Any employee'}
+      placeholder={isLoading ? 'Loading…' : anyLabel}
       options={options}
       value={filter.values}
-      error={isError ? apiErrorMessage(error, 'The employees could not be loaded.') : undefined}
+      error={isError ? apiErrorMessage(error, 'The names could not be loaded.') : undefined}
       onChange={(values) => onChange(values.slice(0, MAX_FILTER_VALUES))}
     />
   );
@@ -95,8 +101,10 @@ interface ReportFiltersProps {
 /** Narrows a table or chart to some departments, leave types and the like. */
 export function ReportFilters({ dataset, block, period, onChange }: ReportFiltersProps) {
   const fields: { key: string; label: string }[] = [
-    ...filterableFields(dataset),
-    ...(dataset.byEmployee ? [{ key: EMPLOYEE_FILTER, label: 'Employees' }] : []),
+    ...fieldsBesidePeople(dataset, filterableFields(dataset)),
+    ...(dataset.byEmployee
+      ? [{ key: EMPLOYEE_FILTER, label: dataset.personLabel ?? 'Employees' }]
+      : []),
   ];
   const filters = block.filters ?? [];
   const unused = fields.filter((field) => !filters.some((f) => f.field === field.key));
@@ -126,6 +134,7 @@ export function ReportFilters({ dataset, block, period, onChange }: ReportFilter
             <div className="min-w-0 flex-3">
               {filter.field === EMPLOYEE_FILTER ? (
                 <EmployeeValues
+                  anyLabel={dataset.personLabel ? 'Anyone' : 'Any employee'}
                   dataset={dataset.key}
                   filter={filter}
                   period={period}

@@ -1,0 +1,27 @@
+{
+  "name": "@work-phelo/report-engine",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The report builder behind Analytics: checks a table or chart against a service's datasets, then filters, groups and totals its rows. Each service supplies its own datasets.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "check-types": "tsc --noEmit -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@nestjs/common": "^10.0.0",
+    "@nestjs/swagger": "^7.4.0",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.1"
+  },
+  "devDependencies": {
+    "@nestjs/common": "^10.4.0",
+    "@nestjs/swagger": "^7.4.2",
+    "@types/node": "^20.19.40",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.1",
+    "typescript": "^5.4.0"
+  }
+}
