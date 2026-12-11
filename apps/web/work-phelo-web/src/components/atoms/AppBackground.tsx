@@ -26,7 +26,7 @@ export function AppBackground<T extends ElementType = 'div'>({
       className={cn('relative isolate', className)}
       style={{
         background:
-          'color-mix(in oklch, var(--module-accent, var(--brand-accent)) 5%, var(--background))',
+          'color-mix(in oklch, var(--module-accent, var(--brand-accent)) 18%, var(--background))',
       }}
       {...props}
     >
@@ -49,12 +49,7 @@ export function AppBackground<T extends ElementType = 'div'>({
             }}
           />
         </div>
-      ) : (
-        <div aria-hidden className="app-blob-layer">
-          <div className="app-blob app-blob-1" />
-          <div className="app-blob app-blob-2" />
-        </div>
-      )}
+      ) : null}
       {children}
     </Component>
   );
