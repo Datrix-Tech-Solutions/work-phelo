@@ -428,6 +428,26 @@ credential and ledger. A failed migration needs DBA review of
 the existing migration history. The workflow never resets or repairs it
 automatically.
 
+### Verify DEV activation inputs without enabling inference
+
+Set `DEV_AI_DB_BOOTSTRAP_MODE=inspect` with the database bootstrap opt-in and
+live inference both set to `false`. Run the same shared DEV AI bootstrap workflow
+for the reviewed DEV revision. It uses only the existing restricted runtime
+connection, verifies effective grants, and reads aggregate ledger state in a
+read-only transaction. It does not apply migrations, change roles, or use the
+retired migration credential. Restore the mode to `migrate` after inspection.
+
+An operator can supply the SHA-256 of the exact credential from its verified
+private source as the temporary DEV environment secret
+`AI_DEV_OPENAI_KEY_SHA256`. Use the SHA-256 of the credential value without
+line endings. The inspection compares it with the staged DEV key in a separate
+runner step and prints only the result. The key and reference never go to the
+host inventory. A match identifies the stored credential by the supplied
+reference. The operator must still link that source to the dashboard key and
+verify project settings. Remove the reference secret after verification.
+A missing reference permits the ledger inspection to finish and leaves key
+identity unverified.
+
 ### Initialize fresh shared DEV AI roles using the deployment identity
 
 Use **Initialize shared DEV AI roles** only when the read-only hosted inventory
