@@ -1,3 +1,4 @@
+import { recordDevRequestTiming } from '../common/dev-request-timing';
 import { BeforeApplicationShutdown, ConsoleLogger, Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
@@ -191,8 +192,10 @@ export class DevLivePilotService implements BeforeApplicationShutdown {
       },
       async (url, options) => {
         transportStarted = true;
+        recordDevRequestTiming('provider_dispatch_started');
         observe('provider_submission_started');
         const response = await this.http(url, options);
+        recordDevRequestTiming('provider_headers_received', undefined, response.status);
         observe('provider_headers_received', { status: response.status });
         return response;
       },
@@ -201,8 +204,8 @@ export class DevLivePilotService implements BeforeApplicationShutdown {
       ...guidance.binding,
       enabled: true,
       revision: pilot.revision,
-      validFromMs: pilot.validFromMs,
-      expiresAtMs: pilot.expiresAtMs,
+      validFromMs: pilot.mode === 'persistent' ? 1 : pilot.validFromMs,
+      expiresAtMs: pilot.mode === 'persistent' ? outboundDeadlineAtMs : pilot.expiresAtMs,
       provider: adapter.provider,
       model: OPENAI_RESPONSES_MODEL,
       pricingRevision: 'dev-luna-std-conservative-v1',
@@ -237,7 +240,10 @@ export class DevLivePilotService implements BeforeApplicationShutdown {
         read: () => Promise.resolve(snapshot()),
         atSubmission: async (signal, start) => {
           await attempt.atSubmission(pilot.revision, () => {
-            if (!signal.aborted) start(snapshot(), this.revoked.signal);
+            if (!signal.aborted) {
+              recordDevRequestTiming('ai_final_authorization_complete');
+              start(snapshot(), this.revoked.signal);
+            }
           });
         },
       },
@@ -250,7 +256,10 @@ export class DevLivePilotService implements BeforeApplicationShutdown {
             pilot.budgetMicros,
             attempt.deadlineAtMs,
           );
-          if (reserved) observe('ai_claim_committed');
+          if (reserved) {
+            recordDevRequestTiming('ai_claim_committed');
+            observe('ai_claim_committed');
+          }
           return reserved;
         },
       },

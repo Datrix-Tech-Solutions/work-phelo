@@ -14,7 +14,7 @@ import * as jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { AppModule } from './app.module';
 import { configureApplication } from './app.setup';
-import { parseRuntimeEnv } from './config/runtime-env';
+import { isDevPilotPrincipal, parseRuntimeEnv } from './config/runtime-env';
 import { AI_CLIENT_FACTORY } from './persistence/ai-database.service';
 import { INFERENCE_PROVIDER } from './inference/inference-provider';
 import { PRODUCT_GUIDANCE_CATALOG } from './inference/demo-guidance';
@@ -187,6 +187,40 @@ describe('standalone DEV live pilot deployment contract', () => {
       AI_CONVERSATION_HTTP_ENABLED: true,
       AI_RESOURCE_SAFEGUARDS_ENABLED: true,
     });
+    const legacy = JSON.parse(ai.AI_DEV_LIVE_PILOT_POLICY) as {
+      revision: number;
+      budgetMicros: number;
+      principals: [{ tenantId: string; userId: string }];
+      entries: unknown[];
+    };
+    const durable = {
+      mode: 'persistent',
+      revision: 2,
+      budgetMicros: legacy.budgetMicros,
+      principals: legacy.principals,
+      entries: legacy.entries,
+    };
+    const { tenantId, userId } = legacy.principals[0];
+    const parsed = parseRuntimeEnv({
+      ...ai,
+      AI_DEV_LIVE_PILOT_POLICY: JSON.stringify(durable),
+    }).AI_DEV_LIVE_PILOT_POLICY;
+    expect(isDevPilotPrincipal(parsed, tenantId, userId, now + 365 * 86_400_000)).toBe(true);
+    expect(isDevPilotPrincipal(parsed, tenantId, 'another-user')).toBe(false);
+    expect(
+      isDevPilotPrincipal(
+        parseRuntimeEnv(ai).AI_DEV_LIVE_PILOT_POLICY,
+        tenantId,
+        userId,
+        now + 60001,
+      ),
+    ).toBe(false);
+    expect(() =>
+      parseRuntimeEnv({
+        ...ai,
+        AI_DEV_LIVE_PILOT_POLICY: JSON.stringify({ ...durable, expiresAtMs: now + 60000 }),
+      }),
+    ).toThrow('AI_DEV_LIVE_PILOT_POLICY');
     expect(() => parseRuntimeEnv({ ...ai, AI_DEV_LIVE_PILOT_POLICY: '' })).toThrow(
       'AI_DEV_LIVE_PILOT_POLICY',
     );
@@ -597,16 +631,41 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(rules).toContain('meta l4proto tcp reject with tcp reset');
   });
 
+  it('requires a higher host revision for policy changes and refuses older or corrupt state', () => {
+    const guard = join(root, '.github/scripts/dev-ai-egress-control.sh');
+    const first = 'a'.repeat(64);
+    const changed = 'b'.repeat(64);
+    const check = (...args: string[]) =>
+      spawnSync('bash', [guard, 'check-policy-revision', ...args]).status;
+    expect(check('1', first)).toBe(1);
+    expect(check('2', first)).toBe(0);
+    expect(check('2', first, '2', first)).toBe(0);
+    expect(check('2', changed, '2', first)).toBe(1);
+    expect(check('2', first, '3', changed)).toBe(1);
+    expect(check('3', changed, '2', first)).toBe(0);
+    expect(check('3', changed, '03', first)).toBe(1);
+  });
+
   it('uses only the current namespace marker and fails closed after stop or recreation', async () => {
     const env = jest.replaceProperty(process, 'env', {
       DEPLOY_ENV: 'dev',
       AI_DEV_LIVE_PILOT_ENABLED: 'true',
       AI_DEV_EGRESS_GATE_PATH: '/run/workphelo-ai-egress/ready',
+      AI_DEV_LIVE_PILOT_POLICY: '{"mode":"persistent","revision":2}',
     });
     const namespace = jest.spyOn(fs, 'readlink').mockResolvedValue('net:[42]');
-    const marker = jest.spyOn(fs, 'readFile').mockResolvedValue('net:[42]\n');
+    const pin = createHash('sha256').update(process.env.AI_DEV_LIVE_PILOT_POLICY!).digest('hex');
+    const marker = jest
+      .spyOn(fs, 'readFile')
+      .mockImplementation((path) =>
+        Promise.resolve(path === '/run/workphelo-ai-egress/policy' ? `2 ${pin}\n` : 'net:[42]\n'),
+      );
     try {
       await expect(checkDevEgress()).resolves.toBe(true);
+      const policy = process.env.AI_DEV_LIVE_PILOT_POLICY;
+      process.env.AI_DEV_LIVE_PILOT_POLICY = '{"mode":"persistent","revision":1}';
+      await expect(checkDevEgress()).resolves.toBe(false);
+      process.env.AI_DEV_LIVE_PILOT_POLICY = policy;
       marker.mockResolvedValueOnce('stopped\n');
       await expect(checkDevEgress()).resolves.toBe(false);
       namespace.mockResolvedValueOnce('net:[43]');

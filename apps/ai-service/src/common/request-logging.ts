@@ -1,3 +1,4 @@
+import { recordDevRequestTiming, withDevRequestTiming } from './dev-request-timing';
 import { ConsoleLogger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { NextFunction, Request, Response } from 'express';
@@ -46,6 +47,11 @@ export function requestLogging(log: HttpLogSink = writeHttpLog) {
     const started = performance.now();
     res.setHeader('x-request-id', requestIdFor(res));
     const finish = () => {
+      recordDevRequestTiming(
+        'ai_response_finished',
+        undefined,
+        res.writableFinished ? res.statusCode : 499,
+      );
       res.off('finish', finish);
       res.off('close', finish);
       const current = metadata.get(res);
@@ -73,8 +79,10 @@ export function requestLogging(log: HttpLogSink = writeHttpLog) {
         /* No unsafe fallback serialization. */
       }
     };
-    res.once('finish', finish);
-    res.once('close', finish);
-    next();
+    withDevRequestTiming(() => {
+      res.once('finish', finish);
+      res.once('close', finish);
+      next();
+    });
   };
 }

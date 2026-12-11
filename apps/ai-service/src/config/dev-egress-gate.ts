@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile, readlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -14,7 +15,25 @@ export async function checkDevEgress(): Promise<boolean> {
   try {
     const namespace = await readlink('/proc/self/ns/net');
     const state = await readFile(path, 'utf8');
-    return state.trim() === namespace;
+    if (state.trim() !== namespace) return false;
+    const rawPolicy = process.env.AI_DEV_LIVE_PILOT_POLICY;
+    if (!rawPolicy) return false;
+    const policy: unknown = JSON.parse(rawPolicy);
+    if (
+      !policy ||
+      typeof policy !== 'object' ||
+      !('mode' in policy) ||
+      policy.mode !== 'persistent' ||
+      !('revision' in policy) ||
+      typeof policy.revision !== 'number' ||
+      !Number.isSafeInteger(policy.revision)
+    )
+      return false;
+    const digest = createHash('sha256').update(rawPolicy).digest('hex');
+    return (
+      (await readFile('/run/workphelo-ai-egress/policy', 'utf8')).trim() ===
+      `${policy.revision} ${digest}`
+    );
   } catch {
     return false;
   }

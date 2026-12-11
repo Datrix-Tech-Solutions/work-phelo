@@ -1,3 +1,4 @@
+import { recordDevRequestTiming } from '../common/dev-request-timing';
 import {
   Inject,
   Injectable,
@@ -11,6 +12,7 @@ import { ConversationOperationError } from './conversation-operation.error';
 import { performance } from 'perf_hooks';
 import { executionContext } from './execution-context';
 import { ResourceError } from './resource-error';
+import type { DevLivePilotPolicy } from '../config/runtime-env';
 
 export const AI_CLIENT_FACTORY = Symbol('AI_CLIENT_FACTORY');
 export type AiClientFactory = (url: string) => PrismaClient;
@@ -36,8 +38,17 @@ export class AiDatabaseService implements OnModuleInit, OnModuleDestroy {
       if (!url) throw new Error();
       this.client = this.factory(url);
       await this.client.$connect();
-      if (this.config.get<boolean>('AI_DEV_LIVE_PILOT_ENABLED') === true)
-        await this.client.aiDevPilotAttempt.findFirst({ select: { operationId: true } });
+      if (this.config.get<boolean>('AI_DEV_LIVE_PILOT_ENABLED') === true) {
+        const policy = this.config.get<DevLivePilotPolicy>('AI_DEV_LIVE_PILOT_POLICY');
+        if (policy?.mode === 'persistent') {
+          const ledger = await this.client.aiDevPilotAttempt.aggregate({
+            _max: { policyRevision: true },
+          });
+          if ((ledger._max.policyRevision ?? 0) > policy.revision) throw new Error();
+        } else {
+          await this.client.aiDevPilotAttempt.findFirst({ select: { operationId: true } });
+        }
+      }
     } catch {
       await this.onModuleDestroy();
       throw new ServiceUnavailableException('Persistence unavailable');
@@ -83,8 +94,10 @@ export class AiDatabaseService implements OnModuleInit, OnModuleDestroy {
       const maxWait = Math.min(1000, Math.floor(remaining / 4));
       const timeout = Math.min(4000, remaining - maxWait);
       try {
+        const acquisition = performance.now();
         return await this.client.$transaction(
           async (tx) => {
+            recordDevRequestTiming('ai_postgres_acquired', acquisition);
             if (performance.now() >= deadline)
               throw new ConversationOperationError(requestDeadlineAtMs === undefined ? 503 : 504);
             const safeguards = this.config.get<unknown>('AI_RESOURCE_SAFEGUARDS_ENABLED') === true;
@@ -118,15 +131,23 @@ export class AiDatabaseService implements OnModuleInit, OnModuleDestroy {
             );
             if (safeguards) {
               const lease = executionContext.getStore();
-              if (lease)
-                for (const slot of lease.slots) {
-                  const held = await tx.$queryRaw<{ generation: bigint }[]>`
-                  SELECT generation FROM ai."AiExecutionSlot" WHERE "tenantId"=${lease.tenantId}
-                    AND "ownerUserId"=${slot.ownerUserId} AND slot=${slot.slot}
-                    AND "leaseId"=${lease.leaseId}::uuid AND generation=${slot.generation}
-                    AND "expiresAt">clock_timestamp() FOR SHARE`;
-                  if (!held.length) throw new ConversationOperationError(504);
-                }
+              if (lease?.slots.length) {
+                const slots = Prisma.join(
+                  lease.slots.map(
+                    (slot) =>
+                      Prisma.sql`(${slot.ownerUserId}::text, ${slot.slot}::integer, ${slot.generation}::bigint)`,
+                  ),
+                );
+                const held = await tx.$queryRaw<{ generation: bigint }[]>`
+                  SELECT s.generation FROM ai."AiExecutionSlot" s
+                  JOIN (VALUES ${slots}) AS expected(owner_id, slot, generation)
+                    ON s."ownerUserId"=expected.owner_id AND s.slot=expected.slot
+                    AND s.generation=expected.generation
+                  WHERE s."tenantId"=${lease.tenantId} AND s."leaseId"=${lease.leaseId}::uuid
+                    AND s."expiresAt">clock_timestamp()
+                  ORDER BY s."ownerUserId", s.slot FOR SHARE OF s`;
+                if (held.length !== lease.slots.length) throw new ConversationOperationError(504);
+              }
             }
             if (performance.now() >= deadline)
               throw new ConversationOperationError(requestDeadlineAtMs === undefined ? 503 : 504);

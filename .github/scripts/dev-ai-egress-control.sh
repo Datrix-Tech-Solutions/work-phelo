@@ -30,6 +30,26 @@ if [[ "${1:-}" == render-rules ]]; then
   exit
 fi
 
+policy_revision_allowed() {
+  local revision="$1" digest="$2" previous_revision="${3:-}" previous_digest="${4:-}"
+  [[ "$revision" =~ ^[1-9][0-9]{0,9}$ && "$digest" =~ ^[a-f0-9]{64}$ ]] || return 1
+  if [[ -z "$previous_revision" && -z "$previous_digest" ]]; then
+    # Revision 1 belonged to the retired time-bound hosted pilot.
+    (( revision >= 2 ))
+    return
+  fi
+  [[ "$previous_revision" =~ ^[1-9][0-9]{0,9}$ && "$previous_digest" =~ ^[a-f0-9]{64}$ ]] ||
+    return 1
+  (( revision > previous_revision )) ||
+    [[ "$revision" == "$previous_revision" && "$digest" == "$previous_digest" ]]
+}
+
+if [[ "${1:-}" == check-policy-revision ]]; then
+  [[ "$#" == 3 || "$#" == 5 ]]
+  policy_revision_allowed "${@:2}"
+  exit
+fi
+
 state_dir=/var/www/apps/dev.workphelo.datrixtechsolutions.com/work-phelo/.dev-ai-egress
 mode="${1:-}"
 revision="${2:-}"
@@ -158,16 +178,31 @@ case "$mode" in
     require_armed
     container="$(find_ai)"
     [[ "$container" =~ ^[a-f0-9]{12,64}$ ]]
-    db_host="$(docker exec "$container" node -e '
-      if (process.env.DEPLOY_ENV !== "dev" || process.env.AI_DEV_LIVE_PILOT_ENABLED !== "true") process.exit(1);
+    config="$(docker exec "$container" node -e '
+      const { createHash } = require("node:crypto");
+      const { parseRuntimeEnv } = require("./dist/config/runtime-env.js");
+      const runtime = parseRuntimeEnv(process.env);
+      const policy = runtime.AI_DEV_LIVE_PILOT_POLICY;
+      if (runtime.DEPLOY_ENV !== "dev" || !runtime.AI_DEV_LIVE_PILOT_ENABLED ||
+          policy?.mode !== "persistent") process.exit(1);
       const url = new URL(process.env.DATABASE_URL);
       if (!url.hostname.endsWith(".pooler.supabase.com") || (url.port || "5432") !== "5432") process.exit(1);
-      process.stdout.write(url.hostname);
-    ')"
+      const hash = createHash("sha256").update(process.env.AI_DEV_LIVE_PILOT_POLICY).digest("hex");
+      console.log(url.hostname, policy.revision, hash);
+    ' 2>/dev/null)"
+    read -r db_host policy_revision policy_hash <<< "$config"
     [[ "$db_host" =~ ^[a-z0-9.-]+\.pooler\.supabase\.com$ ]]
+    previous_revision=
+    previous_hash=
+    if [[ -e "$state_dir/policy" ]]; then
+      read -r previous_revision previous_hash < "$state_dir/policy"
+      [[ -n "$previous_revision" && -n "$previous_hash" ]]
+    fi
+    policy_revision_allowed "$policy_revision" "$policy_hash" "$previous_revision" "$previous_hash"
     pid="$(docker inspect --format '{{.State.Pid}}' "$container")"
     install_policy "$container" "$pid" "$(ipv4_set api.openai.com)" "$(ipv4_set "$db_host")"
     [[ "$(docker inspect --format '{{.State.Pid}}' "$container")" == "$pid" ]]
+    write_status "$policy_revision $policy_hash" policy
     write_status "$(docker exec "$container" readlink /proc/self/ns/net)" ready
     echo 'DEV AI namespace policy installed before releasing startup.'
     ;;

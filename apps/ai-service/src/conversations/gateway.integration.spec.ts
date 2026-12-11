@@ -151,6 +151,7 @@ async function harness(
   const state = {
     denied: false,
     authDelay: 0,
+    dbDelay: 0,
     gatewayReceivedAtMs: 0,
     authReceivedAtMs: 0,
     relayDelay: 0,
@@ -265,6 +266,18 @@ async function harness(
       },
     });
   if (pilot) builder = builder.overrideProvider(DEV_LIVE_HTTP).useValue(pilot.transport);
+  if (pilot && databaseUrl) {
+    builder = builder.overrideProvider(AI_CLIENT_FACTORY).useValue((url: string) =>
+      createAiClient(url).$extends({
+        query: {
+          async $allOperations({ args, query }) {
+            if (state.dbDelay) await delay(state.dbDelay);
+            return (await query(args)) as unknown;
+          },
+        },
+      }),
+    );
+  }
   if (!databaseUrl)
     builder = builder
       .overrideProvider(AI_CLIENT_FACTORY)
@@ -1672,7 +1685,6 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       const tenantId = randomUUID();
       const userId = randomUUID();
       const otherUserId = randomUUID();
-      const expiresAtMs = Date.now() + 60_000;
       const body = serializeOpenAiResponsesBody(input, 128, true);
       const providerAnswer = 'Sign into your organization’s workspace to view your modules.';
       const verifiedCalls: string[] = [];
@@ -1722,9 +1734,8 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         const pilotHarness = {
           transport: send,
           policy: {
-            revision: 1,
-            validFromMs: Date.now() - 1000,
-            expiresAtMs,
+            revision: 2,
+            mode: 'persistent' as const,
             budgetMicros: 6528,
             principals: [
               { tenantId, userId },
@@ -1785,6 +1796,18 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         expectSignedWindow(listProof.deadlineAtMs, h.state, 5000);
         expect(verifiedCalls).toHaveLength(0);
         const target = external + '/' + conversationId;
+        const expired = jwt.sign({ sub: userId, tenantId, sessionVersion: 1 }, secret, {
+          expiresIn: -1,
+        });
+        await call(h, 'GET', target, undefined, undefined, expired).expect(401);
+        h.state.authDelay = 400;
+        h.state.dbDelay = 80;
+        const savedBeforeAppend = await call(h, 'GET', target, undefined, undefined, token).expect(
+          200,
+        );
+        expect(savedBeforeAppend.body).toMatchObject({ messages: { items: [] } });
+        h.state.authDelay = 0;
+        h.state.dbDelay = 0;
         await call(
           h,
           'POST',
@@ -1805,7 +1828,9 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         const turnKey = randomUUID();
         const append = () =>
           call(h!, 'POST', target + '/messages', { content: input.question }, turnKey, token);
+        h.state.dbDelay = 60;
         const first = await append().expect(201);
+        h.state.dbDelay = 0;
         const proof = jwt.decode(String(h.captured.at(-1)?.headers['x-ai-request-integrity'])) as {
           v: number;
           livePilotIntent?: boolean;
@@ -1960,6 +1985,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         h = undefined;
         h = await harness(livePilotDatabase, false, pilotHarness);
         await uncertain().expect(503);
+        await call(h, 'GET', target, undefined, undefined, h.token(userId, tenantId)).expect(200);
         expect(verifiedCalls).toHaveLength(3);
       } finally {
         observations.mockRestore();

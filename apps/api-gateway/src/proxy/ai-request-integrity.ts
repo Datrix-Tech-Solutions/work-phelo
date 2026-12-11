@@ -238,6 +238,7 @@ export interface AiForwardingInput {
   permissions: string;
   permissionsSignature: string;
   deadlineAtMs: number;
+  requestId?: string;
 }
 
 export function validateAiConversationTarget(
@@ -395,6 +396,8 @@ export function buildAiForwardingDescriptor(
     )
       throw new AiRequestIntegrityError();
     if (
+      (input.requestId !== undefined &&
+        !/^[a-f0-9-]{36}$/.test(input.requestId)) ||
       !Number.isSafeInteger(input.deadlineAtMs) ||
       input.deadlineAtMs <= Date.now() ||
       input.deadlineAtMs > Date.now() + 10000
@@ -415,7 +418,7 @@ export function buildAiForwardingDescriptor(
       permissionsSignature: input.permissionsSignature,
       idempotencyKey: key ?? null,
       deadlineAtMs: input.deadlineAtMs,
-      requestId: randomUUID(),
+      requestId: input.requestId ?? randomUUID(),
     };
     const descriptor = Object.freeze({}) as AiForwardingDescriptor;
     descriptors.set(descriptor, Object.freeze(snapshot));

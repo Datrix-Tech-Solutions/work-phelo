@@ -1,3 +1,4 @@
+import { recordDevRequestTiming } from '../common/dev-request-timing';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { AiDatabaseService } from './ai-database.service';
 import { OwnershipContext, ownershipDeadline, requireOwnership } from './ownership-context';
@@ -60,7 +61,8 @@ export class ConversationsRepository {
     const owner = requireOwnership(context),
       position = listPosition(cursor);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new BadRequestException();
-    return this.database.transaction(async (db) => {
+    const started = performance.now();
+    const page = await this.database.transaction(async (db) => {
       const [clock] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
       const rows = await db.aiConversation.findMany({
         where: {
@@ -85,5 +87,7 @@ export class ConversationsRepository {
         nextCursor: rows.length > limit ? listCursor(items[items.length - 1]) : null,
       };
     }, ownershipDeadline(context));
+    recordDevRequestTiming('ai_conversation_list_complete', started);
+    return page;
   }
 }

@@ -125,7 +125,7 @@ Activate this optional isolated installation with the code-reviewed DEV allowlis
 - Provision isolated Redis with existing admission settings, fixed maxmemory and noeviction. Configure Gateway `AI_RESOURCE_SAFEGUARDS_ENABLED=true`, `AI_ADMISSION_REDIS_URL` and `AI_ADMISSION_KEY_HMAC_SECRET`.
 - Enable existing Gateway request signing and AI authentication, conversation HTTP, resource safeguards, persistence, message encryption, message operations, request verification, and retention cleanup and scheduling. Use distinct signing, JWT, fingerprint and encryption key material configured under the existing settings. Keep `AI_ENABLED=false`, `AI_MOCK_ENABLED=false` and `AI_INTERNAL_DEMO_ENABLED=false`.
 - Supply the restricted project credential only through the DEV AI service's approved private launch configuration as `AI_DEV_OPENAI_API_KEY`. Set `AI_DEV_OPENAI_PROJECT=proj_7rmM2YsAWT2cG22kfp0e5p42`. Verify Standard-tier pricing, no unexpected surcharge, active billing and retention controls. Restrict external egress to the approved OpenAI origin and give Operations a way to block it independently. No key is required by the web or Gateway service.
-- Set `AI_DEV_LIVE_PILOT_POLICY` to a JSON object containing `revision`, `validFromMs`, `expiresAtMs`, `budgetMicros`, `principals`, and `entries`. Use a positive monotonically increasing revision, a window at most eight hours, and at most 10 exact `{tenantId,userId}` pairs. Use at most four `{entryId,envelopeSha256}` entries. The budget must be positive and at most 10,000 microdollars across the dedicated pilot database. The documented Stage A/Stage B approval must cover the actual configured amount independently of any diagnostic budget.
+- Set `AI_DEV_LIVE_PILOT_POLICY` to a JSON object containing `mode: "persistent"`, `revision`, `budgetMicros`, `principals`, and `entries`. Use a positive monotonically increasing revision, and at most 10 exact `{tenantId,userId}` pairs. Use at most four `{entryId,envelopeSha256}` entries. The budget must be positive and at most 10,000 microdollars across the dedicated pilot database. The documented Stage A/Stage B approval must cover the actual configured amount independently of any diagnostic budget.
 - Normal engineering PR review controls DEV disclosure. The compiled allowlist pins the exact `getting-started` catalog tuple and serialized Responses envelope. The environment policy can narrow that allowlist by principal, digest, time and budget. It cannot authorize other questions. In-app publication does not grant external disclosure. The unwired operator and diagnostic paths keep their existing gates.
 - The sole DEV live question is `How do I get started with WorkPhelo?`. Its envelope is 813 bytes with SHA-256 `e859923981276cf5036d572fed298f2d706faa9713bb88d41d9213ed65067aec`. Changing the content or adding an entry requires a code-reviewed allowlist change. The model may compose a short answer from the reviewed reference facts. Treat generated text as untrusted guidance and display it as plain text.
 
@@ -234,7 +234,7 @@ The AI builder runs a read-only mounted fixture bootstrap on an internal network
 
 Keep the local database separate from any fixture ledger. Use the ordinary AI runtime image and the base Compose file with no fixture override or mounted script. Keep provider egress closed until authorized. Verify the allowed endpoint is `https://api.openai.com/v1/responses` and enable only approved egress for the AI container during the test. With an already reviewed egress-controlled Docker network, attach only AI using `docker network connect "$REVIEWED_LOCAL_EGRESS_NETWORK" "$(local_ai ps -q ai-service)"` after separate approval. The base Compose backend network is internal, so providing a credential alone still cannot reach OpenAI. Use the dedicated real-test ledger, preserve existing holds, and leave the rest of the local stack on its existing networks.
 
-Build the reviewed release containing the DEV allowlist and verify the exact composed envelope digest. Use one verified principal, one entry, and a short policy window. Finance approval must cover the existing 2,176-microdollar application hold per turn, the applicable service tier, and reconciliation ownership. Use project `proj_7rmM2YsAWT2cG22kfp0e5p42` and inject a restricted project key securely as `AI_DEV_OPENAI_API_KEY` in AI only. After explicit execution authorization, submit the approved question once through the normal browser panel. Save sanitized response identifiers, ledger evidence and usage, then block egress and reconcile billing. Do not retry an ambiguous or claimed attempt.
+Build the reviewed release containing the DEV allowlist and verify the exact composed envelope digest. Use one verified principal and one entry. The policy remains available until disabled or replaced, while signed deadlines and authenticated session expiry continue to apply. Finance approval must cover the existing 2,176-microdollar application hold per turn, the applicable service tier, and reconciliation ownership. Use project `proj_7rmM2YsAWT2cG22kfp0e5p42` and inject a restricted project key securely as `AI_DEV_OPENAI_API_KEY` in AI only. After explicit execution authorization, submit the approved question once through the normal browser panel. Save sanitized response identifiers, ledger evidence and usage, then block egress and reconcile billing. Do not retry an ambiguous or claimed attempt.
 
 ### Existing DEV pipeline activation
 
@@ -501,3 +501,18 @@ to close its sockets. Restore eligibility-only mode through the ordinary DEV
 deployment. Keep the attempt ledger and holds intact and clear the action
 variable after a one-off run. This control never changes the shared host or ERP
 container firewall.
+
+### Persistent hosted DEV policy revisions
+
+Start the hosted persistent policy at revision 2 or greater. Revision 1 was the
+time-bound pilot. The host pins the revision and a hash of the exact policy
+bytes next to its egress state. An identical revision and policy can be
+redeployed. Any policy change requires a strictly greater revision. The AI
+startup and provider transport check this state through the read-only mount.
+Protect the host's egress state across backup and restore. If it is lost, recover
+the trusted highest deployed revision before rearming. The ledger also rejects
+revisions below the highest recorded attempt.
+
+The egress arm has a bounded launch window and does not expire the running
+feature. A policy replacement leaves the cumulative ledger intact. A fully
+reserved cap leaves chat history available without admitting another paid turn.

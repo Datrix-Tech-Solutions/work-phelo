@@ -4,14 +4,16 @@ import { parseVerificationKeys } from '../request-integrity/verification-keys';
 
 export const DEV_LIVE_PROJECT = 'proj_7rmM2YsAWT2cG22kfp0e5p42';
 
-export interface DevLivePilotPolicy {
-  readonly revision: number;
-  readonly validFromMs: number;
-  readonly expiresAtMs: number;
-  readonly budgetMicros: number;
-  readonly principals: readonly Readonly<{ tenantId: string; userId: string }>[];
-  readonly entries: readonly Readonly<{ entryId: string; envelopeSha256: string }>[];
-}
+export type DevLivePilotPolicy = Readonly<{
+  revision: number;
+  budgetMicros: number;
+  principals: readonly Readonly<{ tenantId: string; userId: string }>[];
+  entries: readonly Readonly<{ entryId: string; envelopeSha256: string }>[];
+}> &
+  (
+    | Readonly<{ mode: 'persistent' }>
+    | Readonly<{ mode?: never; validFromMs: number; expiresAtMs: number }>
+  );
 
 export function isDevPilotPrincipal(
   policy: DevLivePilotPolicy | undefined,
@@ -21,10 +23,13 @@ export function isDevPilotPrincipal(
 ): boolean {
   return (
     !!policy &&
-    now >= policy.validFromMs &&
-    now < policy.expiresAtMs &&
+    isDevPilotPolicyActive(policy, now) &&
     policy.principals.some((entry) => entry.tenantId === tenantId && entry.userId === userId)
   );
+}
+
+export function isDevPilotPolicyActive(policy: DevLivePilotPolicy, now = Date.now()): boolean {
+  return policy.mode === 'persistent' || (policy.validFromMs <= now && now < policy.expiresAtMs);
 }
 
 function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
@@ -45,20 +50,19 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
   } catch {
     throw invalid();
   }
+  const fields = ['revision', 'budgetMicros', 'principals', 'entries'];
+  const persistent = exact(value, [...fields, 'mode']) && value.mode === 'persistent';
+  const timeBound =
+    exact(value, [...fields, 'validFromMs', 'expiresAtMs']) &&
+    positive(value.validFromMs) &&
+    positive(value.expiresAtMs) &&
+    value.expiresAtMs > value.validFromMs &&
+    value.expiresAtMs - value.validFromMs <= 8 * 3600_000;
   if (
-    !exact(value, [
-      'revision',
-      'validFromMs',
-      'expiresAtMs',
-      'budgetMicros',
-      'principals',
-      'entries',
-    ]) ||
+    (!persistent && !timeBound) ||
+    !exact(value, persistent ? [...fields, 'mode'] : [...fields, 'validFromMs', 'expiresAtMs']) ||
     !positive(value.revision) ||
-    !positive(value.validFromMs) ||
-    !positive(value.expiresAtMs) ||
-    value.expiresAtMs <= value.validFromMs ||
-    value.expiresAtMs - value.validFromMs > 8 * 3600_000 ||
+    value.revision > 2_147_483_647 ||
     !positive(value.budgetMicros) ||
     value.budgetMicros > 10_000 ||
     !Array.isArray(value.principals) ||
@@ -92,8 +96,9 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
     throw invalid();
   return Object.freeze({
     revision: value.revision,
-    validFromMs: value.validFromMs,
-    expiresAtMs: value.expiresAtMs,
+    ...(persistent
+      ? { mode: 'persistent' as const }
+      : { validFromMs: value.validFromMs as number, expiresAtMs: value.expiresAtMs as number }),
     budgetMicros: value.budgetMicros,
     principals: Object.freeze(principals),
     entries: Object.freeze(entries),
