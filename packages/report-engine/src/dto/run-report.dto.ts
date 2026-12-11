@@ -1,14 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import {
-  IsIn,
-  IsInt,
-  IsOptional,
-  Max,
-  Min,
-  ValidateNested,
-} from 'class-validator';
-import { MAX_PAGE_SIZE, REPORT_TYPES, ReportType } from '../report-engine';
+import { IsIn, IsInt, IsOptional, Max, Min, ValidateNested } from 'class-validator';
+import { MAX_PAGE_SIZE, REPORT_TYPES, ReportType } from '../engine';
 import { ReportBlockDto } from './report-block.dto';
 import { ReportPeriodDto } from './report-period.dto';
 

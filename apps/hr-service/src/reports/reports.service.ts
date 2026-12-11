@@ -9,11 +9,7 @@ import { RequestUser } from '@work-phelo/types';
 import { Prisma } from '../../prisma/generated/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { hasPermissionRule, isCompanyAdminUser } from '../auth/access-scope';
-import {
-  REPORT_DATASETS,
-  REPORT_ROW_CAP,
-  ReportPeriod,
-} from './report-catalog';
+import { REPORT_DATASETS, REPORT_ROW_CAP } from './report-catalog';
 import {
   AGGREGATIONS,
   CHART_TYPES,
@@ -28,11 +24,20 @@ import {
   runBlock,
   validateBlock,
 } from './report-engine';
-import { ReportEmployeesDto } from './dto/report-employees.dto';
-import { ReportPeriodDto } from './dto/report-period.dto';
-import { RunReportDto } from './dto/run-report.dto';
+import {
+  ReportEmployeesDto,
+  ReportPeriodDto,
+  RunReportDto,
+  parsePeriod,
+} from '@work-phelo/report-engine';
 import { SaveReportDto } from './dto/save-report.dto';
 import { UpdateReportDto } from './dto/update-report.dto';
+
+/**
+ * Datasets run by another service. Their blocks are saved here with everything else, and that
+ * service checks them, and who may see their data, each time they run.
+ */
+const OTHER_MODULE_DATASET = /^marketing\./;
 
 /** What is stored in `SavedReport.definition`. */
 interface ReportDefinition {
@@ -72,7 +77,7 @@ export class ReportsService {
   async run(user: RequestUser, dto: RunReportDto) {
     const block = dto.block as ReportBlock;
     const dataset = validateBlock(block, dto.type, this.canUse(user));
-    const period = this.toPeriod(dto.period);
+    const period = parsePeriod(dto.period);
 
     const rows = await dataset.load(this.prisma, user.tenantId, period);
     return runBlock(dataset, rows, block, {
@@ -85,7 +90,7 @@ export class ReportsService {
   /** Who appears in a dataset for these dates, so a report can be narrowed to some of them. */
   async employees(user: RequestUser, dto: ReportEmployeesDto) {
     const dataset = employeeDataset(dto.dataset, this.canUse(user));
-    const period = this.toPeriod(dto.period);
+    const period = parsePeriod(dto.period);
     const rows = await dataset.load(this.prisma, user.tenantId, period);
     return listEmployees(dataset, rows);
   }
@@ -194,7 +199,10 @@ export class ReportsService {
       throw new BadRequestException('A table report has exactly one table.');
     }
     const canUse = this.canUse(user);
-    for (const block of blocks) validateBlock(block, type, canUse);
+    for (const block of blocks) {
+      if (OTHER_MODULE_DATASET.test(block.dataset)) continue;
+      validateBlock(block, type, canUse);
+    }
   }
 
   private toDefinition(
@@ -206,16 +214,6 @@ export class ReportsService {
       blocks: blocks as ReportBlock[],
     };
     return definition as unknown as Prisma.InputJsonValue;
-  }
-
-  private toPeriod(period?: ReportPeriodDto): ReportPeriod {
-    const from = period?.from ? new Date(period.from) : undefined;
-    const to = period?.to ? new Date(period.to) : undefined;
-    if (from && to && from > to) {
-      throw new BadRequestException('The period starts after it ends.');
-    }
-    if (to) to.setUTCHours(23, 59, 59, 999);
-    return { from, to };
   }
 
   private async assertNameFree(tenantId: string, name: string, ownId?: string) {

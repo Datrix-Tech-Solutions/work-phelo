@@ -18,6 +18,8 @@ export const MARKETING_OPEN_PAGES: readonly string[] = ['requests', 'account-set
  * transport requests); a non-marketer only sees MARKETING_OPEN_PAGES.
  */
 export const MARKETING_PAGE_TABS: Record<string, Record<string, string[]>> = {
+  // One permission opens Analytics, whichever module's menu it is reached from.
+  analytics: { main: ['hr.reports:VIEW'] },
   campaigns: { main: ['marketing.campaigns:VIEW'] },
   'campaign-management': {
     domains: ['marketing.domains:VIEW'],

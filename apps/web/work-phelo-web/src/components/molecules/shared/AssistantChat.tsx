@@ -391,13 +391,13 @@ export function AssistantChat({ expanded }: { expanded: boolean }) {
   if (eligibility.isPending)
     return (
       <p role="status" className="p-4 text-sm text-gray-500">
-        Checking assistant access…
+        Checking your Workphelo AI access…
       </p>
     );
   if (eligibility.isError || !available) {
     return (
       <p role="status" className="p-4 text-sm text-gray-500">
-        The assistant is unavailable for this account.
+        The Workphelo AI assistant is unavailable for this account.
       </p>
     );
   }

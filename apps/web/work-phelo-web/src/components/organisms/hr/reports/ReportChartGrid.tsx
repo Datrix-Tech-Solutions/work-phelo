@@ -21,6 +21,7 @@ import { ReportChartBlock } from '@/components/organisms/hr/reports/ReportChartB
 import { runReportBlockQuery } from '@/hooks/hr/useReports';
 import { useElementSize } from '@/hooks/useElementSize';
 import {
+  ChartRun,
   GridSlot,
   canMoveToGap,
   canSwap,
@@ -30,6 +31,8 @@ import {
   layoutCharts,
   moveItem,
   swapItems,
+  swapRuns,
+  swapWithRun,
 } from '@/lib/hr/chartLayout';
 import { CHART_TYPE_LABELS } from '@/lib/hr/reportBuilder';
 import { cn } from '@/lib/utils';
@@ -67,6 +70,8 @@ interface ChartCellProps {
   movable: boolean;
   /** Whether the chart being dragged may be dropped here. Null when nothing is dragged. */
   accepts: boolean | null;
+  /** Part of a set of charts that can be swapped together; the set is the drop target. */
+  inRun: boolean;
   isDragged: boolean;
   children: ReactNode;
 }
@@ -78,6 +83,7 @@ function ChartCell({
   title,
   movable,
   accepts,
+  inRun,
   isDragged,
   children,
 }: ChartCellProps) {
@@ -102,9 +108,9 @@ function ChartCell({
       style={gridPosition(slot)}
       className={cn(
         'group relative min-w-0 rounded-xl',
-        accepts && TARGET_RING,
+        (accepts || inRun) && TARGET_RING,
         accepts && isOver && 'outline-solid',
-        accepts === false && !isDragged && 'opacity-40',
+        accepts === false && !inRun && !isDragged && 'opacity-40',
         isDragged && 'opacity-60',
       )}
     >
@@ -144,6 +150,25 @@ function GapCell({ id, insertAt, slot }: { id: string; insertAt: number; slot: G
   );
 }
 
+/** Lies over charts that can be swapped together, and takes the drop for all of them. */
+function RunCell({ run, slot }: { run: ChartRun; slot: GridSlot }) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: `run-${run.start}-${run.count}`,
+    data: { run },
+  });
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={gridPosition(slot)}
+      className={cn(
+        'pointer-events-none z-20 self-stretch rounded-xl',
+        isOver && 'outline-3 outline-(--module-btn-bg,var(--color-brand))',
+      )}
+    />
+  );
+}
+
 interface ReportChartGridProps {
   blocks: ReportBlock[];
   period: ReportPeriod;
@@ -152,7 +177,8 @@ interface ReportChartGridProps {
 
 /**
  * A report's charts, laid out in places. A chart can be dragged onto another of the same size,
- * which swaps them, or into space big enough for it.
+ * or onto smaller ones side by side that add up to it, which swaps them; or into space big
+ * enough for it.
  */
 export function ReportChartGrid({ blocks, period, onReorder }: ReportChartGridProps) {
   const [gridRef, { width }] = useElementSize<HTMLDivElement>();
@@ -175,13 +201,23 @@ export function ReportChartGrid({ blocks, period, onReorder }: ReportChartGridPr
   });
   const { slots, gaps } = layoutCharts(spans, columns);
 
+  // Smaller charts side by side that add up to the dragged one, and the area each set covers.
+  const runs = dragged === null ? [] : swapRuns(spans, slots, dragged);
+  const runSlot = ({ start }: ChartRun) => ({ ...slots[start], span: spans[dragged as number] });
+  const inRun = (index: number) =>
+    runs.some(({ start, count }) => index >= start && index < start + count);
+
   const title = (index: number) => blocks[index]?.title || `Chart ${index + 1}`;
 
   const drop = ({ over }: DragEndEvent) => {
     setDragged(null);
-    const target = over?.data.current as { index?: number; insertAt?: number } | undefined;
+    const target = over?.data.current as
+      | { index?: number; insertAt?: number; run?: ChartRun }
+      | undefined;
     if (dragged === null || !target) return;
-    if (target.index !== undefined) {
+    if (target.run) {
+      onReorder(swapWithRun(blocks, dragged, target.run));
+    } else if (target.index !== undefined) {
       if (canSwap(spans, dragged, target.index)) {
         onReorder(swapItems(blocks, dragged, target.index));
       }
@@ -212,10 +248,14 @@ export function ReportChartGrid({ blocks, period, onReorder }: ReportChartGridPr
             title={title(index)}
             movable={blocks.length > 1}
             accepts={dragged === null ? null : canSwap(spans, dragged, index)}
+            inRun={inRun(index)}
             isDragged={dragged === index}
           >
             <ReportChartBlock block={block} period={period} fallbackTitle={`Chart ${index + 1}`} />
           </ChartCell>
+        ))}
+        {runs.map((run) => (
+          <RunCell key={`${run.start}-${run.count}`} run={run} slot={runSlot(run)} />
         ))}
         {dragged !== null &&
           gaps

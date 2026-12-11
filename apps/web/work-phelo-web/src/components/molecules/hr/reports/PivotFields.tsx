@@ -2,7 +2,12 @@
 
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { MeasureField } from '@/components/molecules/hr/reports/MeasureField';
-import { GRANULARITY_LABELS, defaultGranularity, groupableFields } from '@/lib/hr/reportBuilder';
+import {
+  GRANULARITY_LABELS,
+  defaultGranularity,
+  fieldsBesidePeople,
+  groupableFields,
+} from '@/lib/hr/reportBuilder';
 import { EMPLOYEE_FILTER, Granularity, ReportCatalogDataset, ReportPivot } from '@/types/reports';
 
 type Grouping = ReportPivot['rows'];
@@ -71,8 +76,10 @@ interface PivotFieldsProps {
 export function PivotFields({ dataset, pivot, onChange }: PivotFieldsProps) {
   const groups = groupableFields(dataset);
   const down = [
-    ...groups,
-    ...(dataset.byEmployee ? [{ key: EMPLOYEE_FILTER, label: 'Employee', kind: 'category' }] : []),
+    ...fieldsBesidePeople(dataset, groups),
+    ...(dataset.byEmployee
+      ? [{ key: EMPLOYEE_FILTER, label: dataset.personLabel ?? 'Employee', kind: 'category' }]
+      : []),
   ];
 
   return (

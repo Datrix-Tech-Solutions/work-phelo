@@ -95,6 +95,51 @@ export const canSwap = (spans: number[], from: number, to: number) =>
 export const canMoveToGap = (spans: number[], from: number, gap: GridGap) =>
   spans[from] <= gap.span && gap.insertAt !== from && gap.insertAt !== from + 1;
 
+/** Charts side by side in one row, from `start` for `count` places in the order. */
+export interface ChartRun {
+  start: number;
+  count: number;
+}
+
+/** The runs of two or more smaller charts that together are exactly as wide as the chart at
+ * `from`, so that it can trade places with all of them at once. */
+export function swapRuns(spans: number[], slots: GridSlot[], from: number): ChartRun[] {
+  const runs: ChartRun[] = [];
+  for (let start = 0; start < spans.length; start += 1) {
+    let total = 0;
+    for (let end = start; end < spans.length; end += 1) {
+      if (end === from || slots[end].row !== slots[start].row) break;
+      total += spans[end];
+      if (total < spans[from]) continue;
+      if (total === spans[from] && end > start) runs.push({ start, count: end - start + 1 });
+      break;
+    }
+  }
+  return runs;
+}
+
+/** Trades one item with a run of neighbours. The run keeps its order and the rest don't move. */
+export function swapWithRun<T>(items: T[], from: number, { start, count }: ChartRun) {
+  const run = items.slice(start, start + count);
+  const [first, second] =
+    from < start
+      ? [
+          { at: from, length: 1, put: run },
+          { at: start, length: count, put: [items[from]] },
+        ]
+      : [
+          { at: start, length: count, put: [items[from]] },
+          { at: from, length: 1, put: run },
+        ];
+  return [
+    ...items.slice(0, first.at),
+    ...first.put,
+    ...items.slice(first.at + first.length, second.at),
+    ...second.put,
+    ...items.slice(second.at + second.length),
+  ];
+}
+
 export function swapItems<T>(items: T[], from: number, to: number) {
   const next = [...items];
   [next[from], next[to]] = [next[to], next[from]];

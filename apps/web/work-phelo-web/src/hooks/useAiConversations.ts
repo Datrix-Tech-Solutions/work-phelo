@@ -41,7 +41,7 @@ export function aiErrorMessage(error: unknown): string {
     case 401:
       return 'Please sign in again.';
     case 403:
-      return 'Your account does not have access to the assistant.';
+      return 'Your account does not have access to the Workphelo AI assistant.';
     case 404:
       return 'This conversation is no longer available.';
     case 409:

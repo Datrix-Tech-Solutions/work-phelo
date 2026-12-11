@@ -4,7 +4,6 @@ import { isAxiosError } from 'axios';
 import { useMemo, useState } from 'react';
 import { SortableList, SortableListItem } from '@/components/organisms/shared/SortableList';
 import { Modal } from '@/components/organisms/shared/Modal';
-import { SidePanel } from '@/components/organisms/shared/SidePanel';
 import { Button } from '@/components/atoms/Button';
 import { RenameInUseModal } from '@/components/organisms/marketing/RenameInUseModal';
 import { useRenameInUseGuard } from '@/hooks/marketing/useRenameInUseGuard';
@@ -208,14 +207,14 @@ export default function SalesPipelinePage() {
         onSearchChange={setSearch}
       />
 
-      {/* Add / Edit side panel */}
-      <SidePanel
+      {/* Add / Edit pop-up */}
+      <Modal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         {...(modalMode === 'add' ? entry.panelProps : {})}
         title={modalMode === 'add' ? 'Add Stage' : 'Edit Stage'}
         footer={
-          <div className="flex items-center justify-end gap-3">
+          <>
             <Button variant="outline" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
@@ -225,11 +224,11 @@ export default function SalesPipelinePage() {
             >
               {modalMode === 'add' ? 'Add Stage' : 'Save Changes'}
             </Button>
-          </div>
+          </>
         }
       >
         <SalesPipelineStageForm values={form} onChange={setForm} errors={errors} />
-      </SidePanel>
+      </Modal>
 
       <RenameInUseModal
         isOpen={renameGuard.confirmOpen}

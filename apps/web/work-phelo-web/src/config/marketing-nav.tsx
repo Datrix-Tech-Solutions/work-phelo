@@ -14,6 +14,7 @@ import {
   UserKey,
   LayoutPanelTop,
   FileBarChart,
+  ChartColumn,
 } from 'lucide-react';
 
 const DashboardIcon = () => <LayoutDashboard className="w-5 h-5" />;
@@ -30,6 +31,7 @@ const TargetsIcon = () => <Target className="w-5 h-5" />;
 const CampaignsIcon = () => <Megaphone className="w-5 h-5" />;
 
 const ReportsIcon = () => <FileBarChart className="w-5 h-5" />;
+const AnalyticsIcon = () => <ChartColumn className="w-5 h-5" />;
 const UserManagementIcon = () => <UserKey className="w-5 h-5" />;
 
 const ProspectingIcon = () => <BookSearch className="w-5 h-5" />;
@@ -154,6 +156,14 @@ export const MARKETING_NAV_GROUPS: NavGroup[] = [
   {
     label: 'Reports',
     items: [
+      {
+        key: 'analytics',
+        label: 'Analytics',
+        icon: <AnalyticsIcon />,
+        href: 'analytics',
+        enabled: true,
+        active: true,
+      },
       {
         key: 'reports',
         label: 'Reports',

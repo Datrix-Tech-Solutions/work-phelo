@@ -34,6 +34,9 @@ export interface ReportCatalogField {
   kind: ReportFieldKind;
 }
 
+/** The module a dataset's records come from, and so which service runs it. */
+export type ReportModule = 'hr' | 'marketing';
+
 export interface ReportCatalogDataset {
   key: string;
   label: string;
@@ -41,6 +44,12 @@ export interface ReportCatalogDataset {
   dateField: string;
   /** Records belong to employees. Not sent by an API that can't filter on them. */
   byEmployee?: boolean;
+  /** What those people are called here, when "Employee" isn't it. */
+  personLabel?: string;
+  /** Added when the modules' catalogs are put together. */
+  module?: ReportModule;
+  /** Whether its service can make pivot tables. */
+  pivot?: boolean;
   fields: ReportCatalogField[];
 }
 

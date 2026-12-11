@@ -1,11 +1,14 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { datasetModule, mergeCatalogs, reportsPath } from '@/lib/analytics/modules';
 import { api } from '@/lib/api';
 import { filterCaption } from '@/lib/hr/reportBuilder';
+import { useAuthStore } from '@/store/auth.store';
 import {
   EMPLOYEE_FILTER,
   ReportBlock,
   ReportCatalog,
   ReportEmployee,
+  ReportModule,
   ReportPeriod,
   ReportResult,
   ReportSpec,
@@ -14,15 +17,34 @@ import {
   SavedReportSummary,
 } from '@/types/reports';
 
-export function useReportCatalog() {
-  return useQuery({
-    queryKey: ['reports', 'catalog'],
+const catalogQuery = (module: ReportModule) =>
+  queryOptions({
+    queryKey: ['reports', 'catalog', module] as const,
     queryFn: async () => {
-      const res = await api.get<ReportCatalog>('/hr/reports/catalog');
+      const res = await api.get<ReportCatalog>(`${reportsPath(module)}/catalog`);
       return res.data;
     },
     staleTime: 5 * 60_000,
+    retry: false,
   });
+
+/**
+ * Everything that can be reported on, from every module that answers. `first` is the module the
+ * user came from, whose data is offered first.
+ */
+export function useReportCatalog(first: ReportModule = 'hr') {
+  const marketingOn = useAuthStore((s) => !!s.user?.featureConfig?.marketing?.['sales-crm']);
+  const hr = useQuery(catalogQuery('hr'));
+  const marketing = useQuery({ ...catalogQuery('marketing'), enabled: marketingOn });
+
+  const catalogs = [
+    { module: 'hr' as const, catalog: hr.data },
+    { module: 'marketing' as const, catalog: marketing.data },
+  ];
+  if (first === 'marketing') catalogs.reverse();
+  // Held back until both have answered, so the list doesn't change under an open form.
+  const loading = hr.isLoading || marketing.isLoading;
+  return { data: loading ? undefined : mergeCatalogs(catalogs) };
 }
 
 /** The query that runs one block, shared by whatever needs its result. */
@@ -35,7 +57,8 @@ export const runReportBlockQuery = (
   queryOptions({
     queryKey: ['reports', 'run', type, block, period, paging] as const,
     queryFn: async () => {
-      const res = await api.post<ReportResult>('/hr/reports/run', {
+      const path = `${reportsPath(datasetModule(block.dataset))}/run`;
+      const res = await api.post<ReportResult>(path, {
         type,
         block,
         period: period.from || period.to ? period : undefined,
@@ -64,7 +87,8 @@ export const reportEmployeesQuery = (dataset: string, period: ReportPeriod) =>
   queryOptions({
     queryKey: ['reports', 'employees', dataset, period] as const,
     queryFn: async () => {
-      const res = await api.post<ReportEmployee[]>('/hr/reports/employees', {
+      const path = `${reportsPath(datasetModule(dataset))}/employees`;
+      const res = await api.post<ReportEmployee[]>(path, {
         dataset,
         period: period.from || period.to ? period : undefined,
       });

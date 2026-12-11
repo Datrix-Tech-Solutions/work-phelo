@@ -12,12 +12,14 @@ import { useAuthStore } from '@/store/auth.store';
 type PanelTab = 'chat' | 'feedback';
 
 const TABS: { key: PanelTab; label: string; title: string; icon: typeof MessageSquare }[] = [
-  { key: 'chat', label: 'Chat', title: 'Assistant', icon: MessageSquare },
+  { key: 'chat', label: 'Chat', title: 'Workphelo AI Assistant', icon: MessageSquare },
   { key: 'feedback', label: 'Feedback', title: 'Send us feedback', icon: MessageSquareText },
 ];
 
+const HEADER_BG =
+  'bg-linear-to-br from-(--module-btn-bg,var(--color-brand)) to-(--module-gradient-end,var(--color-brand-gradient-end)) text-white';
 const HEADER_BUTTON =
-  'rounded-lg p-1.5 text-white/80 transition hover:bg-white/20 hover:text-white';
+  'flex h-8 w-8 items-center justify-center rounded-full bg-white/15 transition hover:bg-white/30';
 
 function PanelHeader({
   tab,
@@ -37,7 +39,9 @@ function PanelHeader({
 
   if (expanded) {
     return (
-      <div className="mx-3 mt-3 flex shrink-0 items-center gap-2 rounded-xl bg-(--module-btn-bg,var(--color-brand)) px-4 py-2 text-white">
+      <div
+        className={cn('mx-3 mt-3 flex shrink-0 items-center gap-2 rounded-xl px-4 py-2', HEADER_BG)}
+      >
         <ActiveIcon className="h-5 w-5" />
         <span className="mr-auto text-sm font-semibold">{active.title}</span>
         <button
@@ -56,18 +60,11 @@ function PanelHeader({
   }
 
   return (
-    <div className="relative flex shrink-0 flex-col items-center gap-3 rounded-b-xl bg-(--module-btn-bg,var(--color-brand)) px-4 py-3 text-white">
-      {tab === 'chat' && (
-        <button
-          type="button"
-          onClick={() => onExpandedChange(true)}
-          aria-label="Open full page"
-          className={cn(HEADER_BUTTON, 'absolute right-2 top-3')}
-        >
-          <Maximize2 className="h-4 w-4" />
-        </button>
-      )}
-      <div role="tablist" className="flex gap-1 rounded-full bg-black/20 p-1">
+    <div className={cn('flex shrink-0 items-center justify-between gap-3 px-3 py-3', HEADER_BG)}>
+      <div
+        role="tablist"
+        className="flex gap-1 rounded-full bg-black/15 p-1 ring-1 ring-inset ring-white/20"
+      >
         {TABS.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
@@ -77,7 +74,9 @@ function PanelHeader({
             onClick={() => onChange(key)}
             className={cn(
               'flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold transition-colors',
-              key === tab ? 'bg-white/20 shadow-sm' : 'text-white/80 hover:text-white',
+              key === tab
+                ? 'bg-white text-(--module-btn-bg,var(--color-brand)) shadow-sm'
+                : 'text-white/80 hover:bg-white/10 hover:text-white',
             )}
           >
             <Icon className="h-4 w-4" />
@@ -85,12 +84,16 @@ function PanelHeader({
           </button>
         ))}
       </div>
-      <div className="flex items-center gap-2">
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20">
-          <ActiveIcon className="h-4 w-4" />
-        </span>
-        <span className="text-sm font-semibold">{active.title}</span>
-      </div>
+      {tab === 'chat' && (
+        <button
+          type="button"
+          onClick={() => onExpandedChange(true)}
+          aria-label="Open full page"
+          className={HEADER_BUTTON}
+        >
+          <Maximize2 className="h-4 w-4" />
+        </button>
+      )}
     </div>
   );
 }
@@ -181,7 +184,7 @@ export function FloatingButton() {
             'fixed flex flex-col overflow-hidden',
             isExpanded
               ? cn('z-10', !area && 'inset-0 bg-white')
-              : 'bg-white bottom-20 right-4 z-40 h-176 max-h-[calc(100dvh-6rem)] w-100 max-w-[calc(100vw-2rem)] rounded-xl border border-gray-200 shadow-xl',
+              : 'bg-white bottom-20 right-4 z-40 h-176 max-h-[calc(100dvh-6rem)] w-100 max-w-[calc(100vw-2rem)] rounded-2xl border border-gray-200 shadow-xl',
           )}
         >
           <PanelHeader

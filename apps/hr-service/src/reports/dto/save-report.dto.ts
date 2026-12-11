@@ -16,8 +16,7 @@ import {
   REPORT_TYPES,
   ReportType,
 } from '../report-engine';
-import { ReportBlockDto } from './report-block.dto';
-import { ReportPeriodDto } from './report-period.dto';
+import { ReportBlockDto, ReportPeriodDto } from '@work-phelo/report-engine';
 
 export class SaveReportDto {
   @ApiProperty({ example: 'Leave taken by department' })
