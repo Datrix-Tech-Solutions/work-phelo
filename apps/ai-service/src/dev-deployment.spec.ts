@@ -496,7 +496,10 @@ describe('DEV eligibility-only deployment contract', () => {
       } else {
         expect(run.status).toBe(0);
         expect(run.stderr).toBe('');
-        const result = JSON.parse(run.stdout.slice('dev_ai_attempt_audit='.length));
+        const result = JSON.parse(run.stdout.slice('dev_ai_attempt_audit='.length)) as {
+          messages: unknown[];
+          attempt: Record<string, unknown>;
+        };
         expect(result.messages).toEqual([
           {
             role: 'ASSISTANT',
