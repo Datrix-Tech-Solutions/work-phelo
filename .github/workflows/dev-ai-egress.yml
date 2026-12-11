@@ -9,7 +9,7 @@ on:
       - .github/scripts/dev-ai-egress-control.sh
       - .github/scripts/deploy-dev.sh
       - .github/workflows/dev-ai-database-bootstrap.yml
-      - .github/scripts/dev-ai-check-key-identity.cjs
+      - .github/scripts/dev-ai-check-provider-key.cjs
 
 permissions:
   contents: read
