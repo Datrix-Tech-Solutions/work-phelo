@@ -29,32 +29,62 @@ warn_optional_envs
 ensure_deploy_dirs
 mkdir -p "${DEPLOY_PATH}/apps/ai-service"
 
-# A live rollout uses the existing verified ERP deployment and skips ERP writes.
-ai_live="${AI_DEV_LIVE_PILOT_ENABLED:-false}"
+requested_ai_live="${AI_DEV_LIVE_PILOT_ENABLED:-false}"
 recovery_skip_migrations_and_seeds="${DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS:-false}"
 case "$recovery_skip_migrations_and_seeds" in
   false|true) ;;
   *) die "Invalid DEV recovery flag" ;;
 esac
-case "$ai_live" in
-  false) unset COMPOSE_PROFILES ;;
-  true)
+[[ "$requested_ai_live" == false || "$requested_ai_live" == true ]] || die "Invalid DEV AI live flag"
+full_deploy=false
+[[ -f "$COMPOSE_ENV_FILE" ]] || full_deploy=true
+ai_live=false
+replace_ai="$full_deploy"
+gateway_live=false
+gateway_env="${DEPLOY_PATH}/apps/api-gateway/.env.dev"
+if [[ "$full_deploy" == false ]]; then
+  gateway_live="$(read_env_value "$gateway_env" AI_DEV_LIVE_PILOT_ENABLED || printf false)"
+fi
+
+# An armed rollout is AI-only. Shared services always follow the ordinary path.
+if [[ "$requested_ai_live" == true ]] && service_changed ai-service; then
+  non_ai_change=false
+  for service in auth-service hr-service notification-service subscription-service marketing-service reinsurance-service accounting-service inventory-service nextjs-web; do
+    if service_changed "$service"; then non_ai_change=true; fi
+  done
+  if [[ "$non_ai_change" == false && "$full_deploy" == false ]] &&
+    { [[ "${DEV_AI_EXPLICIT_ROLLOUT:-false}" == true ]] || ! service_changed api-gateway; } &&
+    bash "${DEPLOY_PATH}/.github/scripts/dev-ai-egress-control.sh" require-armed "$BUILD_SHA"; then
     [[ "$recovery_skip_migrations_and_seeds" == true ]] ||
       die "DEV AI live rollout requires ERP migration and seed recovery mode"
-    [[ -f "$COMPOSE_ENV_FILE" ]] || die "DEV AI live rollout requires an existing DEV deployment"
-    bash "${DEPLOY_PATH}/.github/scripts/dev-ai-egress-control.sh" require-armed "$BUILD_SHA" ||
-      die "DEV AI egress has not been armed"
+    ai_live=true
+    replace_ai=true
+    gateway_live=true
     export COMPOSE_PROFILES=ai-live
-    ai_changed_services=()
-    for service in ai-service api-gateway; do
-      if service_changed "$service"; then
-        ai_changed_services+=("\"$service\"")
-      fi
-    done
-    CHANGED_SERVICES="${ai_changed_services[*]}"
-    ;;
-  *) die "Invalid DEV AI live flag" ;;
-esac
+  else
+    log "DEV AI image deferred; preserving existing AI until a guarded rollout"
+  fi
+elif [[ "$full_deploy" == true ]] || { service_changed ai-service && [[ "$gateway_live" == false ]]; }; then
+  replace_ai=true
+fi
+if [[ "${DEV_AI_EXPLICIT_ROLLOUT:-false}" == true && "$ai_live" != true ]]; then
+  die "Explicit DEV AI rollout requires verified egress for the current revision"
+fi
+if [[ "$ai_live" == false ]]; then unset COMPOSE_PROFILES; fi
+
+previous_ai="$(docker_compose ps -aq ai-service 2>/dev/null || true)"
+selected_services=()
+for service in api-gateway auth-service hr-service notification-service subscription-service marketing-service reinsurance-service accounting-service inventory-service nextjs-web; do
+  if service_changed "$service"; then
+    if [[ "$service" == nextjs-web ]]; then selected_services+=(nextjs)
+    else selected_services+=("$service"); fi
+  fi
+done
+if [[ "$replace_ai" == true && "$ai_live" == false ]]; then selected_services+=(ai-service); fi
+if [[ "$replace_ai" == false ]]; then
+  # Keep the previous image ref even if CI built an unarmed candidate.
+  CHANGED_SERVICES="${CHANGED_SERVICES//\"ai-service\"/}"
+fi
 
 API_GATEWAY_IMAGE="$(resolve_image_ref "$COMPOSE_ENV_FILE" "API_GATEWAY_IMAGE" "api-gateway" "api-gateway" "dev")"
 AUTH_SERVICE_IMAGE="$(resolve_image_ref "$COMPOSE_ENV_FILE" "AUTH_SERVICE_IMAGE" "auth-service" "auth-service" "dev")"
@@ -124,8 +154,17 @@ if [[ "$ai_live" == true ]]; then
   )
 fi
 
+if [[ "$ai_live" == false && "$gateway_live" == true ]] && service_changed api-gateway; then
+  for name in AI_REQUEST_SIGNING_KEY AI_REQUEST_SIGNING_KEY_ID AI_ADMISSION_REDIS_URL AI_ADMISSION_KEY_HMAC_SECRET; do
+    value="$(read_env_value "$gateway_env" "$name")" || die "Missing preserved DEV Gateway signing input: $name"
+    ai_gateway_values+=("$name=$value")
+  done
+  unset value
+fi
+
 section "Service Env Files"
-write_env_file "${DEPLOY_PATH}/apps/api-gateway/.env.dev" \
+if [[ "$ai_live" == true || "$full_deploy" == true ]] || service_changed api-gateway; then
+write_env_file "$gateway_env" \
   "PORT=4000" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \
   "NODE_ENV=production" \
@@ -141,13 +180,16 @@ write_env_file "${DEPLOY_PATH}/apps/api-gateway/.env.dev" \
   "ACCOUNTING_SERVICE_URL=http://accounting-service:4008" \
   "INVENTORY_SERVICE_URL=http://inventory-service:4009" \
   "AI_SERVICE_URL=http://ai-service:4011" \
-  "AI_DEV_LIVE_PILOT_ENABLED=${ai_live}" \
-  "AI_REQUEST_SIGNING_ENABLED=${ai_live}" \
-  "AI_RESOURCE_SAFEGUARDS_ENABLED=${ai_live}" \
+  "AI_DEV_LIVE_PILOT_ENABLED=${gateway_live}" \
+  "AI_REQUEST_SIGNING_ENABLED=${gateway_live}" \
+  "AI_RESOURCE_SAFEGUARDS_ENABLED=${gateway_live}" \
   "AI_INTERNAL_DEMO_ENABLED=false" \
   "${ai_gateway_values[@]}"
 
+fi
+
 # Availability is not execution authorization. Inject execution inputs only when opted in.
+if [[ "$replace_ai" == true ]]; then
 write_env_file "${DEPLOY_PATH}/apps/ai-service/.env.dev" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \
   "NODE_ENV=production" \
@@ -170,8 +212,12 @@ write_env_file "${DEPLOY_PATH}/apps/ai-service/.env.dev" \
   "AI_RETENTION_SCHEDULER_ENABLED=${ai_live}" \
   "${ai_service_values[@]}"
 
+fi
+
 write_erp_env_file() {
-  if [[ "$ai_live" == false ]]; then
+  local service_path="${1%/.env.dev}"
+  if [[ "$ai_live" == false ]] &&
+    { [[ "$full_deploy" == true ]] || service_changed "${service_path##*/}"; }; then
     write_env_file "$@"
   fi
 }
@@ -345,7 +391,7 @@ echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
 log "✓ Authenticated with GHCR"
 
 section "Pull Images"
-if [[ "$ai_live" == false ]]; then
+if [[ "$full_deploy" == true ]]; then
   docker_compose pull redis rabbitmq
 fi
 ensure_image_available "$API_GATEWAY_IMAGE" "api-gateway" "api-gateway"
@@ -370,6 +416,7 @@ preflight_runtime_env "$MARKETING_SERVICE_IMAGE" "${DEPLOY_PATH}/apps/marketing-
 preflight_runtime_env "$REINSURANCE_SERVICE_IMAGE" "${DEPLOY_PATH}/apps/reinsurance-service/.env.dev" "dist/config/runtime-env.js" "reinsurance-service"
 preflight_runtime_env "$ACCOUNTING_SERVICE_IMAGE" "${DEPLOY_PATH}/apps/accounting-service/.env.dev" "dist/config/runtime-env.js" "accounting-service"
 preflight_runtime_env "$INVENTORY_SERVICE_IMAGE" "${DEPLOY_PATH}/apps/inventory-service/.env.dev" "dist/config/runtime-env.js" "inventory-service"
+if [[ "$ai_live" == true || "$full_deploy" == true ]] || service_changed api-gateway; then
 # Validate both ends and the key ID before either service is replaced.
 docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/api-gateway/.env.dev" \
   "$API_GATEWAY_IMAGE" node -e '
@@ -385,6 +432,8 @@ docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/api-gateway/.env.
       console.error("DEV Gateway AI preflight failed: " + check);
       process.exit(1);
     }' || die "DEV Gateway AI runtime preflight failed"
+fi
+if [[ "$replace_ai" == true ]]; then
 docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/ai-service/.env.dev" \
   -e "EXPECTED_AI_SIGNING_KEY_ID=${AI_REQUEST_SIGNING_KEY_ID:-}" "$AI_SERVICE_IMAGE" node -e '
     let check = "runtime modules";
@@ -420,10 +469,11 @@ docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/ai-service/.env.d
       console.error("DEV AI preflight failed: " + check + (field ? " (" + field + ")" : ""));
       process.exit(1);
     }' || die "DEV AI service runtime preflight failed"
+fi
 log "✓ Runtime env validation passed"
 
 section "Infrastructure Services"
-if [[ "$ai_live" == false ]]; then
+if [[ "$full_deploy" == true ]]; then
   docker_compose up -d --no-build redis rabbitmq
 fi
 wait_for_container_health redis
@@ -501,11 +551,19 @@ if [[ "$ai_live" == true ]]; then
   wait_for_container_health ai-service
   docker_compose up -d --no-deps --no-build api-gateway ||
     die "DEV AI Gateway rollout failed"
-else
+elif [[ "$full_deploy" == true ]]; then
   if ! docker_compose up -d --remove-orphans --no-build; then
     print_compose_failure_diagnostics
     die "Docker Compose rollout failed"
   fi
+elif (( ${#selected_services[@]} > 0 )); then
+  log "Deploying selected DEV services: ${selected_services[*]}"
+  docker_compose up -d --no-deps --no-build "${selected_services[@]}"
+fi
+if [[ "$replace_ai" == false ]]; then
+  [[ "$(docker_compose ps -aq ai-service)" == "$previous_ai" ]] ||
+    die "Ordinary DEV rollout changed the AI container"
+  log "DEV AI container preserved without egress arming"
 fi
 log "✓ Compose rollout finished"
 
@@ -520,7 +578,7 @@ wait_for_container_health marketing-service
 wait_for_container_health reinsurance-service
 wait_for_container_health accounting-service
 wait_for_container_health inventory-service
-wait_for_container_health ai-service
+if [[ "$replace_ai" == true ]]; then wait_for_container_health ai-service; fi
 wait_for_container_health api-gateway
 wait_for_container_health nextjs
 
@@ -559,8 +617,10 @@ wait_for_http_ok "dev marketing-service" "http://127.0.0.1:4006/api/health"
 wait_for_http_ok "dev reinsurance-service" "http://127.0.0.1:4007/api/health"
 wait_for_http_ok "dev accounting-service" "http://127.0.0.1:4008/api/health"
 wait_for_http_ok "dev inventory-service" "http://127.0.0.1:4009/api/health"
+if [[ "$replace_ai" == true ]]; then
 # AI is not host-published. Inspect internal probes from its own container.
 docker_compose_exec ai-service node -e 'Promise.all(["health","ready"].map(async p=>{const r=await fetch("http://127.0.0.1:4011/api/"+p,{signal:AbortSignal.timeout(2000)});const b=await r.json();if(!r.ok||b.service!=="ai-service"||(p==="ready"&&b.inferenceAvailable!==false))throw Error("AI probe failed");})).catch(()=>process.exit(1));'
+fi
 wait_for_http_ok "dev api-gateway" "http://127.0.0.1:4010/health"
 wait_for_http_ok "dev reinsurance via gateway" "http://127.0.0.1:4010/api/v1/operations/reinsurance/health"
 wait_for_http_ok "dev accounting via gateway" "http://127.0.0.1:4010/api/v1/accounting/health"
