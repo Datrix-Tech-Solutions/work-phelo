@@ -5,6 +5,7 @@ import { Request, Response } from 'express';
 import * as jwt from 'jsonwebtoken';
 import {
   AiRequestIntegrityError,
+  DEV_LIVE_APPEND_TIMEOUT_MS,
   AiRequestIntegritySigner,
   buildAiForwardingDescriptor,
   openSignedAiRequest,
@@ -17,7 +18,6 @@ import { aiConversationBody } from './ai-conversation-body';
 import { AiAdmissionError } from './ai-rate-admission';
 
 export const AI_CONVERSATION_TIMEOUT_MS = 5000;
-const liveAppendTimeoutMs = 10000;
 const timingLogger = new ConsoleLogger('AiLiveGateway');
 const codes: Record<number, string> = {
   400: 'INVALID_REQUEST',
@@ -245,7 +245,7 @@ export async function forwardAiConversation(
     if (liveAppend) {
       // Auth and admission retain their existing deadline. The signed window still
       // starts at receipt, so time spent on either check reduces the AI budget.
-      deadlineAtMs = startedAt + liveAppendTimeoutMs;
+      deadlineAtMs = startedAt + DEV_LIVE_APPEND_TIMEOUT_MS;
       observe('gateway_admitted', {
         remainingMs: Math.max(0, deadlineAtMs - Date.now()),
       });

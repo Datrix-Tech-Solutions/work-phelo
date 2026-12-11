@@ -64,7 +64,7 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
     !positive(value.revision) ||
     value.revision > 2_147_483_647 ||
     !positive(value.budgetMicros) ||
-    value.budgetMicros > 10_000 ||
+    value.budgetMicros > (persistent ? 100_000 : 10_000) ||
     !Array.isArray(value.principals) ||
     value.principals.length < 1 ||
     value.principals.length > 10 ||

@@ -207,6 +207,13 @@ describe('standalone DEV live pilot deployment contract', () => {
     }).AI_DEV_LIVE_PILOT_POLICY;
     expect(isDevPilotPrincipal(parsed, tenantId, userId, now + 365 * 86_400_000)).toBe(true);
     expect(isDevPilotPrincipal(parsed, tenantId, 'another-user')).toBe(false);
+    const parseBudget = (budgetMicros: number) =>
+      parseRuntimeEnv({
+        ...ai,
+        AI_DEV_LIVE_PILOT_POLICY: JSON.stringify({ ...durable, budgetMicros }),
+      }).AI_DEV_LIVE_PILOT_POLICY?.budgetMicros;
+    expect(parseBudget(100_000)).toBe(100_000);
+    expect(() => parseBudget(100_001)).toThrow('AI_DEV_LIVE_PILOT_POLICY');
     expect(
       isDevPilotPrincipal(
         parseRuntimeEnv(ai).AI_DEV_LIVE_PILOT_POLICY,

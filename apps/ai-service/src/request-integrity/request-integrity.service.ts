@@ -126,12 +126,18 @@ export class RequestIntegrityService {
         algorithms: ['HS256'],
         issuer: 'workphelo-gateway',
         audience: 'workphelo-ai-request',
-        maxAge: '10s',
+        maxAge: '25s',
         clockTolerance: 0,
       });
       if (!object(verified)) throw new Error();
       proof = verified;
       const now = Date.now();
+      const extended =
+        proof.v === 2 &&
+        proof.livePilotIntent === true &&
+        received.method === 'POST' &&
+        /^\/api\/conversations\/[a-f0-9-]{36}\/messages$/.test(received.target);
+      const maxProofSeconds = extended ? 25 : 10;
       if (
         !(
           (proof.v === 1 && !Object.hasOwn(proof, 'livePilotIntent')) ||
@@ -147,12 +153,12 @@ export class RequestIntegrityService {
         typeof proof.exp !== 'number' ||
         !Number.isSafeInteger(proof.exp) ||
         proof.exp <= proof.iat ||
-        proof.exp - proof.iat > 10 ||
+        proof.exp - proof.iat > maxProofSeconds ||
         proof.exp * 1000 <= now ||
         typeof proof.deadlineAtMs !== 'number' ||
         !Number.isSafeInteger(proof.deadlineAtMs) ||
         proof.deadlineAtMs <= now ||
-        proof.deadlineAtMs > proof.iat * 1000 + 11000 ||
+        proof.deadlineAtMs > proof.iat * 1000 + (extended ? 25_000 : 11_000) ||
         typeof proof.jti !== 'string' ||
         !/^[A-Za-z0-9_-]{43}$/.test(proof.jti) ||
         Buffer.from(proof.jti, 'base64url').toString('base64url') !== proof.jti ||

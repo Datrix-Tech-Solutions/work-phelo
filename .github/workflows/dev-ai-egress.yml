@@ -9,6 +9,7 @@ on:
       - .github/scripts/dev-ai-egress-control.sh
       - .github/scripts/dev-ai-bootstrap-inventory.sh
       - .github/scripts/deploy-dev.sh
+      - apps/api-gateway/src/proxy/ai-request-integrity.ts
       - .github/workflows/dev-ai-database-bootstrap.yml
       - .github/scripts/dev-ai-check-provider-key.cjs
 
@@ -47,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$ACTION" in
-            rehearse|arm) [[ "$LIVE" == false ]] ;;
+            rehearse|arm) [[ "$LIVE" == false || "$LIVE" == true ]] ;;
             stop) ;;
             *) exit 1 ;;
           esac

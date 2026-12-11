@@ -224,6 +224,16 @@ const signedDescriptors = new WeakMap<
   { snapshot: Readonly<Snapshot>; proof: string; proofExpiresAtMs: number }
 >();
 
+export const DEV_LIVE_APPEND_TIMEOUT_MS = 24_000;
+
+function liveAppendWindow(
+  live: boolean,
+  method: string,
+  path: string,
+): boolean {
+  return live && method === 'POST' && path.endsWith('/messages');
+}
+
 export interface AiForwardingInput {
   // Trusted Gateway configuration only, never populated from browser headers/body.
   demoIntent?: boolean;
@@ -400,7 +410,15 @@ export function buildAiForwardingDescriptor(
         !/^[a-f0-9-]{36}$/.test(input.requestId)) ||
       !Number.isSafeInteger(input.deadlineAtMs) ||
       input.deadlineAtMs <= Date.now() ||
-      input.deadlineAtMs > Date.now() + 10000
+      input.deadlineAtMs >
+        Date.now() +
+          (liveAppendWindow(
+            input.livePilotIntent === true,
+            input.method,
+            suffix,
+          )
+            ? DEV_LIVE_APPEND_TIMEOUT_MS
+            : 10_000)
     )
       throw new AiRequestIntegrityError();
     const snapshot: Snapshot = {
@@ -473,10 +491,19 @@ export class AiRequestIntegritySigner {
     )
       throw new AiRequestIntegrityError(503);
     const now = Math.floor(Date.now() / 1000);
-    const exp = Math.min(now + 10, Math.ceil(snapshot.deadlineAtMs / 1000));
+    const extended = liveAppendWindow(
+      snapshot.livePilotIntent,
+      snapshot.method,
+      snapshot.path,
+    );
+    const maxWindow = extended ? DEV_LIVE_APPEND_TIMEOUT_MS : 10_000;
+    const exp = Math.min(
+      now + maxWindow / 1000 + (extended ? 1 : 0),
+      Math.ceil(snapshot.deadlineAtMs / 1000),
+    );
     if (
       snapshot.deadlineAtMs <= Date.now() ||
-      snapshot.deadlineAtMs > Date.now() + 10000 ||
+      snapshot.deadlineAtMs > Date.now() + maxWindow ||
       exp <= now
     )
       throw new AiRequestIntegrityError();

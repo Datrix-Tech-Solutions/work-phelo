@@ -48,7 +48,12 @@ export class RequestNonceStore implements OnModuleInit {
     )
       throw new UnauthorizedException();
     const validUntil = new Date(Math.min(proofExpiryMs, deadlineAtMs));
-    const retainUntil = new Date(Math.max(proofExpiryMs, deadlineAtMs) + 60000);
+    // Keep replays blocked beyond proof validity while respecting the existing
+    // 75-second database constraint. The signed issue time bounds retention
+    // for longer DEV append proofs without requiring a schema change.
+    const retainUntil = new Date(
+      Math.min(Math.max(proofExpiryMs, deadlineAtMs) + 60_000, issuedAtMs + 74_000),
+    );
     let consumed: boolean;
     try {
       consumed = await this.database.transaction(async (tx) => {

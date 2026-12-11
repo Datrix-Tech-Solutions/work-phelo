@@ -13,15 +13,18 @@ import {
   OPENAI_RESPONSES_ENDPOINT,
   OPENAI_RESPONSES_MODEL,
 } from './openai-responses.adapter';
-import { createDevLiveOutboundCoordinator, ExecutionPolicy } from './outbound-execution';
+import {
+  createDevLiveOutboundCoordinator,
+  DEV_LIVE_OUTBOUND_CAP_MS,
+  ExecutionPolicy,
+} from './outbound-execution';
 
 export const DEV_LIVE_HTTP = Symbol('DEV_LIVE_HTTP');
 const outputTokens = DEV_LIVE_MAX_OUTPUT_TOKENS;
 const inputTokens = 2048;
 const maxRequestBytes = 2048;
 const maxResponseBytes = 16_384;
-const timeoutMs = 7000;
-const persistenceWindowMs = 2000;
+const persistenceWindowMs = 4000;
 const timingLogger = new ConsoleLogger('AiLiveInference');
 
 // One direct HTTPS request on a new TLS connection, with no redirect handler or retry.
@@ -210,7 +213,7 @@ export class DevLivePilotService implements BeforeApplicationShutdown {
       model: OPENAI_RESPONSES_MODEL,
       pricingRevision: 'dev-luna-std-conservative-v1',
       currency: 'USD',
-      timeoutMs,
+      timeoutMs: DEV_LIVE_OUTBOUND_CAP_MS,
       maxInputBytes: maxRequestBytes,
       maxResponseBytes,
       maxInputTokens: inputTokens,

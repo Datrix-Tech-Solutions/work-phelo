@@ -1642,7 +1642,7 @@ describe('DEV live provider deadline inside the authenticated execution window',
         ownerUserId: 'fixture-user',
         operationId: randomUUID(),
         question,
-        deadlineAtMs: started + (limiter === 'signed deadline' ? 2000 + limitMs : 10000),
+        deadlineAtMs: started + (limiter === 'signed deadline' ? 4000 + limitMs : 24000),
         recheck: () => undefined,
         reserve,
         atSubmission: (_revision, start) => {
@@ -1837,7 +1837,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           deadlineAtMs: number;
         };
         expect(proof).toMatchObject({ v: 2, livePilotIntent: true });
-        expectSignedWindow(proof.deadlineAtMs, h.state, 10000);
+        expectSignedWindow(proof.deadlineAtMs, h.state, 24000);
         const persisted = await db.aiConversationMessage.findMany({ where: { conversationId } });
         expect(persisted).toHaveLength(2);
         expect(JSON.stringify(persisted)).not.toContain(providerAnswer);
@@ -1916,7 +1916,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         ]);
         expect(verifiedCalls).toHaveLength(1);
 
-        providerDelayMs = 6200;
+        providerDelayMs = 10500;
         h.state.authDelay = 250;
         await call(
           h,
@@ -1953,7 +1953,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         expect(timing.join('\n')).not.toContain('synthetic-fixture-only');
         expect(timing.join('\n')).not.toContain(providerAnswer);
 
-        providerDelayMs = 7600;
+        providerDelayMs = 15500;
         const uncertainKey = randomUUID();
         const uncertain = () =>
           call(h!, 'POST', target + '/messages', { content: input.question }, uncertainKey, token);
@@ -1992,6 +1992,6 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         await h?.dispose();
         await db.$disconnect();
       }
-    }, 35_000);
+    }, 55_000);
   },
 );
