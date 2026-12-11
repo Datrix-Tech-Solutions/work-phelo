@@ -433,6 +433,127 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(exporter).toContain('rsa');
   });
 
+  it('runs the incident audit read-only and emits only projected metadata', () => {
+    const workflow = readFileSync(join(root, '.github/workflows/dev-ai-bootstrap.yml'), 'utf8');
+    const script = readFileSync(join(root, '.github/scripts/dev-ai-attempt-audit.sh'), 'utf8');
+    expect(workflow).toContain("vars.DEV_AI_INVENTORY_MODE == 'attempt-audit'");
+    expect(workflow).toContain('if [[ "$ATTEMPT_AUDIT" == true ]]; then');
+    expect(script).not.toContain('api.openai.com');
+    const body = script.split("<<'AUDIT'\n")[1].split('\nAUDIT')[0];
+    const fixture = `
+      const originalRequire = require;
+      const assert = originalRequire('node:assert/strict');
+      const forbidden = 'PRIVATE_PAYLOAD_CANARY';
+      const stamp = new Date('2026-12-11T11:00:00Z');
+      const tx = {
+        readOnly: false,
+        async $executeRaw(strings) {
+          assert.equal(strings.join(''), 'SET TRANSACTION READ ONLY');
+          this.readOnly = true;
+        },
+        async $queryRaw(strings) {
+          assert.equal(this.readOnly, true);
+          const sql = strings.join('?');
+          assert.doesNotMatch(sql, /SELECT\\s+\\*/i);
+          if (process.env.FAIL_PROBE === 'yes') throw new Error(forbidden);
+          if (sql.includes('current_user')) return [{restricted:true, readOnly:true}];
+          if (sql.includes('AiConversationMessage')) return [{
+            role:'ASSISTANT', status:'STORED', sequence:2, createdAt:stamp,
+            encryptedPayloadPresent:true, ciphertext:forbidden, content:forbidden, keyId:forbidden,
+          }];
+          assert.match(sql, /AiDevPilotAttempt/);
+          return [{
+            policyRevision:1, claimedAt:stamp, inFlightUntil:stamp, costMicros:2176,
+            completedAtPresent:true, providerRequestIdPresent:true, providerResponseIdPresent:true,
+            inputTokensPresent:true, outputTokensPresent:true, operationId:forbidden,
+            providerRequestId:forbidden, providerResponseId:forbidden,
+          }];
+        }
+      };
+      require = (name) => {
+        assert.equal(name, './prisma/generated/client');
+        return {PrismaClient: class {
+          $transaction(callback) { return callback(tx); }
+          async $disconnect() {}
+        }};
+      };
+    `;
+    for (const fail of ['no', 'yes']) {
+      const run = spawnSync(process.execPath, ['-e', fixture + body], {
+        encoding: 'utf8',
+        env: {
+          DEPLOY_ENV: 'dev',
+          DATABASE_URL:
+            'postgresql://pilot_app.abcdefghijklmnopqrst:PRIVATE_CREDENTIAL@fixture.pooler.supabase.com/db?schema=ai',
+          FAIL_PROBE: fail,
+        },
+      });
+      expect(run.stdout + run.stderr).not.toMatch(/PRIVATE_|operationId|ciphertext|keyId/i);
+      if (fail === 'yes') {
+        expect(run.status).toBe(1);
+        expect(run.stdout).toBe('');
+        expect(run.stderr.trim()).toBe('DEV AI attempt audit unavailable.');
+      } else {
+        expect(run.status).toBe(0);
+        expect(run.stderr).toBe('');
+        const result = JSON.parse(run.stdout.slice('dev_ai_attempt_audit='.length));
+        expect(result.messages).toEqual([
+          {
+            role: 'ASSISTANT',
+            status: 'STORED',
+            sequence: 2,
+            createdAt: '2026-12-11T11:00:00.000Z',
+            encryptedPayloadPresent: true,
+          },
+        ]);
+        expect(Object.keys(result.attempt)).toEqual([
+          'policyRevision',
+          'claimedAt',
+          'inFlightUntil',
+          'costMicros',
+          'completedAtPresent',
+          'providerRequestIdPresent',
+          'providerResponseIdPresent',
+          'inputTokensPresent',
+          'outputTokensPresent',
+        ]);
+      }
+    }
+  });
+
+  it('filters incident logs to allowlisted stages and detail timing fields', () => {
+    const script = readFileSync(join(root, '.github/scripts/dev-ai-attempt-audit.sh'), 'utf8');
+    const filter = script.split("node -e '\n")[1].split("\n  '")[0];
+    const fixture = [
+      {
+        stage: 'provider_headers_received',
+        traceId: '72289c75-959c-43ea-992a-d5aa52bb250a',
+        elapsedMs: 320,
+        status: 200,
+        content: 'PRIVATE_MESSAGE',
+        providerRequestId: 'PRIVATE_RECEIPT',
+      },
+      {
+        route: '/api/conversations/:conversationId',
+        method: 'GET',
+        status: 504,
+        durationMs: 4700,
+        requestId: 'PRIVATE_ID',
+      },
+      { stage: 'PRIVATE_STAGE', elapsedMs: 500, message: 'PRIVATE_DRIVER_ERROR' },
+    ];
+    const run = spawnSync(process.execPath, ['-e', filter], {
+      encoding: 'utf8',
+      input: fixture.map((line) => '2026-12-11T11:00:00Z ' + JSON.stringify(line)).join('\n'),
+    });
+    expect(run.status).toBe(0);
+    expect(run.stderr).toBe('');
+    expect(run.stdout.trim().split('\n')).toEqual([
+      'dev_ai_attempt_stage={"at":"2026-12-11T11:00:00.000Z","stage":"provider_headers_received","elapsedMs":320,"status":200}',
+      'dev_ai_detail_timing={"at":"2026-12-11T11:00:00.000Z","status":504,"durationMs":4700}',
+    ]);
+  });
+
   it('gates hosted DEV AI startup on its namespace firewall and keeps stop independent of deploy', () => {
     const workflow = readFileSync(join(root, '.github/workflows/dev-ai-egress.yml'), 'utf8');
     const guard = readFileSync(join(root, '.github/scripts/dev-ai-egress-control.sh'), 'utf8');
