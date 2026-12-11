@@ -5,7 +5,7 @@ import { readFileSync } from 'fs';
 import fs from 'node:fs/promises';
 import { checkDevEgress } from './config/dev-egress-gate';
 import { createHash } from 'crypto';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import { createServer, Server } from 'http';
 import { join } from 'path';
 import cookieParser from 'cookie-parser';
@@ -526,6 +526,37 @@ describe('DEV eligibility-only deployment contract', () => {
       'apply',
       'DEV AI namespace firewall was not applied',
     ]);
+  });
+
+  it('classifies rejected live deployment preflights without logging input values', () => {
+    const preflight = script
+      .split('node -e \'\n    let check = "runtime modules";')[2]
+      .split("\n    }' || die")[0];
+    const program = `
+      class RuntimeConfigurationError extends Error {}
+      function run(require) {
+        let check = "runtime modules";${preflight}
+      }
+      }
+      run(() => ({
+        RuntimeConfigurationError,
+        parseRuntimeEnv() {
+          throw new RuntimeConfigurationError(process.argv[1]);
+        },
+      }));
+    `;
+    const fail = (message: string) => {
+      const result = spawnSync(process.execPath, ['-e', program, message], {
+        encoding: 'utf8',
+        env: { AI_DEV_OPENAI_API_KEY: 'sensitive-fixture-value' },
+      });
+      expect(result.status).toBe(1);
+      return result.stderr.trim();
+    };
+    expect(fail('Invalid or missing AI runtime configuration: AI_REQUEST_VERIFICATION_KEYS')).toBe(
+      'DEV AI preflight failed: runtime configuration (AI_REQUEST_VERIFICATION_KEYS)',
+    );
+    expect(fail('sensitive-fixture-value')).toBe('DEV AI preflight failed: runtime configuration');
   });
 
   it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
