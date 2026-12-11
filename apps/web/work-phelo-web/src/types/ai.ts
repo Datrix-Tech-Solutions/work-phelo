@@ -3,7 +3,10 @@
 export interface AiEligibility {
   eligible: boolean;
   inferenceAvailable: boolean;
-  livePilot?: { questions: string[] };
+  livePilot?: {
+    questions: string[];
+    topics?: { id: string; label: string; question: string; followUps: string[] }[];
+  };
   /** Only present when the back-end has the scripted demo switched on. */
   demo?: {
     configured: boolean;

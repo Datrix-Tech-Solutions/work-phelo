@@ -103,9 +103,26 @@ const schemas: Record<string, SchemaObject> = {
     {
       eligible: { type: 'boolean', enum: [true] },
       inferenceAvailable: { type: 'boolean' },
-      livePilot: object({
-        questions: { type: 'array', maxItems: 4, items: { type: 'string' } },
-      }),
+      livePilot: object(
+        {
+          questions: { type: 'array', maxItems: 4, items: { type: 'string' } },
+          topics: {
+            type: 'array',
+            maxItems: 3,
+            items: object({
+              id: { type: 'string' },
+              label: { type: 'string' },
+              question: { type: 'string' },
+              followUps: {
+                type: 'array',
+                maxItems: 4,
+                items: { type: 'string' },
+              },
+            }),
+          },
+        },
+        ['questions'],
+      ),
       demo: ref('AiDemoConfiguration'),
     },
     ['eligible', 'inferenceAvailable'],

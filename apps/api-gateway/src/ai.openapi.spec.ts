@@ -368,7 +368,15 @@ describe('Generated Gateway AI OpenAPI contract', () => {
       type: 'boolean',
     });
     expect(schema('AiEligibility').properties!.livePilot).toMatchObject({
-      properties: { questions: { type: 'array', maxItems: 4 } },
+      required: ['questions'],
+      properties: {
+        questions: { type: 'array', maxItems: 4 },
+        topics: {
+          type: 'array',
+          maxItems: 3,
+          items: { properties: { followUps: { type: 'array', maxItems: 4 } } },
+        },
+      },
     });
     expect(schema('AiEligibility').properties!.demo).toEqual({
       $ref: '#/components/schemas/AiDemoConfiguration',
