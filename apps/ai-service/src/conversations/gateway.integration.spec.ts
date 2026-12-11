@@ -1776,6 +1776,14 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         ) as { deadlineAtMs: number };
         expectSignedWindow(creationProof.deadlineAtMs, h.state, 5000);
         const conversationId = (created.body as { id: string }).id;
+        const listed = await call(h, 'GET', external, undefined, undefined, token).expect(200);
+        expect(listed.body).toMatchObject({ items: [{ id: conversationId }], nextCursor: null });
+        const listProof = jwt.decode(
+          String(h.captured.at(-1)?.headers['x-ai-request-integrity']),
+        ) as { v: number; livePilotIntent: boolean; deadlineAtMs: number };
+        expect(listProof).toMatchObject({ v: 2, livePilotIntent: true });
+        expectSignedWindow(listProof.deadlineAtMs, h.state, 5000);
+        expect(verifiedCalls).toHaveLength(0);
         const target = external + '/' + conversationId;
         await call(
           h,

@@ -50,9 +50,13 @@ const configured = (name) => Boolean(process.env[name]?.trim());
 const aiTarget = () => {
   try {
     const target = new URL(process.env.DATABASE_URL);
+    const login = decodeURIComponent(target.username);
+    const runtimeLogin = target.hostname.endsWith('.pooler.supabase.com')
+      ? (target.port || '5432') === '5432' && /^pilot_app\.[a-z0-9]{20}$/.test(login)
+      : login === 'pilot_app';
     return ['postgres:', 'postgresql:'].includes(target.protocol) &&
       target.pathname.length > 1 &&
-      target.username === 'pilot_app' &&
+      runtimeLogin &&
       target.searchParams.get('schema') === 'ai';
   } catch {
     return false;
@@ -75,6 +79,7 @@ async function inventory() {
     const { PrismaClient } = require('./prisma/generated/client');
     const db = new PrismaClient({ log: [], errorFormat: 'minimal' });
     try {
+      const started = performance.now();
       await db.$transaction(async (tx) => {
         await tx.$executeRaw`SET TRANSACTION READ ONLY`;
         const [identity] = await tx.$queryRaw`SELECT current_database() AS db, current_user AS role`;
@@ -88,7 +93,11 @@ async function inventory() {
         report('hosted_attempt_count', ledger.count.toString());
         report('hosted_held_micros', ledger.held.toString());
         report('highest_policy_revision', ledger.revision);
-      });
+        const warmStarted = performance.now();
+        for (let i = 0; i < 5; i++) await tx.$queryRaw`SELECT 1 AS probe`;
+        report('ai_database_five_warm_queries_ms', Math.round(performance.now() - warmStarted));
+      }, { maxWait: 1000, timeout: 6000 });
+      report('ai_database_read_only_probe_ms', Math.round(performance.now() - started));
     } catch {
       report('ai_runtime_database', 'configured-but-verification-failed');
     } finally {
@@ -213,3 +222,26 @@ inspect().catch(() => {
   process.exitCode = 1;
 }).finally(() => clearTimeout(timeout));
 NODE
+
+# Only report aggregate timings for the exact non-provider conversation routes.
+docker logs --since 45m --tail 500 "$ai" 2>&1 | docker exec -i "$ai" node -e '
+  const readline = require("node:readline");
+  const samples = {};
+  (async () => {
+    for await (const line of readline.createInterface({ input: process.stdin })) {
+      const start = line.indexOf("{");
+      if (start < 0) continue;
+      try {
+        const item = JSON.parse(line.slice(start));
+        if (item.route !== "/api/conversations" || !["GET", "POST"].includes(item.method) ||
+            ![200,201,401,403,429,499,503,504].includes(item.status) ||
+            !Number.isSafeInteger(item.durationMs) || item.durationMs < 0) continue;
+        const key = item.method + "_" + item.status;
+        const sample = samples[key] ??= { count: 0, maxMs: 0 };
+        sample.count++;
+        sample.maxMs = Math.max(sample.maxMs, item.durationMs);
+      } catch {}
+    }
+    console.log("ai_conversation_route_timings=" + JSON.stringify(samples));
+  })().catch(() => { process.exitCode = 1; });
+'
