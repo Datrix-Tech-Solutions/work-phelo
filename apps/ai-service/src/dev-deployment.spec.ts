@@ -449,6 +449,30 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(guard).toContain('docker stop --time 0');
   });
 
+  it.each([
+    ['', 'set database_v4 { type ipv4_addr;  }'],
+    [
+      '192.0.2.10,192.0.2.11',
+      'set database_v4 { type ipv4_addr; elements = { 192.0.2.10,192.0.2.11 }; }',
+    ],
+  ])('renders the DEV firewall with PostgreSQL addresses %j', (database, expected) => {
+    const guard = join(root, '.github/scripts/dev-ai-egress-control.sh');
+    const rules = execFileSync('bash', [guard, 'render-rules', '198.51.100.10', database], {
+      encoding: 'utf8',
+    });
+    expect(rules).toContain(expected);
+    expect(rules).not.toContain('\\');
+    expect(rules).toContain('set provider_v4 { type ipv4_addr; elements = { 198.51.100.10 }; }');
+    expect(rules).toContain('policy drop;');
+    expect(rules.match(/^ +.* accept$/gm)?.map((line) => line.trim())).toEqual([
+      'oifname "lo" accept',
+      'ct direction reply accept',
+      'ip daddr @database_v4 tcp dport 5432 accept',
+      'ip daddr @provider_v4 tcp dport 443 accept',
+    ]);
+    expect(rules).toContain('meta l4proto tcp reject with tcp reset');
+  });
+
   it('uses only the current namespace marker and fails closed after stop or recreation', async () => {
     const env = jest.replaceProperty(process, 'env', {
       DEPLOY_ENV: 'dev',
