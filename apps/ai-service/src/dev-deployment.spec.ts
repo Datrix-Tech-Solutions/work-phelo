@@ -191,7 +191,10 @@ describe('standalone DEV live pilot deployment contract', () => {
       'AI_DEV_LIVE_PILOT_POLICY',
     );
     expect(() => parseRuntimeEnv({ ...ai, AI_DEV_OPENAI_API_KEY: '' })).toThrow(
-      'AI_DEV_LIVE_PILOT_ENABLED',
+      'AI_DEV_LIVE_PILOT_ENABLED/AI_DEV_OPENAI_API_KEY',
+    );
+    expect(() => parseRuntimeEnv({ ...ai, AI_DEV_OPENAI_PROJECT: 'fixture-project' })).toThrow(
+      'AI_DEV_LIVE_PILOT_ENABLED/AI_DEV_OPENAI_PROJECT',
     );
     expect(() => parseRuntimeEnv({ ...ai, DEPLOY_ENV: 'prod' })).toThrow(
       'AI_DEV_LIVE_PILOT_ENABLED',
@@ -360,9 +363,12 @@ describe('DEV eligibility-only deployment contract', () => {
   });
 
   it('privately matches a staged key only against a valid operator reference', () => {
-    const { compareKey } = loadGateway(
+    const { compareKey, hasRuntimeKeyShape } = loadGateway(
       join(root, '.github/scripts/dev-ai-check-key-identity.cjs'),
-    ) as { compareKey: (key?: string, reference?: string) => string };
+    ) as {
+      compareKey: (key?: string, reference?: string) => string;
+      hasRuntimeKeyShape: (key?: string) => boolean;
+    };
     const synthetic = 'credential-fixture-only';
     const reference = createHash('sha256').update(synthetic).digest('hex');
     expect(compareKey(synthetic, reference)).toBe('match');
@@ -371,6 +377,9 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(compareKey(undefined, reference)).toBe('invalid-input');
     expect(compareKey(synthetic, 'invalid')).toBe('invalid-input');
     expect(compareKey(synthetic + '\n', reference)).toBe('invalid-input');
+    expect(hasRuntimeKeyShape(synthetic)).toBe(true);
+    expect(hasRuntimeKeyShape('Bearer ' + synthetic)).toBe(false);
+    expect(hasRuntimeKeyShape('x'.repeat(513))).toBe(false);
   });
 
   it('retires only the AI migrator after verifying migrations and the runtime ledger', () => {

@@ -212,20 +212,20 @@ export function parseRuntimeEnv(env: Record<string, unknown>): AiRuntimeConfig {
   )
     throw new RuntimeConfigurationError('AI_INTERNAL_DEMO_ENABLED/AI_RUNTIME_SCOPE');
   const livePilot = booleanValue(env, 'AI_DEV_LIVE_PILOT_ENABLED');
-  if (
-    livePilot &&
-    (env.DEPLOY_ENV !== 'dev' ||
-      demoEnabled ||
-      enabled ||
-      mockEnabled ||
-      !conversationHttpEnabled ||
-      !cleanupEnabled ||
-      !schedulerEnabled ||
-      env.AI_DEV_OPENAI_PROJECT !== DEV_LIVE_PROJECT ||
+  if (livePilot) {
+    const invalid = (field: string) =>
+      new RuntimeConfigurationError(`AI_DEV_LIVE_PILOT_ENABLED/${field}`);
+    if (env.DEPLOY_ENV !== 'dev') throw invalid('DEPLOY_ENV');
+    if (demoEnabled || enabled || mockEnabled) throw invalid('EXECUTION_FLAGS');
+    if (!conversationHttpEnabled) throw invalid('AI_CONVERSATION_HTTP_ENABLED');
+    if (!cleanupEnabled) throw invalid('AI_RETENTION_CLEANUP_ENABLED');
+    if (!schedulerEnabled) throw invalid('AI_RETENTION_SCHEDULER_ENABLED');
+    if (env.AI_DEV_OPENAI_PROJECT !== DEV_LIVE_PROJECT) throw invalid('AI_DEV_OPENAI_PROJECT');
+    if (
       typeof env.AI_DEV_OPENAI_API_KEY !== 'string' ||
-      !/^[!-~]{1,512}$/.test(env.AI_DEV_OPENAI_API_KEY))
-  ) {
-    throw new RuntimeConfigurationError('AI_DEV_LIVE_PILOT_ENABLED/configuration');
+      !/^[!-~]{1,512}$/.test(env.AI_DEV_OPENAI_API_KEY)
+    )
+      throw invalid('AI_DEV_OPENAI_API_KEY');
   }
   const pilotPolicy = livePilot ? parseDevLivePolicy(env.AI_DEV_LIVE_PILOT_POLICY) : undefined;
   const safeguards = booleanValue(env, 'AI_RESOURCE_SAFEGUARDS_ENABLED');
