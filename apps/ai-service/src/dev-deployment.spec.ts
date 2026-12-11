@@ -341,7 +341,11 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(workflow).toContain('secrets.DEV_AI_MIGRATION_DATABASE_URL');
     expect(workflow).toContain('secrets.DEV_AI_DATABASE_URL');
     expect(workflow).toContain('StrictHostKeyChecking=yes');
-    expect(workflow).not.toContain('AI_DEV_OPENAI_API_KEY');
+    const hostWorkflow = workflow.split('      - name: Compare the staged OpenAI key')[0];
+    expect(hostWorkflow).not.toContain('AI_DEV_OPENAI_API_KEY');
+    expect(workflow).toContain('[[ "$BOOTSTRAP" == false && "$LIVE" == false ]]');
+    expect(workflow).toContain('touch "$directory/bundle/inspect-only"');
+    expect(host).toContain('AI database inspection only; no migration or grant command executed.');
     expect(workflow).toContain('find "$bundle/assets" -type d -exec chmod 0555 {} +');
     expect(workflow).toContain('find "$bundle/assets" -type f -exec chmod 0444 {} +');
     expect(host).toContain('source=$bundle/assets,target=/reviewed,readonly');
@@ -353,6 +357,20 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(host).not.toContain('migrate reset');
     expect(migrator).toContain("identity.role !== 'ai_dev_migrator'");
     expect(migrator).toContain('SET TRANSACTION READ ONLY');
+  });
+
+  it('privately matches a staged key only against a valid operator reference', () => {
+    const { compareKey } = loadGateway(
+      join(root, '.github/scripts/dev-ai-check-key-identity.cjs'),
+    ) as { compareKey: (key?: string, reference?: string) => string };
+    const synthetic = 'credential-fixture-only';
+    const reference = createHash('sha256').update(synthetic).digest('hex');
+    expect(compareKey(synthetic, reference)).toBe('match');
+    expect(compareKey('different-fixture', reference)).toBe('mismatch');
+    expect(compareKey(synthetic)).toBe('reference-missing');
+    expect(compareKey(undefined, reference)).toBe('invalid-input');
+    expect(compareKey(synthetic, 'invalid')).toBe('invalid-input');
+    expect(compareKey(synthetic + '\n', reference)).toBe('invalid-input');
   });
 
   it('retires only the AI migrator after verifying migrations and the runtime ledger', () => {

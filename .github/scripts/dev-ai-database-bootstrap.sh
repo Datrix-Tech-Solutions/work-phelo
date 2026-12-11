@@ -71,7 +71,9 @@ check().catch(error => {
 NODE
 ' || exit 1
 
-if [[ -f "$bundle/retirement.env" ]]; then
+if [[ -f "$bundle/inspect-only" ]]; then
+  echo "AI database inspection only; no migration or grant command executed."
+elif [[ -f "$bundle/retirement.env" ]]; then
   isolated_run migration "$auth_image" -c 'node /reviewed/dev-ai-db-migrator.cjs verify'
 else
   isolated_run migration "$auth_image" -c '
@@ -98,10 +100,13 @@ async function run() {
   await verifyDevSharedDatabase(process.env.DATABASE_URL, process.env.DEV_AI_SHARED_DB_TARGET_SHA256);
   const db = createAiClient(process.env.DATABASE_URL);
   try {
-    const [row] = await db.$queryRaw`
-      SELECT count(*) AS count, COALESCE(sum("costMicros"),0)::bigint AS held,
-        COALESCE(max("policyRevision"),0) AS revision FROM ai."AiDevPilotAttempt"
-    `;
+    const [row] = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      return tx.$queryRaw`
+        SELECT count(*) AS count, COALESCE(sum("costMicros"),0)::bigint AS held,
+          COALESCE(max("policyRevision"),0) AS revision FROM ai."AiDevPilotAttempt"
+      `;
+    });
     console.log("Hosted AI ledger verified: attempts=" + row.count + " heldMicros=" + row.held + " highestRevision=" + row.revision);
   } finally {
     await db.$disconnect();
@@ -114,6 +119,6 @@ run().catch(() => {
 NODE
 '
 
-if [[ -f "$bundle/retirement.env" ]]; then
+if [[ ! -f "$bundle/inspect-only" && -f "$bundle/retirement.env" ]]; then
   isolated_run retirement "$auth_image" -c 'node /reviewed/dev-ai-retire-migrator.cjs'
 fi

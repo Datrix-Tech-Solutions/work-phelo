@@ -8,6 +8,7 @@ on:
       - .github/workflows/dev-ai-egress.yml
       - .github/scripts/dev-ai-egress-control.sh
       - .github/scripts/deploy-dev.sh
+      - .github/workflows/dev-ai-database-bootstrap.yml
 
 permissions:
   contents: read

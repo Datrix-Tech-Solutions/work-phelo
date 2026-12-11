@@ -9,6 +9,7 @@ on:
       - .github/scripts/dev-ai-database-bootstrap.sh
       - .github/scripts/dev-ai-db-migrator.cjs
       - .github/scripts/dev-ai-retire-migrator.cjs
+      - .github/scripts/dev-ai-check-key-identity.cjs
       - .github/scripts/dev-ai-shared-database-target.cjs
 
 permissions:
@@ -30,15 +31,27 @@ jobs:
       cancel-in-progress: false
     environment: dev
     steps:
-      - name: Require an explicit DEV bootstrap with inference off
+      - name: Require an explicit DEV operation with inference off
+        id: operation
         env:
           BOOTSTRAP: ${{ vars.DEV_AI_DB_BOOTSTRAP_ENABLED }}
           LIVE: ${{ vars.AI_DEV_LIVE_PILOT_ENABLED }}
+          MODE: ${{ vars.DEV_AI_DB_BOOTSTRAP_MODE }}
         run: |
-          if [[ "$BOOTSTRAP" != true || "$LIVE" != false ]]; then
-            echo 'Set DEV_AI_DB_BOOTSTRAP_ENABLED=true and AI_DEV_LIVE_PILOT_ENABLED=false in dev.' >&2
-            exit 1
-          fi
+          mode="${MODE:-migrate}"
+          case "$mode" in
+            inspect)
+              [[ "$BOOTSTRAP" == false && "$LIVE" == false ]] || exit 1
+              ;;
+            migrate|retire)
+              if [[ "$BOOTSTRAP" != true || "$LIVE" != false ]]; then
+                echo 'Set DEV_AI_DB_BOOTSTRAP_ENABLED=true and AI_DEV_LIVE_PILOT_ENABLED=false in dev.' >&2
+                exit 1
+              fi
+              ;;
+            *) exit 1 ;;
+          esac
+          printf 'mode=%s\n' "$mode" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -48,7 +61,10 @@ jobs:
           DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
           DEV_AI_DATABASE_URL: ${{ secrets.DEV_AI_DATABASE_URL }}
           DEV_AI_MIGRATION_DATABASE_URL: ${{ secrets.DEV_AI_MIGRATION_DATABASE_URL }}
-        run: node .github/scripts/dev-ai-shared-database-target.cjs
+          MODE: ${{ steps.operation.outputs.mode }}
+        run: |
+          if [[ "$MODE" == inspect ]]; then unset DEV_AI_MIGRATION_DATABASE_URL; fi
+          node .github/scripts/dev-ai-shared-database-target.cjs
       - name: Migrate with the dedicated identity and verify the restricted runtime
         env:
           DEV_HOST: ${{ vars.DEV_SERVER_HOST }}
@@ -59,7 +75,7 @@ jobs:
           MIGRATION_DATABASE_URL: ${{ steps.database.outputs.migration_url }}
           RUNTIME_DATABASE_URL: ${{ steps.database.outputs.runtime_url }}
           SHARED_TARGET: ${{ steps.database.outputs.target_sha256 }}
-          MODE: ${{ vars.DEV_AI_DB_BOOTSTRAP_MODE }}
+          MODE: ${{ steps.operation.outputs.mode }}
           DEV_DATABASE_URL: ${{ secrets.DEV_DATABASE_URL }}
         run: |
           set -euo pipefail
@@ -68,13 +84,14 @@ jobs:
           [[ "$DEV_HOST_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]] || exit 1
           [[ "$DEV_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || exit 1
           [[ "$SHARED_TARGET" =~ ^[a-f0-9]{64}$ && -n "$DEV_SSH_KEY" ]] || exit 1
-          for setting in MIGRATION_DATABASE_URL RUNTIME_DATABASE_URL; do
+          settings=(RUNTIME_DATABASE_URL)
+          if [[ "$MODE" != inspect ]]; then settings+=(MIGRATION_DATABASE_URL); fi
+          for setting in "${settings[@]}"; do
             if [[ -z "${!setting}" || "${!setting}" == *$'\n'* || "${!setting}" == *$'\r'* ]]; then
               echo "Missing or invalid dedicated bootstrap input: $setting" >&2
               exit 1
             fi
           done
-          [[ "${MODE:-migrate}" == migrate || "$MODE" == retire ]] || exit 1
           if [[ "$MODE" == retire && ( -z "$DEV_DATABASE_URL" || "$DEV_DATABASE_URL" == *$'\n'* || "$DEV_DATABASE_URL" == *$'\r'* ) ]]; then
             echo 'Missing or invalid private migration retirement input.' >&2
             exit 1
@@ -88,11 +105,16 @@ jobs:
           printf '%s %s\n' "$DEV_HOST" "$DEV_HOST_KEY" > "$directory/known_hosts"
           mkdir -p "$directory/bundle/assets/prisma"
           cp .github/scripts/dev-ai-database-bootstrap.sh "$directory/bundle/bootstrap.sh"
-          cp .github/scripts/{dev-ai-db-migrator,dev-ai-retire-migrator,dev-ai-shared-database-target}.cjs "$directory/bundle/assets/"
-          cp apps/ai-service/prisma/schema.prisma "$directory/bundle/assets/prisma/"
-          cp -R apps/ai-service/prisma/migrations "$directory/bundle/assets/prisma/"
-          printf 'DATABASE_URL=%s\nDEV_AI_SHARED_DB_TARGET_SHA256=%s\n' \
-            "$MIGRATION_DATABASE_URL" "$SHARED_TARGET" > "$directory/bundle/migration.env"
+          cp .github/scripts/dev-ai-shared-database-target.cjs "$directory/bundle/assets/"
+          if [[ "$MODE" == inspect ]]; then
+            touch "$directory/bundle/inspect-only"
+          else
+            cp .github/scripts/{dev-ai-db-migrator,dev-ai-retire-migrator}.cjs "$directory/bundle/assets/"
+            cp apps/ai-service/prisma/schema.prisma "$directory/bundle/assets/prisma/"
+            cp -R apps/ai-service/prisma/migrations "$directory/bundle/assets/prisma/"
+            printf 'DATABASE_URL=%s\nDEV_AI_SHARED_DB_TARGET_SHA256=%s\n' \
+              "$MIGRATION_DATABASE_URL" "$SHARED_TARGET" > "$directory/bundle/migration.env"
+          fi
           printf 'DATABASE_URL=%s\nDEV_AI_SHARED_DB_TARGET_SHA256=%s\n' \
             "$RUNTIME_DATABASE_URL" "$SHARED_TARGET" > "$directory/bundle/runtime.env"
           if [[ "$MODE" == retire ]]; then
@@ -118,3 +140,9 @@ jobs:
             -o "UserKnownHostsFile=$directory/known_hosts" -o IdentitiesOnly=yes \
             -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes \
             -i "$directory/identity" -l "$DEV_USER" -- "$DEV_HOST" "$remote"
+      - name: Compare the staged OpenAI key with the private operator reference
+        if: steps.operation.outputs.mode == 'inspect'
+        env:
+          AI_DEV_OPENAI_API_KEY: ${{ secrets.AI_DEV_OPENAI_API_KEY }}
+          AI_DEV_OPENAI_KEY_SHA256: ${{ secrets.AI_DEV_OPENAI_KEY_SHA256 }}
+        run: node .github/scripts/dev-ai-check-key-identity.cjs
