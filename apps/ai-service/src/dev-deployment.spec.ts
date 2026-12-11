@@ -5,7 +5,7 @@ import { readFileSync } from 'fs';
 import fs from 'node:fs/promises';
 import { checkDevEgress } from './config/dev-egress-gate';
 import { createHash } from 'crypto';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import { createServer, Server } from 'http';
 import { join } from 'path';
 import cookieParser from 'cookie-parser';
@@ -532,28 +532,26 @@ describe('DEV eligibility-only deployment contract', () => {
     const preflight = script
       .split('node -e \'\n    let check = "runtime modules";')[2]
       .split("\n    }' || die")[0];
-    const run = new Function(
-      'require',
-      'process',
-      'console',
-      'let check = "runtime modules";' + preflight + '\n    }',
-    );
-    class RuntimeConfigurationError extends Error {}
+    const program = `
+      class RuntimeConfigurationError extends Error {}
+      function run(require) {
+        let check = "runtime modules";${preflight}
+      }
+      }
+      run(() => ({
+        RuntimeConfigurationError,
+        parseRuntimeEnv() {
+          throw new RuntimeConfigurationError(process.argv[1]);
+        },
+      }));
+    `;
     const fail = (message: string) => {
-      const logger = { error: jest.fn() };
-      const exit = jest.fn();
-      run(
-        () => ({
-          RuntimeConfigurationError,
-          parseRuntimeEnv() {
-            throw new RuntimeConfigurationError(message);
-          },
-        }),
-        { env: { AI_DEV_OPENAI_API_KEY: 'sensitive-fixture-value' }, exit },
-        logger,
-      );
-      expect(exit).toHaveBeenCalledWith(1);
-      return logger.error.mock.calls.flat().join(' ');
+      const result = spawnSync(process.execPath, ['-e', program, message], {
+        encoding: 'utf8',
+        env: { AI_DEV_OPENAI_API_KEY: 'sensitive-fixture-value' },
+      });
+      expect(result.status).toBe(1);
+      return result.stderr.trim();
     };
     expect(fail('Invalid or missing AI runtime configuration: AI_REQUEST_VERIFICATION_KEYS')).toBe(
       'DEV AI preflight failed: runtime configuration (AI_REQUEST_VERIFICATION_KEYS)',
