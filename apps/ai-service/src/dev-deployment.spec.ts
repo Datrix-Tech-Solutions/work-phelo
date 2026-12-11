@@ -786,7 +786,7 @@ describe('DEV eligibility-only deployment contract', () => {
           [
             'die() { printf "%s\\n" "$*"; exit 0; }',
             'log() { printf "%s\\n" "$*"; }',
-            'service_changed() { [[ "$CHANGED_SERVICES" == *\""$1"\"* ]]; }',
+            String.raw`service_changed() { [[ "$CHANGED_SERVICES" == *\""$1"\"* ]]; }`,
             'read_env_value() { printf true; }',
             'bash() { printf "%s\\n" "$2"; [[ "$ARMED" == true ]]; }',
             'docker_compose() { if [[ "$1" == ps ]]; then printf preserved; else printf "%s\\n" "$*"; fi; }',
