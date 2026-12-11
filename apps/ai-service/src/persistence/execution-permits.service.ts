@@ -40,7 +40,9 @@ export class ExecutionPermits {
         if (!rows[0]) throw new ResourceError('AI_EXECUTION_LIMITED');
         const generation = rows[0].generation + 1n;
         await tx.$executeRaw`UPDATE ai."AiExecutionSlot" SET "leaseId"=${lease.leaseId}::uuid,
-          generation=${generation},"expiresAt"=clock_timestamp()+interval '15 seconds'
+          generation=${generation},"expiresAt"=GREATEST(
+            clock_timestamp()+interval '15 seconds', ${new Date(deadline ?? 0)}+interval '1 second'
+          )
           WHERE "tenantId"=${owner.tenantId} AND "ownerUserId"=${user} AND slot=${rows[0].slot}`;
         slots.push({ ownerUserId: user, slot: rows[0].slot, generation });
       }

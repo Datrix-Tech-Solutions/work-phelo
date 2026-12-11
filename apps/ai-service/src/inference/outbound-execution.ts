@@ -118,7 +118,7 @@ export type OutboundResult =
     }>
   | ExternalInferenceFailure;
 
-const maxDurationMs = 10_000;
+export const DEV_LIVE_OUTBOUND_CAP_MS = 19_000;
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 const nonnegativeInt = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -126,7 +126,12 @@ const positiveInt = (value: number): boolean => Number.isSafeInteger(value) && v
 const identifier = (value: string): boolean =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
 
-function policyFor(snapshot: PolicySnapshot | undefined, binding: Binding, now: number) {
+function policyFor(
+  snapshot: PolicySnapshot | undefined,
+  binding: Binding,
+  now: number,
+  maxDurationMs: number,
+) {
   const policy = snapshot?.policy;
   if (
     !policy ||
@@ -359,6 +364,7 @@ function createCoordinator<Grant, Principal extends Record<string, string>>(
   ) => Principal,
   compose = false,
 ) {
+  const maxDurationMs = compose ? DEV_LIVE_OUTBOUND_CAP_MS : 10_000;
   const resolve: (question: string, now: number) => ResolvedGuidance | undefined = compose
     ? resolveDevLiveGuidance
     : authorizeGuidance;
@@ -409,7 +415,7 @@ function createCoordinator<Grant, Principal extends Record<string, string>>(
         const initial = AbortSignal.any([callerSignal, initialTimeout]);
         const snapshot = await bounded(initial, () => authority.read(initial));
         const checkedAt = now();
-        const policy = policyFor(snapshot, guidance.binding, checkedAt);
+        const policy = policyFor(snapshot, guidance.binding, checkedAt, maxDurationMs);
         if (!policy) return denied(interruption());
         const adapter = selectAdapter(dependencies.adapters, policy);
         if (!adapter) return denied(interruption());
@@ -459,7 +465,8 @@ function createCoordinator<Grant, Principal extends Record<string, string>>(
               const dispatchTime = now();
               if (dispatchTime < checkedAt || dispatchTime >= deadline) return;
               const fresh = resolve(question, dispatchTime);
-              const livePolicy = fresh && policyFor(current, fresh.binding, dispatchTime);
+              const livePolicy =
+                fresh && policyFor(current, fresh.binding, dispatchTime, maxDurationMs);
               if (
                 !fresh ||
                 !livePolicy ||

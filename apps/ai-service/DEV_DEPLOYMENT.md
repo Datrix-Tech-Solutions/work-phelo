@@ -125,7 +125,7 @@ Activate this optional isolated installation with the code-reviewed DEV allowlis
 - Provision isolated Redis with existing admission settings, fixed maxmemory and noeviction. Configure Gateway `AI_RESOURCE_SAFEGUARDS_ENABLED=true`, `AI_ADMISSION_REDIS_URL` and `AI_ADMISSION_KEY_HMAC_SECRET`.
 - Enable existing Gateway request signing and AI authentication, conversation HTTP, resource safeguards, persistence, message encryption, message operations, request verification, and retention cleanup and scheduling. Use distinct signing, JWT, fingerprint and encryption key material configured under the existing settings. Keep `AI_ENABLED=false`, `AI_MOCK_ENABLED=false` and `AI_INTERNAL_DEMO_ENABLED=false`.
 - Supply the restricted project credential only through the DEV AI service's approved private launch configuration as `AI_DEV_OPENAI_API_KEY`. Set `AI_DEV_OPENAI_PROJECT=proj_7rmM2YsAWT2cG22kfp0e5p42`. Verify Standard-tier pricing, no unexpected surcharge, active billing and retention controls. Restrict external egress to the approved OpenAI origin and give Operations a way to block it independently. No key is required by the web or Gateway service.
-- Set `AI_DEV_LIVE_PILOT_POLICY` to a JSON object containing `mode: "persistent"`, `revision`, `budgetMicros`, `principals`, and `entries`. Use a positive monotonically increasing revision, and at most 10 exact `{tenantId,userId}` pairs. Use at most four `{entryId,envelopeSha256}` entries. The budget must be positive and at most 10,000 microdollars across the dedicated pilot database. The documented Stage A/Stage B approval must cover the actual configured amount independently of any diagnostic budget.
+- Set `AI_DEV_LIVE_PILOT_POLICY` to a JSON object containing `mode: "persistent"`, `revision`, `budgetMicros`, `principals`, and `entries`. Use a positive monotonically increasing revision, and at most 10 exact `{tenantId,userId}` pairs. Use at most four `{entryId,envelopeSha256}` entries. The budget must be positive and at most 100,000 microdollars for the persistent policy across the shared DEV AI ledger. The documented Stage A/Stage B approval must cover the actual configured amount independently of any diagnostic budget.
 - Normal engineering PR review controls DEV disclosure. The compiled allowlist pins the exact `getting-started` catalog tuple and serialized Responses envelope. The environment policy can narrow that allowlist by principal, digest, time and budget. It cannot authorize other questions. In-app publication does not grant external disclosure. The unwired operator and diagnostic paths keep their existing gates.
 - The sole DEV live question is `How do I get started with WorkPhelo?`. Its envelope is 813 bytes with SHA-256 `e859923981276cf5036d572fed298f2d706faa9713bb88d41d9213ed65067aec`. Changing the content or adding an entry requires a code-reviewed allowlist change. The model may compose a short answer from the reviewed reference facts. Treat generated text as untrusted guidance and display it as plain text.
 
@@ -516,3 +516,10 @@ revisions below the highest recorded attempt.
 The egress arm has a bounded launch window and does not expire the running
 feature. A policy replacement leaves the cumulative ledger intact. A fully
 reserved cap leaves chat history available without admitting another paid turn.
+
+The hosted live append window is 24 seconds from Gateway receipt, with the
+existing five-second Auth/admission window. AI reserves four seconds for
+persistence and response delivery. The DEV coordinator stops after at most
+19 seconds, and the DEV Responses transport stops after at most 15 seconds.
+The signed deadline can shorten either bound. Other routes, provider callers,
+and budgets retain their existing limits.

@@ -232,7 +232,9 @@ export function createOpenAiResponsesAdapter(
 
       const remaining = request.deadlineAtMs - Date.now();
       if (remaining <= 0) return failed('DEADLINE_EXCEEDED');
-      const timeout = AbortSignal.timeout(Math.min(remaining, 10_000));
+      const timeout = AbortSignal.timeout(
+        Math.min(remaining, options.devLiveCompose === true ? 15_000 : 10_000),
+      );
       const signal = AbortSignal.any([request.signal, timeout]);
       const stopped = (): ExternalInferenceErrorCode | undefined => {
         if (request.signal.aborted) return 'CANCELLED';

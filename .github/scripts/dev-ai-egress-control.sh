@@ -168,8 +168,15 @@ case "$mode" in
     container="$(find_ai)"
     [[ "$container" =~ ^[a-f0-9]{12,64}$ ]]
     docker exec "$container" node -e '
-      if (process.env.DEPLOY_ENV !== "dev" || process.env.AI_DEV_LIVE_PILOT_ENABLED !== "false") process.exit(1);
-    '
+      if (process.env.DEPLOY_ENV !== "dev") process.exit(1);
+      if (process.env.AI_DEV_LIVE_PILOT_ENABLED === "false") process.exit(0);
+      if (process.env.AI_DEV_LIVE_PILOT_ENABLED !== "true" || !process.env.AI_DEV_EGRESS_GATE_PATH)
+        process.exit(1);
+      // Arming a replacement does not change the current namespace or policy pin.
+      const {checkDevEgress} = require("./dist/config/dev-egress-gate");
+      checkDevEgress().then((ready) => { if (!ready) process.exitCode = 1; })
+        .catch(() => { process.exitCode = 1; });
+    ' 2>/dev/null
     [[ "$(cat "$state_dir/rehearsed" 2>/dev/null)" == "$revision" ]]
     write_status "$revision $(date +%s)" armed
     echo 'DEV AI egress explicitly armed for the next guarded launch.'
