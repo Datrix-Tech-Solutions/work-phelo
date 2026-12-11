@@ -1,3 +1,4 @@
+import { listDevLiveGuidance } from './inference/dev-live-guidance';
 import 'reflect-metadata';
 import { INestApplication, Type } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -863,6 +864,29 @@ describe('DEV eligibility-only deployment contract', () => {
       'DEV AI preflight failed: runtime configuration (AI_REQUEST_VERIFICATION_KEYS)',
     );
     expect(fail('sensitive-fixture-value')).toBe('DEV AI preflight failed: runtime configuration');
+  });
+
+  it('preflights all compiled DEV content pins and refuses an altered digest', () => {
+    const binding = script.split('check = "approved envelope binding";')[1].split('} else if')[0];
+    const program = `
+      const { approved, entries } = JSON.parse(process.argv[1]);
+      const listDevLiveGuidance = () => approved;
+      const policy = { entries };
+      try { ${binding} } catch { process.exitCode = 1; }
+    `;
+    const approved = listDevLiveGuidance();
+    const entries = approved.map(({ binding, envelopeSha256 }) => ({
+      entryId: binding.entryId,
+      envelopeSha256,
+    }));
+    expect(entries).toHaveLength(3);
+    expect(
+      spawnSync(process.execPath, ['-e', program, JSON.stringify({ approved, entries })]).status,
+    ).toBe(0);
+    entries[2] = { ...entries[2], envelopeSha256: 'a'.repeat(64) };
+    expect(
+      spawnSync(process.execPath, ['-e', program, JSON.stringify({ approved, entries })]).status,
+    ).toBe(1);
   });
 
   it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
