@@ -450,16 +450,15 @@ docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/ai-service/.env.d
         const keys = JSON.parse(c.AI_REQUEST_VERIFICATION_KEYS);
         if (!keys.some(key => key.id === process.env.EXPECTED_AI_SIGNING_KEY_ID)) throw Error();
         check = "disclosure and policy modules";
-        const {matchesDevPilotEnvelope} = require("./dist/inference/dev-live-pilot.service.js");
-        const {PRODUCT_GUIDANCE_CATALOG} = require("./dist/inference/demo-guidance.js");
+        const {listDevLiveGuidance} = require("./dist/inference/dev-live-guidance.js");
         const policy = c.AI_DEV_LIVE_PILOT_POLICY;
         check = "persistent hosted policy";
         if (policy.mode !== "persistent") throw Error();
         check = "approved envelope binding";
-        if (policy.entries.some(({entryId}) => {
-          const entry = PRODUCT_GUIDANCE_CATALOG.entries.find(({id}) => id === entryId);
-          return !entry || !matchesDevPilotEnvelope(policy, entry.question);
-        })) throw Error();
+        const approved = listDevLiveGuidance();
+        if (policy.entries.some(({entryId, envelopeSha256}) => !approved.some(
+          entry => entry.binding.entryId === entryId && entry.envelopeSha256 === envelopeSha256
+        ))) throw Error();
       } else if (Object.entries(c).some(([k,v])=>k.endsWith("_ENABLED")&&k!=="AI_AUTHENTICATED_ROUTES_ENABLED"&&v!==false)) {
         throw Error();
       }

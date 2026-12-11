@@ -3,8 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import { TrustedContextService } from '../auth/trusted-context.service';
 import { DevLivePilotPolicy, isDevPilotPrincipal } from '../config/runtime-env';
-import { matchesDevPilotEnvelope } from '../inference/dev-live-pilot.service';
-import { PRODUCT_GUIDANCE_CATALOG } from '../inference/demo-guidance';
+import { listDevLiveGuidance } from '../inference/dev-live-guidance';
 import { DEMO_DISCLAIMER, DEMO_GUIDANCE } from '../inference/demo-guidance';
 
 @Controller()
@@ -20,13 +19,14 @@ export class EligibilityController {
     if (this.config.get<boolean>('AI_DEV_LIVE_PILOT_ENABLED') === true && policy) {
       const { tenantId, id } = this.trusted.verifyRequest(request);
       if (isDevPilotPrincipal(policy, tenantId, id)) {
-        const questions = PRODUCT_GUIDANCE_CATALOG.entries
-          .filter(
-            ({ id, question }) =>
-              policy.entries.some((entry) => entry.entryId === id) &&
-              matchesDevPilotEnvelope(policy, question),
+        const questions = listDevLiveGuidance()
+          .filter(({ binding, envelopeSha256 }) =>
+            policy.entries.some(
+              (entry) =>
+                entry.entryId === binding.entryId && entry.envelopeSha256 === envelopeSha256,
+            ),
           )
-          .map(({ question }) => question);
+          .map(({ input }) => input.question);
         if (questions.length)
           return { eligible: true, inferenceAvailable: true, livePilot: { questions } };
       }
