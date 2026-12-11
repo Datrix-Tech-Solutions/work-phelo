@@ -1,4 +1,4 @@
-import { listDevLiveGuidance } from '../inference/dev-live-guidance';
+import { followUpTopic, listDevLiveGuidance } from '../inference/dev-live-guidance';
 import 'reflect-metadata';
 import { afterCapacity } from './capacity-test.fixture';
 import {
@@ -1679,8 +1679,13 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       const db = createAiClient(livePilotDatabase!);
       // Only the disposable, pilot-specific database is allowed above.
       await db.aiDevPilotAttempt.deleteMany();
-      const entries = listDevLiveGuidance();
+      const compiled = listDevLiveGuidance();
+      const entries = compiled.filter(({ binding }) => !followUpTopic(binding.entryId));
       const [{ input }, employee, password] = entries;
+      const followUp = compiled.find(
+        ({ binding }) => binding.entryId === 'employee-without-access',
+      )!;
+      const policyEntries = [...entries, followUp];
       const tenantId = randomUUID();
       const userId = randomUUID();
       const otherUserId = randomUUID();
@@ -1690,6 +1695,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         [input.question, providerAnswer],
         [employee.input.question, 'An HR record and a sign-in account serve different purposes.'],
         [password.input.question, 'Use the reset link on your workspace sign-in page.'],
+        [followUp.input.question, 'Leave system access off when adding the employee.'],
       ]);
       const verifiedCalls: string[] = [];
       const observations = jest
@@ -1740,12 +1746,12 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           policy: {
             revision: 2,
             mode: 'persistent' as const,
-            budgetMicros: 8704,
+            budgetMicros: 10880,
             principals: [
               { tenantId, userId },
               { tenantId, userId: otherUserId },
             ],
-            entries: entries.map(({ binding, envelopeSha256 }) => ({
+            entries: policyEntries.map(({ binding, envelopeSha256 }) => ({
               entryId: binding.entryId,
               envelopeSha256,
             })),
@@ -1766,7 +1772,29 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         expect(eligibility.body).toEqual({
           eligible: true,
           inferenceAvailable: true,
-          livePilot: { questions: entries.map(({ input }) => input.question) },
+          livePilot: {
+            questions: entries.map(({ input }) => input.question),
+            topics: [
+              {
+                id: 'getting-started',
+                label: 'Getting started',
+                question: input.question,
+                followUps: [],
+              },
+              {
+                id: 'reset-workspace-password',
+                label: 'Password reset',
+                question: password.input.question,
+                followUps: [],
+              },
+              {
+                id: 'employee-records-and-access',
+                label: 'Employee records and system access',
+                question: employee.input.question,
+                followUps: [followUp.input.question],
+              },
+            ],
+          },
         });
         const capturedBeforeProd = h.captured.length;
         process.env.DEPLOY_ENV = 'prod';
@@ -1933,6 +1961,23 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           randomUUID(),
           token,
         ).expect(201);
+        const followUpKey = randomUUID();
+        const sendFollowUp = (targetPath: string, key: string) =>
+          call(
+            h!,
+            'POST',
+            targetPath + '/messages',
+            { content: followUp.input.question },
+            key,
+            token,
+          );
+        const fresh = await call(h, 'POST', external, {}, randomUUID(), token).expect(201);
+        await sendFollowUp(external + '/' + (fresh.body as { id: string }).id, randomUUID()).expect(
+          400,
+        );
+        expect(verifiedCalls).toHaveLength(2);
+        expectedInput = followUp.input;
+        const followUpReceipt = await sendFollowUp(target, followUpKey).expect(201);
         providerDelayMs = 10500;
         expectedInput = password.input;
         h.state.authDelay = 250;
@@ -1945,10 +1990,13 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           token,
         ).expect(201);
         h.state.authDelay = 0;
+        await sendFollowUp(target, randomUUID()).expect(400);
+        await sendFollowUp(target, followUpKey).expect(201, followUpReceipt.body);
+        expect(verifiedCalls).toHaveLength(4);
         const afterSlow = await call(h, 'GET', target, undefined, undefined, token).expect(200);
         expect(afterSlow.body).toMatchObject({
           messages: {
-            items: entries.flatMap(({ input }, index) => [
+            items: [entries[0], employee, followUp, password].flatMap(({ input }, index) => [
               { role: 'USER', sequence: index * 2 + 1, content: input.question },
               {
                 role: 'ASSISTANT',
@@ -1959,7 +2007,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           },
         });
         const saved = await db.aiConversationMessage.findMany({ where: { conversationId } });
-        expect(saved).toHaveLength(6);
+        expect(saved).toHaveLength(8);
         for (const answer of answers.values()) expect(JSON.stringify(saved)).not.toContain(answer);
         expect(
           saved.every(
@@ -1967,7 +2015,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
               ciphertext.length > 0 && nonce.length === 12 && authenticationTag.length === 16,
           ),
         ).toBe(true);
-        expect(await db.aiDevPilotAttempt.count({ where: { completedAt: { not: null } } })).toBe(3);
+        expect(await db.aiDevPilotAttempt.count({ where: { completedAt: { not: null } } })).toBe(4);
         const timing = observations.mock.calls
           .map(([message]) => message as unknown)
           .filter(
@@ -2004,7 +2052,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           randomUUID(),
           token,
         ).expect(429);
-        expect(verifiedCalls).toHaveLength(4);
+        expect(verifiedCalls).toHaveLength(5);
         expect(aborted).toBe(1);
         expect(
           await db.aiDevPilotAttempt.findFirst({ where: { completedAt: null } }),
@@ -2015,7 +2063,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           providerRequestId: null,
           providerResponseId: null,
         });
-        expect(await db.aiDevPilotAttempt.count()).toBe(4);
+        expect(await db.aiDevPilotAttempt.count()).toBe(5);
         await call(h, 'GET', target, undefined, undefined, token).expect(200, afterSlow.body);
 
         await h.dispose();
@@ -2023,7 +2071,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         h = await harness(livePilotDatabase, false, pilotHarness);
         await uncertain().expect(503);
         await call(h, 'GET', target, undefined, undefined, h.token(userId, tenantId)).expect(200);
-        expect(verifiedCalls).toHaveLength(4);
+        expect(verifiedCalls).toHaveLength(5);
       } finally {
         observations.mockRestore();
         await h?.dispose();

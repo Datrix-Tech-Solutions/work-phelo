@@ -7,7 +7,12 @@ import { Readable } from 'node:stream';
 import { checkDevEgress } from '../config/dev-egress-gate';
 import { DEV_LIVE_PROJECT, DevLivePilotPolicy, isDevPilotPrincipal } from '../config/runtime-env';
 import type { ConversationGrant } from '../security/conversation-authorization.service';
-import { DEV_LIVE_MAX_OUTPUT_TOKENS, resolveDevLiveGuidance } from './dev-live-guidance';
+import {
+  DEV_LIVE_MAX_OUTPUT_TOKENS,
+  followUpTopic,
+  listDevLiveGuidance,
+  resolveDevLiveGuidance,
+} from './dev-live-guidance';
 import {
   createOpenAiResponsesAdapter,
   OPENAI_RESPONSES_ENDPOINT,
@@ -102,9 +107,16 @@ export const requestDevLiveResponses: typeof fetch = async (url, options) => {
 
 export function matchesDevPilotEnvelope(policy: DevLivePilotPolicy, question: string): boolean {
   const guidance = resolveDevLiveGuidance(question);
-  const reviewed =
-    guidance && policy.entries.find(({ entryId }) => entryId === guidance.binding.entryId);
-  return !!guidance && reviewed?.envelopeSha256 === guidance.envelopeSha256;
+  if (!guidance) return false;
+  const matches = (entryId: string, envelopeSha256: string) =>
+    policy.entries.some(
+      (entry) => entry.entryId === entryId && entry.envelopeSha256 === envelopeSha256,
+    );
+  if (!matches(guidance.binding.entryId, guidance.envelopeSha256)) return false;
+  const root = followUpTopic(guidance.binding.entryId);
+  if (!root) return true;
+  const parent = listDevLiveGuidance().find(({ binding }) => binding.entryId === root);
+  return !!parent && matches(root, parent.envelopeSha256);
 }
 
 type Attempt = {

@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import { lookupPublishedGuidance } from '../guidance/guidance-lookup';
 import type { AuthorizedGuidance } from './approved-guidance-input';
+import {
+  CONTEXTUAL_GUIDANCE_VERSION,
+  contextualFollowUps,
+  guidanceTopics,
+} from './dev-contextual-guidance';
 import { PRODUCT_GUIDANCE_CATALOG } from './demo-guidance';
 import { serializeOpenAiResponsesBody } from './openai-responses.adapter';
 
@@ -93,13 +98,42 @@ export function listDevLiveGuidance(): readonly ResolvedGuidance[] {
     });
     if (guidance) candidates.push(guidance);
   }
+  for (const entry of contextualFollowUps) {
+    if (
+      entry.status !== 'reviewed' ||
+      !candidates.some(({ binding }) => binding.entryId === entry.topic)
+    )
+      continue;
+    const guidance = bindGuidance(
+      { ...entry, entryId: entry.id, catalogVersion: CONTEXTUAL_GUIDANCE_VERSION },
+      entry,
+    );
+    if (guidance) candidates.push(guidance);
+  }
   return candidates.filter(
-    ({ input }) =>
-      candidates.filter((candidate) => candidate.input.question === input.question).length === 1,
+    ({ binding, input }) =>
+      candidates.filter(
+        (candidate) =>
+          candidate.binding.entryId === binding.entryId ||
+          candidate.input.question === input.question,
+      ).length === 1,
   );
 }
 
 /** The live DEV policy can narrow this allowlist, but cannot add or edit content. */
 export function resolveDevLiveGuidance(submittedQuestion: string): ResolvedGuidance | undefined {
   return listDevLiveGuidance().find(({ input }) => input.question === submittedQuestion);
+}
+
+export function followUpTopic(entryId: string): string | undefined {
+  return contextualFollowUps.find(({ id }) => id === entryId)?.topic;
+}
+
+/** Roots explicitly switch topic. Follow-ups require the latest completed turn in that topic. */
+export function allowsDevGuidanceTransition(entryId: string, priorQuestion?: string): boolean {
+  const topic = followUpTopic(entryId);
+  if (!topic) return guidanceTopics.some(({ id }) => id === entryId);
+  const prior = priorQuestion && resolveDevLiveGuidance(priorQuestion);
+  if (!prior) return false;
+  return (followUpTopic(prior.binding.entryId) ?? prior.binding.entryId) === topic;
 }

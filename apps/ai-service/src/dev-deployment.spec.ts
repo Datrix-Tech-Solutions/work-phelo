@@ -879,7 +879,7 @@ describe('DEV eligibility-only deployment contract', () => {
       entryId: binding.entryId,
       envelopeSha256,
     }));
-    expect(entries).toHaveLength(3);
+    expect(entries).toHaveLength(11);
     expect(
       spawnSync(process.execPath, ['-e', program, JSON.stringify({ approved, entries })]).status,
     ).toBe(0);

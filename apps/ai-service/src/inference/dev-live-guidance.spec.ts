@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { matchesDevPilotEnvelope } from './dev-live-pilot.service';
-import { listDevLiveGuidance, resolveDevLiveGuidance } from './dev-live-guidance';
+import {
+  allowsDevGuidanceTransition,
+  followUpTopic,
+  listDevLiveGuidance,
+  resolveDevLiveGuidance,
+} from './dev-live-guidance';
 import * as publication from '../guidance/guidance-lookup';
+import { contextualFollowUps, CONTEXTUAL_GUIDANCE_VERSION } from './dev-contextual-guidance';
 import { serializeOpenAiResponsesBody } from './openai-responses.adapter';
 
 describe('DEV live guidance allowlist', () => {
@@ -72,10 +78,11 @@ describe('DEV live guidance allowlist', () => {
   });
 
   it('keeps the original question first and refuses other published, draft and arbitrary questions', () => {
-    expect(listDevLiveGuidance().map(({ input }) => input.question)).toEqual([
-      question,
-      ...added.map((entry) => entry.question),
-    ]);
+    expect(
+      listDevLiveGuidance()
+        .filter(({ binding }) => !followUpTopic(binding.entryId))
+        .map(({ input }) => input.question),
+    ).toEqual([question, ...added.map((entry) => entry.question)]);
     for (const input of [
       question + ' ',
       'How do I request leave for myself?',
@@ -102,6 +109,43 @@ describe('DEV live guidance allowlist', () => {
       lookup.mockRestore();
     }
   });
+
+  it.each(contextualFollowUps)(
+    'binds $id to only its reviewed topic and exact request',
+    (entry) => {
+      const guidance = resolveDevLiveGuidance(entry.question)!;
+      const root = listDevLiveGuidance().find(({ binding }) => binding.entryId === entry.topic)!;
+      const wire = serializeOpenAiResponsesBody(guidance.input, 128, true);
+      expect(guidance.binding.catalogVersion).toBe(CONTEXTUAL_GUIDANCE_VERSION);
+      expect(createHash('sha256').update(wire).digest('hex')).toBe(entry.envelopeSha256);
+      expect(guidance.input).toEqual({ question: entry.question, answer: entry.answer });
+      expect(allowsDevGuidanceTransition(entry.id)).toBe(false);
+      expect(allowsDevGuidanceTransition(entry.id, root.input.question)).toBe(true);
+      expect(allowsDevGuidanceTransition(entry.id, entry.question)).toBe(true);
+      for (const other of added.filter(({ id }) => id !== entry.topic))
+        expect(allowsDevGuidanceTransition(entry.id, other.question)).toBe(false);
+      expect(allowsDevGuidanceTransition(entry.id, 'Which one?')).toBe(false);
+      expect(allowsDevGuidanceTransition('getting-started', entry.question)).toBe(true);
+      const onlyFollowUp = { entryId: entry.id, envelopeSha256: entry.envelopeSha256 };
+      const policy = {
+        revision: 5,
+        mode: 'persistent' as const,
+        budgetMicros: 100000,
+        principals: [],
+        entries: [onlyFollowUp],
+      };
+      expect(matchesDevPilotEnvelope(policy, entry.question)).toBe(false);
+      expect(
+        matchesDevPilotEnvelope(
+          {
+            ...policy,
+            entries: [onlyFollowUp, { entryId: entry.topic, envelopeSha256: root.envelopeSha256 }],
+          },
+          entry.question,
+        ),
+      ).toBe(true);
+    },
+  );
 
   it('requires configured allowlist membership and the exact digest', () => {
     const policy = {

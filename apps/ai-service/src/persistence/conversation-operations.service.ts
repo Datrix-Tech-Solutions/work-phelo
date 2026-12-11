@@ -3,7 +3,11 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { INFERENCE_PROVIDER, InferenceProvider } from '../inference/inference-provider';
 import { demoGuidance, matchGuidanceCandidate } from '../inference/demo-guidance';
-import { resolveDevLiveGuidance } from '../inference/dev-live-guidance';
+import {
+  allowsDevGuidanceTransition,
+  followUpTopic,
+  resolveDevLiveGuidance,
+} from '../inference/dev-live-guidance';
 import { DevLivePilotService } from '../inference/dev-live-pilot.service';
 import type { ConversationGrant } from '../security/conversation-authorization.service';
 import { createHash, randomUUID } from 'crypto';
@@ -164,7 +168,7 @@ export class ConversationOperationsService {
             },
           });
           if (!assistant) throw new ConversationOperationError(503);
-          const storedReply = this.demoReply(context, assistant);
+          const storedReply = this.readMessage(context, assistant);
           await this.live(tx, conversation);
           return {
             ...result,
@@ -189,6 +193,8 @@ export class ConversationOperationsService {
       const fingerprint = this.fingerprints.create(input);
       // Each execution mode persists its own server-owned question.
       if (live && !liveReply) throw new ConversationOperationError(503);
+      if (live && !(await this.guidanceContextValid(tx, context, conversation, content)))
+        throw new ConversationOperationError(503);
       let reply = liveReply?.answer;
       if (demo) {
         if (!this.provider) throw new ConversationOperationError(503);
@@ -292,13 +298,39 @@ export class ConversationOperationsService {
           demo: {
             mode: 'scripted-demo' as const,
             synthetic: true as const,
-            reply: this.demoReply(context, assistant),
+            reply: this.readMessage(context, assistant),
           },
         };
       return message;
     }, deadline);
     if (liveReply) recordDevRequestTiming('ai_persistence_committed');
     return persisted;
+  }
+
+  private async guidanceContextValid(
+    tx: Prisma.TransactionClient,
+    context: OwnershipContext,
+    conversation: LockedConversation,
+    question: string,
+  ): Promise<boolean> {
+    const entry = resolveDevLiveGuidance(question);
+    if (!entry || !followUpTopic(entry.binding.entryId)) return true;
+    const next = conversation.nextMessageSequence;
+    if (next < 3) return false;
+    const [previous, assistant] = await tx.aiConversationMessage.findMany({
+      where: {
+        ...requireOwnership(context),
+        conversationId: conversation.id,
+        status: 'STORED',
+        sequence: { in: [next - 2, next - 1] },
+      },
+      orderBy: { sequence: 'asc' },
+    });
+    if (previous?.role !== 'USER' || assistant?.role !== 'ASSISTANT') return false;
+    return allowsDevGuidanceTransition(
+      entry.binding.entryId,
+      this.readMessage(context, previous).content,
+    );
   }
 
   private async generateLiveTurn({
@@ -314,12 +346,21 @@ export class ConversationOperationsService {
     operationId: string;
     deadline: number | undefined;
     grant: ConversationGrant<'append'> | undefined;
-    lockTurn: (tx: Prisma.TransactionClient) => Promise<{ receipt: object | null }>;
+    lockTurn: (
+      tx: Prisma.TransactionClient,
+    ) => Promise<{ conversation: LockedConversation; receipt: object | null }>;
   }) {
     if (!this.livePilot || !grant || !deadline) throw new ConversationOperationError(503);
     const owner = requireOwnership(context);
-    // First serve committed idempotency replays. The write transaction verifies their binding.
-    if (await this.database.transaction(async (tx) => !!(await lockTurn(tx)).receipt, deadline))
+    // Replays serve the committed exchange even after an explicit topic switch.
+    if (
+      await this.database.transaction(async (tx) => {
+        const { receipt, conversation } = await lockTurn(tx);
+        if (!receipt && !(await this.guidanceContextValid(tx, context, conversation, content)))
+          throw new ConversationOperationError(400);
+        return !!receipt;
+      }, deadline)
+    )
       return;
     if (!resolveDevLiveGuidance(content) && !matchGuidanceCandidate(content))
       throw new ConversationOperationError(400);
@@ -337,11 +378,10 @@ export class ConversationOperationsService {
         this.database.transaction(async (tx) => {
           // Serialize across the dedicated pilot DB. Holds never reset by process or policy revision.
           await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('workphelo.ai.dev-live-budget.v1', 0))::text`;
-          if (
-            (await lockTurn(tx)).receipt ||
-            (await tx.aiDevPilotAttempt.findUnique({ where: { operationId } }))
-          )
+          const { receipt, conversation } = await lockTurn(tx);
+          if (receipt || (await tx.aiDevPilotAttempt.findUnique({ where: { operationId } })))
             return false;
+          if (!(await this.guidanceContextValid(tx, context, conversation, content))) return false;
           const [limits] = await tx.$queryRaw<
             { held: bigint; inflight: boolean; revision: number }[]
           >`
@@ -366,7 +406,9 @@ export class ConversationOperationsService {
         }, deadline),
       atSubmission: async (revision, start) => {
         const admitted = await this.database.transaction(async (tx) => {
-          if ((await lockTurn(tx)).receipt) return false;
+          const { receipt, conversation } = await lockTurn(tx);
+          if (receipt || !(await this.guidanceContextValid(tx, context, conversation, content)))
+            return false;
           const [claim] = await tx.$queryRaw<{ valid: boolean }[]>`
             SELECT EXISTS(
               SELECT 1 FROM ai."AiDevPilotAttempt" WHERE "operationId"=${operationId}
@@ -392,7 +434,7 @@ export class ConversationOperationsService {
     throw new ConversationOperationError(result.code === 'DEADLINE_EXCEEDED' ? 504 : 503);
   }
 
-  private demoReply(
+  private readMessage(
     context: OwnershipContext,
     row: Prisma.AiConversationMessageGetPayload<object>,
   ) {
