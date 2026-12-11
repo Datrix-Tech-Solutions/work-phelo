@@ -404,8 +404,8 @@ docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/ai-service/.env.d
         const {matchesDevPilotEnvelope} = require("./dist/inference/dev-live-pilot.service.js");
         const {PRODUCT_GUIDANCE_CATALOG} = require("./dist/inference/demo-guidance.js");
         const policy = c.AI_DEV_LIVE_PILOT_POLICY;
-        check = "policy expiry";
-        if (policy.expiresAtMs <= Date.now()) throw Error();
+        check = "persistent hosted policy";
+        if (policy.mode !== "persistent") throw Error();
         check = "approved envelope binding";
         if (policy.entries.some(({entryId}) => {
           const entry = PRODUCT_GUIDANCE_CATALOG.entries.find(({id}) => id === entryId);

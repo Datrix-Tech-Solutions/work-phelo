@@ -1,3 +1,4 @@
+import { recordDevRequestTiming } from '../common/dev-request-timing';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { INFERENCE_PROVIDER, InferenceProvider } from '../inference/inference-provider';
@@ -129,7 +130,7 @@ export class ConversationOperationsService {
           lockTurn,
         })
       : undefined;
-    return this.database.transaction(async (tx) => {
+    const persisted = await this.database.transaction(async (tx) => {
       const { conversation, receipt } = await lockTurn(tx);
       if (receipt) {
         const now = await this.live(tx, conversation);
@@ -294,6 +295,8 @@ export class ConversationOperationsService {
         };
       return message;
     }, deadline);
+    if (liveReply) recordDevRequestTiming('ai_persistence_committed');
+    return persisted;
   }
 
   private async generateLiveTurn({
@@ -441,7 +444,8 @@ export class ConversationOperationsService {
       limit > 100
     )
       throw new ConversationOperationError(400);
-    return this.database.transaction(async (tx) => {
+    const started = performance.now();
+    const detail = await this.database.transaction(async (tx) => {
       const conversation = await this.lock(tx, owner, conversationId, false);
       const rows = await tx.aiConversationMessage.findMany({
         where: { conversationId, ...owner, sequence: { gt: afterSequence } },
@@ -506,6 +510,8 @@ export class ConversationOperationsService {
         },
       };
     }, ownershipDeadline(context));
+    recordDevRequestTiming('ai_conversation_detail_complete', started);
+    return detail;
   }
 
   async deleteOwned(context: OwnershipContext, conversationId: string): Promise<void> {

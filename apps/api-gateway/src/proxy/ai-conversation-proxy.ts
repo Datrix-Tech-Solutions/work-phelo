@@ -181,7 +181,7 @@ export async function forwardAiConversation(
   let deadlineAtMs = startedAt + AI_CONVERSATION_TIMEOUT_MS;
   const observe = (
     stage: string,
-    details: { status?: number; remainingMs?: number },
+    details: { status?: number; remainingMs?: number } = {},
   ) => {
     try {
       timingLogger.log(
@@ -226,10 +226,18 @@ export async function forwardAiConversation(
       throw new HttpException('Unauthorized', 401);
     const token = selectAiAccessCredential(req);
     checkBrowserOrigin(req);
-    const user = await authenticate(token, deadlineAtMs);
-    await admit(user, req.method);
-    if (Date.now() >= deadlineAtMs) throw new AiRequestIntegrityError(504);
     const livePilot = devLivePilotEnabled();
+    if (livePilot) {
+      observe('gateway_auth_started');
+      res.once('finish', () =>
+        observe('gateway_response_finished', { status: res.statusCode }),
+      );
+    }
+    const user = await authenticate(token, deadlineAtMs);
+    if (livePilot) observe('gateway_auth_complete');
+    await admit(user, req.method);
+    if (livePilot) observe('gateway_redis_admitted');
+    if (Date.now() >= deadlineAtMs) throw new AiRequestIntegrityError(504);
     const liveAppend =
       livePilot &&
       req.method === 'POST' &&
@@ -241,9 +249,6 @@ export async function forwardAiConversation(
       observe('gateway_admitted', {
         remainingMs: Math.max(0, deadlineAtMs - Date.now()),
       });
-      res.once('finish', () =>
-        observe('gateway_response_finished', { status: res.statusCode }),
-      );
     }
     const { permissions: permissionList, ...identity } = user;
     const permissions = JSON.stringify(permissionList),
@@ -272,6 +277,7 @@ export async function forwardAiConversation(
         .update(`${user.id}:${user.tenantId}:${permissions}`)
         .digest('hex'),
       deadlineAtMs,
+      requestId,
     });
     const signed = new AiRequestIntegritySigner(config).seal(descriptor);
     await new Promise<void>((resolve) => {
@@ -295,6 +301,8 @@ export async function forwardAiConversation(
         signed,
         serviceOrigin,
         (upstream) => {
+          if (livePilot)
+            observe('gateway_ai_headers', { status: upstream.statusCode });
           const chunks: Buffer[] = [];
           let length = 0;
           upstream.on('data', (chunk: Buffer) => {

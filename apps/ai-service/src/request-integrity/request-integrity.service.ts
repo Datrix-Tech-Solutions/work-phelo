@@ -1,3 +1,4 @@
+import { bindDevRequestTiming, recordDevRequestTiming } from '../common/dev-request-timing';
 import {
   ForbiddenException,
   GatewayTimeoutException,
@@ -261,10 +262,15 @@ export class RequestIntegrityService {
         ]),
       )
       .digest();
+    if (pilot) {
+      bindDevRequestTiming(proof.requestId);
+      recordDevRequestTiming('ai_signed_proof_verified');
+    }
     await this.nonces.consume(digest, proof.iat * 1000, proof.exp * 1000, proof.deadlineAtMs, {
       tenantId: user.tenantId,
       ownerUserId: user.id,
     });
+    if (pilot) recordDevRequestTiming('ai_nonce_committed');
     const effectiveDeadline = Math.min(proof.deadlineAtMs, proof.exp * 1000);
     if (effectiveDeadline <= Date.now()) throw new GatewayTimeoutException();
     const context = Object.freeze({}) as VerifiedAiRequest;
