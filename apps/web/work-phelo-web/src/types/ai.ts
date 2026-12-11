@@ -3,6 +3,12 @@
 export interface AiEligibility {
   eligible: boolean;
   inferenceAvailable: boolean;
+  livePilotStatus?:
+    | 'not_enrolled'
+    | 'not_permitted'
+    | 'temporarily_disabled'
+    | 'budget_exhausted'
+    | 'available';
   livePilot?: {
     questions: string[];
     topics?: { id: string; label: string; question: string; followUps: string[] }[];
