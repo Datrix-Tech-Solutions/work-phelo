@@ -344,7 +344,7 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(workflow).toContain('secrets.DEV_AI_MIGRATION_DATABASE_URL');
     expect(workflow).toContain('secrets.DEV_AI_DATABASE_URL');
     expect(workflow).toContain('StrictHostKeyChecking=yes');
-    const hostWorkflow = workflow.split('      - name: Compare the staged OpenAI key')[0];
+    const hostWorkflow = workflow.split('      - name: Validate the staged OpenAI key')[0];
     expect(hostWorkflow).not.toContain('AI_DEV_OPENAI_API_KEY');
     expect(workflow).toContain('[[ "$BOOTSTRAP" == false && "$LIVE" == false ]]');
     expect(workflow).toContain('touch "$directory/bundle/inspect-only"');
@@ -362,24 +362,23 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(migrator).toContain('SET TRANSACTION READ ONLY');
   });
 
-  it('privately matches a staged key only against a valid operator reference', () => {
-    const { compareKey, hasRuntimeKeyShape } = loadGateway(
-      join(root, '.github/scripts/dev-ai-check-key-identity.cjs'),
-    ) as {
-      compareKey: (key?: string, reference?: string) => string;
-      hasRuntimeKeyShape: (key?: string) => boolean;
-    };
-    const synthetic = 'credential-fixture-only';
-    const reference = createHash('sha256').update(synthetic).digest('hex');
-    expect(compareKey(synthetic, reference)).toBe('match');
-    expect(compareKey('different-fixture', reference)).toBe('mismatch');
-    expect(compareKey(synthetic)).toBe('reference-missing');
-    expect(compareKey(undefined, reference)).toBe('invalid-input');
-    expect(compareKey(synthetic, 'invalid')).toBe('invalid-input');
-    expect(compareKey(synthetic + '\n', reference)).toBe('invalid-input');
-    expect(hasRuntimeKeyShape(synthetic)).toBe(true);
-    expect(hasRuntimeKeyShape('Bearer ' + synthetic)).toBe(false);
-    expect(hasRuntimeKeyShape('x'.repeat(513))).toBe(false);
+  it('requires a plausible staged DEV key without any comparison reference', () => {
+    const { providerKeyStatus } = loadGateway(
+      join(root, '.github/scripts/dev-ai-check-provider-key.cjs'),
+    ) as { providerKeyStatus: (key?: string) => string };
+    expect(providerKeyStatus('sk-proj-fixture-only')).toBe('accepted');
+    expect(providerKeyStatus(undefined)).toBe('missing');
+    expect(providerKeyStatus('sk-')).toBe('invalid-prefix');
+    expect(providerKeyStatus('a'.repeat(64))).toBe('invalid-prefix');
+    expect(providerKeyStatus('Bearer sk-fixture')).toBe('contains-space-or-non-printable-ascii');
+    expect(providerKeyStatus('sk-fixture\n')).toBe('contains-space-or-non-printable-ascii');
+    expect(providerKeyStatus('sk-fixturé')).toBe('contains-space-or-non-printable-ascii');
+    expect(providerKeyStatus('sk-' + 'x'.repeat(510))).toBe('length-out-of-range');
+    const workflow = readFileSync(
+      join(root, '.github/workflows/dev-ai-database-bootstrap.yml'),
+      'utf8',
+    );
+    expect(workflow).not.toContain('AI_DEV_OPENAI_KEY_SHA256');
   });
 
   it('retires only the AI migrator after verifying migrations and the runtime ledger', () => {

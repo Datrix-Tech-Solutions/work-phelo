@@ -437,16 +437,12 @@ connection, verifies effective grants, and reads aggregate ledger state in a
 read-only transaction. It does not apply migrations, change roles, or use the
 retired migration credential. Restore the mode to `migrate` after inspection.
 
-An operator can supply the SHA-256 of the exact credential from its verified
-private source as the temporary DEV environment secret
-`AI_DEV_OPENAI_KEY_SHA256`. Use the SHA-256 of the credential value without
-line endings. The inspection compares it with the staged DEV key in a separate
-runner step and prints only the result. The key and reference never go to the
-host inventory. A match identifies the stored credential by the supplied
-reference. The operator must still link that source to the dashboard key and
-verify project settings. Remove the reference secret after verification.
-A missing reference permits the ledger inspection to finish and leaves key
-identity unverified.
+Store the verified project credential in the DEV environment secret
+`AI_DEV_OPENAI_API_KEY`. The inspection checks presence and plausible OpenAI key
+syntax in a separate runner step. It prints only the result, and the credential
+does not go to the host inventory. No fingerprint reference or provider
+request is required. Format validation does not establish project ownership,
+entitlement, or billing. Use the existing dashboard verification for those.
 
 ### Initialize fresh shared DEV AI roles using the deployment identity
 

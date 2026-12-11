@@ -9,7 +9,7 @@ on:
       - .github/scripts/dev-ai-database-bootstrap.sh
       - .github/scripts/dev-ai-db-migrator.cjs
       - .github/scripts/dev-ai-retire-migrator.cjs
-      - .github/scripts/dev-ai-check-key-identity.cjs
+      - .github/scripts/dev-ai-check-provider-key.cjs
       - .github/scripts/dev-ai-shared-database-target.cjs
 
 permissions:
@@ -140,9 +140,8 @@ jobs:
             -o "UserKnownHostsFile=$directory/known_hosts" -o IdentitiesOnly=yes \
             -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes \
             -i "$directory/identity" -l "$DEV_USER" -- "$DEV_HOST" "$remote"
-      - name: Compare the staged OpenAI key with the private operator reference
+      - name: Validate the staged OpenAI key without contacting the provider
         if: steps.operation.outputs.mode == 'inspect'
         env:
           AI_DEV_OPENAI_API_KEY: ${{ secrets.AI_DEV_OPENAI_API_KEY }}
-          AI_DEV_OPENAI_KEY_SHA256: ${{ secrets.AI_DEV_OPENAI_KEY_SHA256 }}
-        run: node .github/scripts/dev-ai-check-key-identity.cjs
+        run: node .github/scripts/dev-ai-check-provider-key.cjs
