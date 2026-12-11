@@ -58,7 +58,8 @@ export function cardClass(extra?: string, border?: 'module' | 'glass') {
   void border;
   return cn(
     'bg-(--glass-subtle,rgba(255,255,255,0.3)) backdrop-blur-xl backdrop-saturate-150 rounded-xl',
-    'border border-(--glass-border,rgba(255,255,255,0.55))',
+    // Mostly white in light mode; dark mode keeps the plain glass edge.
+    'border border-[color-mix(in_srgb,white_var(--card-edge,75%),var(--glass-border,rgba(255,255,255,0.55)))] [[data-theme=dark]_&]:[--card-edge:0%]',
     'shadow-[0_20px_40px_-40px_rgba(0,0,0,0.12),0_2px_8px_-2px_rgba(0,0,0,0.12),inset_0_1px_0_0_var(--glass-highlight,rgba(255,255,255,0.65))]',
     extra,
   );

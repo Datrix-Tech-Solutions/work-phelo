@@ -4,7 +4,13 @@ import Link from 'next/link';
 import { LucideIcon } from 'lucide-react';
 import { TrendBadge } from '@/components/atoms/TrendBadge';
 import { Skeleton } from '@/components/atoms/Skeleton';
-import { cardClass, cn, interactiveCardClass, waterIconStyle } from '@/lib/utils';
+import {
+  cardClass,
+  chartCardHoverClass,
+  cn,
+  interactiveCardClass,
+  waterIconStyle,
+} from '@/lib/utils';
 
 interface KpiCardProps {
   label: string;
@@ -61,6 +67,7 @@ export function KpiCard({
         cn(
           'flex items-center gap-2',
           compact ? 'px-2 py-1.5' : 'p-2',
+          chartCardHoverClass,
           clickable && interactiveCardClass(selected),
         ),
         'glass',
