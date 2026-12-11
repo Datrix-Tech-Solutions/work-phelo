@@ -1,6 +1,35 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+render_rules() {
+  local provider="$1" database="$2" transaction="${3:-}" database_elements=
+  if [[ -n "$database" ]]; then
+    database_elements="elements = { $database };"
+  fi
+  cat <<NFT
+$transaction
+table inet workphelo_ai_egress {
+  set provider_v4 { type ipv4_addr; elements = { $provider }; }
+  set database_v4 { type ipv4_addr; $database_elements }
+  chain output {
+    type filter hook output priority filter; policy drop;
+    oifname "lo" accept
+    ct direction reply accept
+    ip daddr @database_v4 tcp dport 5432 accept
+    ip daddr @provider_v4 tcp dport 443 accept
+    meta l4proto tcp reject with tcp reset
+  }
+}
+NFT
+}
+
+# Render only, without host privileges or state, for the deployment regression tests.
+if [[ "${1:-}" == render-rules ]]; then
+  [[ "$#" == 3 ]]
+  render_rules "$2" "$3"
+  exit
+fi
+
 state_dir=/var/www/apps/dev.workphelo.datrixtechsolutions.com/work-phelo/.dev-ai-egress
 mode="${1:-}"
 revision="${2:-}"
@@ -33,21 +62,7 @@ install_policy() {
     transaction='delete table inet workphelo_ai_egress'
   fi
   # This transaction changes only the target container's network namespace.
-  nsenter --net="/proc/$owner/fd/8" nft -f - <<NFT
-$transaction
-table inet workphelo_ai_egress {
-  set provider_v4 { type ipv4_addr; elements = { $provider }; }
-  set database_v4 { type ipv4_addr; ${database:+elements = \{ $database \};} }
-  chain output {
-    type filter hook output priority filter; policy drop;
-    oifname "lo" accept
-    ct direction reply accept
-    ip daddr @database_v4 tcp dport 5432 accept
-    ip daddr @provider_v4 tcp dport 443 accept
-    meta l4proto tcp reject with tcp reset
-  }
-}
-NFT
+  render_rules "$provider" "$database" "$transaction" | nsenter --net="/proc/$owner/fd/8" nft -f -
   exec 8<&-
 }
 
@@ -57,7 +72,7 @@ stop_container() {
 }
 
 rehearse() (
-  local ai image fixture pid result log
+  local ai image fixture pid result log database
   ai="$(find_ai)"
   [[ "$ai" =~ ^[a-f0-9]{12,64}$ ]]
   image="$(docker inspect --format '{{.Image}}' "$ai")"
@@ -68,7 +83,13 @@ rehearse() (
   log="$(mktemp)"
   trap 'docker rm -f "$fixture" >/dev/null 2>&1 || true; rm -f -- "$log"' EXIT
   pid="$(docker inspect --format '{{.State.Pid}}' "$fixture")"
-  install_policy "$fixture" "$pid" "$(ipv4_set api.openai.com)" ""
+  local provider
+  provider="$(ipv4_set api.openai.com)"
+  for database in '' '192.0.2.10,192.0.2.11'; do
+    render_rules "$provider" "$database" | nsenter -t "$pid" -n nft --check -f -
+  done
+  echo 'nftables accepted empty and populated PostgreSQL sets in the disposable AI namespace.'
+  install_policy "$fixture" "$pid" "$provider" ""
   docker exec "$fixture" node -e '
     const { connect } = require("node:net");
     const socket = connect({host:"example.com", port:443, family:4});
