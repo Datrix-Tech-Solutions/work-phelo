@@ -373,31 +373,53 @@ preflight_runtime_env "$INVENTORY_SERVICE_IMAGE" "${DEPLOY_PATH}/apps/inventory-
 # Validate both ends and the key ID before either service is replaced.
 docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/api-gateway/.env.dev" \
   "$API_GATEWAY_IMAGE" node -e '
-    const {devLivePilotEnabled, parseAiSigningConfig} = require("./dist/proxy/ai-request-integrity.js");
+    let check = "runtime modules";
     try {
-      if (devLivePilotEnabled() !== (process.env.AI_DEV_LIVE_PILOT_ENABLED === "true") ||
-          parseAiSigningConfig(process.env).enabled !== devLivePilotEnabled()) process.exit(1);
-    } catch { process.exit(1); }'
+      const {devLivePilotEnabled, parseAiSigningConfig} = require("./dist/proxy/ai-request-integrity.js");
+      check = "live mode";
+      if (devLivePilotEnabled() !== (process.env.AI_DEV_LIVE_PILOT_ENABLED === "true"))
+        throw Error();
+      check = "signing configuration";
+      if (parseAiSigningConfig(process.env).enabled !== devLivePilotEnabled()) throw Error();
+    } catch {
+      console.error("DEV Gateway AI preflight failed: " + check);
+      process.exit(1);
+    }' || die "DEV Gateway AI runtime preflight failed"
 docker run --rm --network none --env-file "${DEPLOY_PATH}/apps/ai-service/.env.dev" \
   -e "EXPECTED_AI_SIGNING_KEY_ID=${AI_REQUEST_SIGNING_KEY_ID:-}" "$AI_SERVICE_IMAGE" node -e '
+    let check = "runtime modules";
+    let ConfigurationError;
     try {
-      const {parseRuntimeEnv}=require("./dist/config/runtime-env.js");
-      const c=parseRuntimeEnv(process.env);
-      if (!c.AI_AUTHENTICATED_ROUTES_ENABLED || c.AI_ENABLED || c.AI_MOCK_ENABLED || c.AI_INTERNAL_DEMO_ENABLED) process.exit(1);
+      const runtime = require("./dist/config/runtime-env.js");
+      ConfigurationError = runtime.RuntimeConfigurationError;
+      check = "runtime configuration";
+      const c = runtime.parseRuntimeEnv(process.env);
+      check = "feature boundaries";
+      if (!c.AI_AUTHENTICATED_ROUTES_ENABLED || c.AI_ENABLED || c.AI_MOCK_ENABLED || c.AI_INTERNAL_DEMO_ENABLED) throw Error();
       if (c.AI_DEV_LIVE_PILOT_ENABLED) {
-        const keys=JSON.parse(c.AI_REQUEST_VERIFICATION_KEYS);
-        if (!keys.some(key => key.id === process.env.EXPECTED_AI_SIGNING_KEY_ID)) process.exit(1);
-        const {matchesDevPilotEnvelope}=require("./dist/inference/dev-live-pilot.service.js");
-        const {PRODUCT_GUIDANCE_CATALOG}=require("./dist/inference/demo-guidance.js");
-        const policy=c.AI_DEV_LIVE_PILOT_POLICY;
-        if (policy.expiresAtMs <= Date.now() || policy.entries.some(({entryId}) => {
-          const entry=PRODUCT_GUIDANCE_CATALOG.entries.find(({id}) => id === entryId);
+        check = "Gateway verification key binding";
+        const keys = JSON.parse(c.AI_REQUEST_VERIFICATION_KEYS);
+        if (!keys.some(key => key.id === process.env.EXPECTED_AI_SIGNING_KEY_ID)) throw Error();
+        check = "disclosure and policy modules";
+        const {matchesDevPilotEnvelope} = require("./dist/inference/dev-live-pilot.service.js");
+        const {PRODUCT_GUIDANCE_CATALOG} = require("./dist/inference/demo-guidance.js");
+        const policy = c.AI_DEV_LIVE_PILOT_POLICY;
+        check = "policy expiry";
+        if (policy.expiresAtMs <= Date.now()) throw Error();
+        check = "approved envelope binding";
+        if (policy.entries.some(({entryId}) => {
+          const entry = PRODUCT_GUIDANCE_CATALOG.entries.find(({id}) => id === entryId);
           return !entry || !matchesDevPilotEnvelope(policy, entry.question);
-        })) process.exit(1);
+        })) throw Error();
       } else if (Object.entries(c).some(([k,v])=>k.endsWith("_ENABLED")&&k!=="AI_AUTHENTICATED_ROUTES_ENABLED"&&v!==false)) {
-        process.exit(1);
+        throw Error();
       }
-    } catch { process.exit(1); }'
+    } catch (error) {
+      const field = ConfigurationError && error instanceof ConfigurationError &&
+        /^Invalid or missing AI runtime configuration: ([A-Z0-9_]+(?:\/[A-Za-z0-9_]+)*)$/.exec(error.message)?.[1];
+      console.error("DEV AI preflight failed: " + check + (field ? " (" + field + ")" : ""));
+      process.exit(1);
+    }' || die "DEV AI service runtime preflight failed"
 log "✓ Runtime env validation passed"
 
 section "Infrastructure Services"

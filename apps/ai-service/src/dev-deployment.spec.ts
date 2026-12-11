@@ -528,6 +528,39 @@ describe('DEV eligibility-only deployment contract', () => {
     ]);
   });
 
+  it('classifies rejected live deployment preflights without logging input values', () => {
+    const preflight = script
+      .split('node -e \'\n    let check = "runtime modules";')[2]
+      .split("\n    }' || die")[0];
+    const run = new Function(
+      'require',
+      'process',
+      'console',
+      'let check = "runtime modules";' + preflight + '\n    }',
+    );
+    class RuntimeConfigurationError extends Error {}
+    const fail = (message: string) => {
+      const logger = { error: jest.fn() };
+      const exit = jest.fn();
+      run(
+        () => ({
+          RuntimeConfigurationError,
+          parseRuntimeEnv() {
+            throw new RuntimeConfigurationError(message);
+          },
+        }),
+        { env: { AI_DEV_OPENAI_API_KEY: 'sensitive-fixture-value' }, exit },
+        logger,
+      );
+      expect(exit).toHaveBeenCalledWith(1);
+      return logger.error.mock.calls.flat().join(' ');
+    };
+    expect(fail('Invalid or missing AI runtime configuration: AI_REQUEST_VERIFICATION_KEYS')).toBe(
+      'DEV AI preflight failed: runtime configuration (AI_REQUEST_VERIFICATION_KEYS)',
+    );
+    expect(fail('sensitive-fixture-value')).toBe('DEV AI preflight failed: runtime configuration');
+  });
+
   it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
