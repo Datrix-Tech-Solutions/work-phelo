@@ -136,32 +136,54 @@ function Composer({
   onDraftChange,
   canSend,
   onSend,
+  previousQuestion,
 }: {
   draft: string;
   onDraftChange: (draft: string) => void;
   canSend: boolean;
   onSend: () => void;
+  previousQuestion?: string;
 }) {
   const eligibility = useAiEligibility().data;
-  const suggestions = eligibility?.livePilot?.questions ?? eligibility?.demo?.questions ?? [];
+  const pilot = eligibility?.livePilot;
+  const activeTopic = pilot?.topics?.find(
+    ({ question, followUps }) =>
+      question === previousQuestion ||
+      (previousQuestion !== undefined && followUps.includes(previousQuestion)),
+  );
+  const followUps = activeTopic?.followUps ?? [];
+  const suggestions = [...followUps, ...(pilot?.questions ?? eligibility?.demo?.questions ?? [])];
+  const unsupported = !!pilot && !!draft.trim() && !suggestions.includes(draft);
+  const submit = () => {
+    if (!unsupported && canSend) onSend();
+  };
 
   return (
     <div className="mx-auto w-full max-w-3xl shrink-0">
       <div className="shrink-0 border-t border-gray-100 px-2 pt-2">
         <SearchSelect
-          placeholder="Suggested questions"
+          placeholder={followUps.length ? 'Follow-up or switch topic' : 'Suggested questions'}
           options={suggestions.map((question) => ({ value: question, label: question }))}
           // Picking one only fills the box below, so it can be read or edited before sending.
           value=""
           onChange={onDraftChange}
         />
+        {pilot && (
+          <p className="px-1 pt-1 text-xs text-gray-600">
+            {unsupported
+              ? 'Choose an exact suggested question for this topic, or select a topic starter.'
+              : activeTopic
+                ? activeTopic.label + ' guidance · Switch topics with a starter question.'
+                : 'Choose a product guidance question. Chat cannot look up tenant records.'}
+          </p>
+        )}
       </div>
 
       <form
         className="shrink-0 p-2"
         onSubmit={(e) => {
           e.preventDefault();
-          onSend();
+          submit();
         }}
       >
         <div className="rounded-xl border border-gray-200 p-2 transition focus-within:border-(--module-btn-bg,var(--color-brand)) focus-within:ring-2 focus-within:ring-(--module-btn-bg,var(--color-brand))/20">
@@ -174,16 +196,16 @@ function Composer({
               // Enter sends and Shift+Enter breaks the line, unless a word is still being composed.
               if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
               e.preventDefault();
-              onSend();
+              submit();
             }}
             aria-label="Message"
-            placeholder="Type a message"
+            placeholder={pilot ? 'Choose a suggested question' : 'Type a message'}
             className="block w-full resize-none bg-transparent px-1 text-sm text-gray-900 focus:outline-none"
           />
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={!canSend || !draft.trim()}
+              disabled={!canSend || !draft.trim() || unsupported}
               aria-label="Send message"
               className="rounded-lg p-1.5 text-(--module-btn-bg,var(--color-brand)) transition hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-transparent"
             >
@@ -241,6 +263,15 @@ function ConversationView({
     return () => clearTimeout(timer);
   }, [firstQuestion, onFirstQuestionSent, mutate]);
 
+  const lastReply = messages.at(-1);
+  const lastQuestion = messages.at(-2);
+  const previousQuestion =
+    !conversation.hasNextPage &&
+    lastReply?.role === 'ASSISTANT' &&
+    lastQuestion?.role === 'USER' &&
+    lastQuestion.sequence + 1 === lastReply.sequence
+      ? lastQuestion.content
+      : undefined;
   const canSend = !send.isPending && conversation.isSuccess;
   const ask = (text: string) => {
     const content = text.trim();
@@ -328,7 +359,13 @@ function ConversationView({
         </div>
       </div>
 
-      <Composer draft={draft} onDraftChange={setDraft} canSend={canSend} onSend={sendDraft} />
+      <Composer
+        draft={draft}
+        onDraftChange={setDraft}
+        canSend={canSend}
+        onSend={sendDraft}
+        previousQuestion={previousQuestion}
+      />
     </div>
   );
 }
