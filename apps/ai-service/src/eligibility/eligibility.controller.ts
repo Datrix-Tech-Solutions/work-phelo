@@ -3,7 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import { TrustedContextService } from '../auth/trusted-context.service';
 import { DevLivePilotPolicy, isDevPilotPrincipal } from '../config/runtime-env';
-import { listDevLiveGuidance } from '../inference/dev-live-guidance';
+import { guidanceTopics } from '../inference/dev-contextual-guidance';
+import { matchesDevPilotEnvelope } from '../inference/dev-live-pilot.service';
+import { followUpTopic, listDevLiveGuidance } from '../inference/dev-live-guidance';
 import { DEMO_DISCLAIMER, DEMO_GUIDANCE } from '../inference/demo-guidance';
 
 @Controller()
@@ -19,16 +21,35 @@ export class EligibilityController {
     if (this.config.get<boolean>('AI_DEV_LIVE_PILOT_ENABLED') === true && policy) {
       const { tenantId, id } = this.trusted.verifyRequest(request);
       if (isDevPilotPrincipal(policy, tenantId, id)) {
-        const questions = listDevLiveGuidance()
-          .filter(({ binding, envelopeSha256 }) =>
-            policy.entries.some(
-              (entry) =>
-                entry.entryId === binding.entryId && entry.envelopeSha256 === envelopeSha256,
-            ),
-          )
+        const approved = listDevLiveGuidance().filter(({ input }) =>
+          matchesDevPilotEnvelope(policy, input.question),
+        );
+        const questions = approved
+          .filter(({ binding }) => !followUpTopic(binding.entryId))
           .map(({ input }) => input.question);
+        const topics = guidanceTopics.flatMap(({ id, label }) => {
+          const starter = approved.find(({ binding }) => binding.entryId === id);
+          if (!starter) return [];
+          return [
+            {
+              id,
+              label,
+              question: starter.input.question,
+              followUps: approved
+                .filter(({ binding }) => followUpTopic(binding.entryId) === id)
+                .map(({ input }) => input.question),
+            },
+          ];
+        });
         if (questions.length)
-          return { eligible: true, inferenceAvailable: true, livePilot: { questions } };
+          return {
+            eligible: true,
+            inferenceAvailable: true,
+            livePilot: {
+              questions,
+              ...(topics.some(({ followUps }) => followUps.length) ? { topics } : {}),
+            },
+          };
       }
     }
     const demo =
