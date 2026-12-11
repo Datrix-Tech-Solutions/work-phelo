@@ -565,6 +565,94 @@ describe('DEV eligibility-only deployment contract', () => {
     }
   });
 
+  it('reconciles the receipt and stored pair without exposing protected fields', () => {
+    const script = readFileSync(join(root, '.github/scripts/dev-ai-reconcile-attempt.sh'), 'utf8');
+    const body = script.split("<<'AUDIT'\n")[1].split('\nAUDIT')[0];
+    expect(script).not.toContain('api.openai.com');
+    const fixture = `
+      const assert = require('node:assert/strict');
+      const mockHash = require('node:crypto').createHash;
+      const secret = 'PRIVATE_IDEMPOTENCY';
+      const at = new Date('2026-12-11T13:25:00Z');
+      const scope = (tenant, owner, key) => JSON.stringify(['ai.append.v1', tenant, owner, key]);
+      let readOnly = false;
+      let query = 0;
+      const tx = {
+        async $executeRaw(strings) {
+          assert.equal(strings.join(''), 'SET TRANSACTION READ ONLY');
+          readOnly = true;
+        },
+        async $queryRaw(strings) {
+          assert.equal(readOnly, true);
+          query++;
+          if (query === 1) return [{ restricted: true, readOnly: true }];
+          if (query === 2) return [
+            { policyRevision: 1, costMicros: 2176, completedAt: null },
+            {
+              policyRevision: 3, costMicros: 2176, claimedAt: at, completedAt: at,
+              operationId: mockHash('sha256').update(scope(
+                '9db48b60-2903-4475-ae2e-96f0ea378ac5',
+                '01040417-9ce6-4d12-ba63-174f4c05c8ac',
+                process.env.FIXTURE_MISMATCH === 'true' ? 'different' : secret
+              )).digest('hex'),
+              providerRequestId: 'req_auditfixture', providerResponseId: 'resp_auditfixture',
+              inputTokens: 143, outputTokens: 61,
+            },
+          ];
+          if (query === 3) return [{
+            idempotencyKey: secret, resultConversationId: '11111111-1111-4111-8111-111111111111',
+            resultMessageId: '22222222-2222-4222-8222-222222222222',
+          }];
+          assert.match(strings.join(''), /AiConversationMessage/);
+          return [
+            { role: 'USER', status: 'STORED', encrypted: true, content: 'PRIVATE_PROMPT' },
+            { role: 'ASSISTANT', status: 'STORED', encrypted: true, ciphertext: 'PRIVATE_CIPHERTEXT' },
+          ];
+        },
+      };
+      const originalRequire = require;
+      require = (name) => {
+        if (name === './dist/persistence/retention-policy') return { appendReceiptLockScope: scope };
+        if (name === './prisma/generated/client') return { PrismaClient: class {
+          $transaction(callback) { return callback(tx); }
+          async $disconnect() {}
+        }};
+        return originalRequire(name);
+      };
+    `;
+    for (const mismatch of ['false', 'true']) {
+      const run = spawnSync(process.execPath, ['-e', fixture + body], {
+        encoding: 'utf8',
+        env: {
+          DEPLOY_ENV: 'dev',
+          DATABASE_URL:
+            'postgresql://pilot_app.abcdefghijklmnopqrst:PRIVATE_CREDENTIAL@fixture.pooler.supabase.com/db?schema=ai',
+          FIXTURE_MISMATCH: mismatch,
+        },
+      });
+      expect(run.stdout + run.stderr).not.toContain('PRIVATE_');
+      if (mismatch === 'true') {
+        expect(run.status).toBe(1);
+        expect(run.stdout).toBe('');
+      } else {
+        expect(run.status).toBe(0);
+        const summary: unknown = JSON.parse(
+          run.stdout.slice('dev_ai_provider_reconciliation='.length),
+        );
+        expect(summary).toMatchObject({
+          storedEncryptedPair: true,
+          originalHeldMicros: 2176,
+          successfulHeldMicros: 2176,
+          messageRoles: ['USER', 'ASSISTANT'],
+          providerRequestId: 'req_auditfixture',
+          providerResponseId: 'resp_auditfixture',
+          inputTokens: 143,
+          outputTokens: 61,
+        });
+      }
+    }
+  });
+
   it('filters incident logs to allowlisted stages and detail timing fields', () => {
     const script = readFileSync(join(root, '.github/scripts/dev-ai-attempt-audit.sh'), 'utf8');
     const filter = script.split("node -e '\n")[1].split("\n  '")[0];
