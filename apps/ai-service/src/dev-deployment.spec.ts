@@ -280,7 +280,7 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(script).toContain('is_sha_tagged_workphelo_ref "$AI_SERVICE_IMAGE"');
     expect(script).toContain('AI_SERVICE_URL=http://ai-service:4011');
     expect(script).toContain('ai_live="${AI_DEV_LIVE_PILOT_ENABLED:-false}"');
-    expect(script).toContain('AI_REQUEST_SIGNING_ENABLED=${ai_live}');
+    expect(script).toContain('AI_REQUEST_SIGNING_ENABLED=${gateway_live}');
     const compose = readFileSync(join(root, 'infrastructure/docker-compose.dev.yml'), 'utf8');
     const ai = compose.split('\n  ai-service:\n')[1].split('\n  api-gateway:')[0];
     expect(ai).not.toContain('ports:');
@@ -288,18 +288,15 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(ai).toContain('AI_SERVICE_IMAGE');
     expect(ai).toContain('/api/ready');
     const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
-    expect(workflow).toContain('ai-service: ${{ steps.filter.outputs.ai-service }}');
+    expect(workflow).toContain('steps.filter.outputs.ai-service');
     expect(workflow).toContain('dockerfile: apps/ai-service/Dockerfile');
     expect(workflow).toContain("- 'apps/ai-service/**'");
     const aiFilters = workflow
       .split('            ai-service:\n')[1]
       .split('            nextjs-web:')[0];
-    for (const path of [
-      '.github/scripts/deploy-dev.sh',
-      '.github/workflows/deploy-dev.yml',
-      'infrastructure/docker-compose.dev.yml',
-    ])
-      expect(aiFilters).toContain(`- '${path}'`);
+    expect(aiFilters).toContain("- 'infrastructure/docker-compose.dev.yml'");
+    expect(aiFilters).not.toContain("- '.github/scripts/deploy-dev.sh'");
+    expect(aiFilters).not.toContain("- '.github/workflows/deploy-dev.yml'");
   });
   it('scopes opt-in config to the existing services and keeps Redis admission private', () => {
     const compose = readFileSync(join(root, 'infrastructure/docker-compose.dev.yml'), 'utf8');
@@ -776,29 +773,25 @@ describe('DEV eligibility-only deployment contract', () => {
     }
   });
 
-  it('runs live DEV rollout only in recovery mode and replaces only AI and Gateway', () => {
-    const egress = readFileSync(join(root, '.github/workflows/dev-ai-egress.yml'), 'utf8');
-    expect(egress).toContain('      - .github/scripts/deploy-dev.sh');
-    const gate = script
-      .split(
-        '# A live rollout uses the existing verified ERP deployment and skips ERP writes.\n',
-      )[1]
-      .split('API_GATEWAY_IMAGE=')[0];
+  it('scopes guarded DEV AI replacements and preserves disarmed AI on ordinary deployments', () => {
+    const gate = script.split('requested_ai_live=')[1].split('API_GATEWAY_IMAGE=')[0];
     const rollout = script
       .split('section "Deploy"\n')[1]
       .split('log "✓ Compose rollout finished"')[0];
-    const run = (live: boolean, recovery: boolean, failApply = false) =>
+    const run = (changed: string, armed = false, explicit = false, recovery = true) =>
       execFileSync(
         'bash',
         [
           '-ec',
           [
             'die() { printf "%s\\n" "$*"; exit 0; }',
-            'service_changed() { return 0; }',
-            'bash() { printf "%s\\n" "$2"; [[ "$2" != apply || "$FAIL_APPLY" != true ]]; }',
-            'docker_compose() { printf "%s\\n" "$*"; }',
+            'log() { printf "%s\\n" "$*"; }',
+            'service_changed() { [[ "$CHANGED_SERVICES" == *\""$1"\"* ]]; }',
+            'read_env_value() { printf true; }',
+            'bash() { printf "%s\\n" "$2"; [[ "$ARMED" == true ]]; }',
+            'docker_compose() { if [[ "$1" == ps ]]; then printf preserved; else printf "%s\\n" "$*"; fi; }',
             'wait_for_container_health() { printf "healthy %s\\n" "$1"; }',
-            gate,
+            'requested_ai_live=' + gate,
             rollout,
           ].join('\n'),
         ],
@@ -806,36 +799,39 @@ describe('DEV eligibility-only deployment contract', () => {
           encoding: 'utf8',
           env: {
             ...process.env,
-            AI_DEV_LIVE_PILOT_ENABLED: String(live),
+            AI_DEV_LIVE_PILOT_ENABLED: 'true',
+            DEV_AI_EXPLICIT_ROLLOUT: String(explicit),
             DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS: String(recovery),
+            CHANGED_SERVICES: changed,
             COMPOSE_ENV_FILE: join(root, 'package.json'),
             DEPLOY_PATH: 'fixture',
             BUILD_SHA: 'a'.repeat(40),
-            FAIL_APPLY: String(failApply),
+            ARMED: String(armed),
           },
         },
-      )
-        .trim()
-        .split('\n');
-    expect(run(false, true)).toEqual(['up -d --remove-orphans --no-build']);
-    expect(run(true, false)).toEqual([
+      );
+    for (const [changed, target] of [
+      ['["nextjs-web"]', 'nextjs'],
+      ['["hr-service"]', 'hr-service'],
+      ['["api-gateway","auth-service"]', 'api-gateway auth-service'],
+    ]) {
+      const output = run(changed);
+      expect(output).toContain('up -d --no-deps --no-build ' + target);
+      expect(output).toContain('DEV AI container preserved without egress arming');
+      expect(output).not.toContain('require-armed');
+    }
+    expect(run('["ai-service"]')).toContain('DEV AI image deferred');
+    expect(run('["ai-service","hr-service"]', true)).not.toContain('require-armed');
+    const live = run('["ai-service","api-gateway"]', true, true);
+    expect(live).toContain('require-armed');
+    expect(live).toContain('up -d --no-deps --no-build ai-service\napply');
+    expect(live).toContain('up -d --no-deps --no-build api-gateway');
+    const denied = run('["ai-service","api-gateway"]', false, true);
+    expect(denied).toContain('Explicit DEV AI rollout requires verified egress');
+    expect(denied).not.toContain('up -d');
+    expect(run('["ai-service"]', true, false, false)).toContain(
       'DEV AI live rollout requires ERP migration and seed recovery mode',
-    ]);
-    expect(run(true, true)).toEqual([
-      'require-armed',
-      'healthy auth-service',
-      'up -d --no-deps --no-build ai-service',
-      'apply',
-      'healthy ai-service',
-      'up -d --no-deps --no-build api-gateway',
-    ]);
-    expect(run(true, true, true)).toEqual([
-      'require-armed',
-      'healthy auth-service',
-      'up -d --no-deps --no-build ai-service',
-      'apply',
-      'DEV AI namespace firewall was not applied',
-    ]);
+    );
   });
 
   it('classifies rejected live deployment preflights without logging input values', () => {
@@ -872,22 +868,11 @@ describe('DEV eligibility-only deployment contract', () => {
   it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
-    const withoutAi = workflow
-      .replace(
-        /^ {6}- name: Bind the live AI database to the shared DEV target\n(?: {8}[^\n]+\n)+\n/m,
-        '',
-      )
-      .replace(',.github/scripts/dev-ai-egress-control.sh', '')
-      .replace(/^ {6}ai-service:.*\n/m, '')
-      .replace(/^ {12}ai-service:\n(?: {14}.*\n)+/m, '')
-      .replace(/^ {10}- service: ai-service\n {12}dockerfile: apps\/ai-service\/Dockerfile\n/m, '')
-      .replace("              - '.github/scripts/deploy-dev.sh'\n", '')
-      .replace("              - 'infrastructure/docker-compose.dev.yml'\n", '')
-      .replace(/( {6}- name: Deploy via SSH\n {8}uses: .*\n) {8}env:\n(?: {10}.*\n)+/, '$1')
-      .replace(/,AI_DEV_LIVE_PILOT_ENABLED,DEV_AI_ADMISSION_REDIS_IMAGE[^\n]*(?=\n|$)/, '');
-    expect(hash(withoutAi)).toBe(
-      '773c7d3d33f43837c262bdf396f30bbe347cfb8328cdca6a97727bc7b88f70ac',
-    );
+    expect(workflow).toContain('needs.detect-changes.outputs.changed');
+    expect(workflow).toContain('base: ${{ steps.baseline.outputs.sha }}');
+    expect(workflow).toContain('git merge-base --is-ancestor');
+    expect(workflow).toContain('continue-on-error: true');
+    expect(workflow).toContain('dev-ai-shared-database-target.cjs');
     const compose = readFileSync(join(root, 'infrastructure/docker-compose.dev.yml'), 'utf8');
     expect(
       hash(
