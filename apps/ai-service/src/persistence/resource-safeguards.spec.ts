@@ -100,6 +100,28 @@ function gate() {
     await replica?.onModuleDestroy();
     await db?.$disconnect();
   });
+  it('applies batched transaction settings locally before running operations', async () => {
+    await database.transaction(async (tx) => {
+      const [local] = await tx.$queryRaw<Record<string, string>[]>`
+        SELECT current_setting('lock_timeout') AS "lockTimeout",
+               current_setting('statement_timeout') AS "statementTimeout",
+               current_setting('idle_in_transaction_session_timeout') AS "idleTimeout",
+               current_setting('workphelo.ai_resources') AS resources,
+               current_setting('workphelo.ai_metadata_owner_nonce_limit') AS "nonceLimit"`;
+      expect(local).toEqual({
+        lockTimeout: '1500ms',
+        statementTimeout: '2500ms',
+        idleTimeout: '4s',
+        resources: 'on',
+        nonceLimit: '256',
+      });
+    });
+    const [outside] = await database.run(
+      (client) => client.$queryRaw<{ resources: string | null }[]>`
+      SELECT current_setting('workphelo.ai_resources', true) AS resources`,
+    );
+    expect(outside.resources).not.toBe('on');
+  });
   const data = (tenantId = 'tenant-a', ownerUserId = 'owner-a', expired = false) => {
     const createdAt = new Date(Date.now() - (expired ? 720 * 3600000 + 1000 : 0));
     return { tenantId, ownerUserId, createdAt, expiresAt: retentionDeadline(createdAt) };

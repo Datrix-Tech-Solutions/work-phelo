@@ -87,11 +87,17 @@ export class AiDatabaseService implements OnModuleInit, OnModuleDestroy {
           async (tx) => {
             if (performance.now() >= deadline)
               throw new ConversationOperationError(requestDeadlineAtMs === undefined ? 503 : 504);
-            await tx.$queryRaw`SELECT set_config('lock_timeout', ${String(Math.min(1500, timeout))}, true)`;
-            await tx.$queryRaw`SELECT set_config('statement_timeout', ${String(Math.min(2500, timeout))}, true)`;
-            if (this.config.get<unknown>('AI_RESOURCE_SAFEGUARDS_ENABLED') === true) {
-              await tx.$queryRaw`SELECT set_config('workphelo.ai_resources','on',true)`;
-              await tx.$queryRaw`SELECT set_config('idle_in_transaction_session_timeout','4000',true)`;
+            const safeguards = this.config.get<unknown>('AI_RESOURCE_SAFEGUARDS_ENABLED') === true;
+            // Apply transaction-local settings in one round trip before checking the lease.
+            const settings = [
+              ['lock_timeout', String(Math.min(1500, timeout))],
+              ['statement_timeout', String(Math.min(2500, timeout))],
+            ];
+            if (safeguards) {
+              settings.push(
+                ['workphelo.ai_resources', 'on'],
+                ['idle_in_transaction_session_timeout', '4000'],
+              );
               for (const [name, fallback] of [
                 ['AI_METADATA_OWNER_RECEIPT_LIMIT', 432002],
                 ['AI_METADATA_TENANT_RECEIPT_LIMIT', 4320020],
@@ -99,9 +105,18 @@ export class AiDatabaseService implements OnModuleInit, OnModuleDestroy {
                 ['AI_METADATA_TENANT_NONCE_LIMIT', 4096],
                 ['AI_METADATA_BACKLOG_GRACE_SECONDS', 120],
               ] as const) {
-                const value = this.config.get<number>(name) ?? fallback;
-                await tx.$queryRaw`SELECT set_config(${'workphelo.' + name.toLowerCase()},${String(value)},true)`;
+                settings.push([
+                  'workphelo.' + name.toLowerCase(),
+                  String(this.config.get<number>(name) ?? fallback),
+                ]);
               }
+            }
+            await tx.$queryRaw(
+              Prisma.sql`SELECT ARRAY[${Prisma.join(
+                settings.map(([name, value]) => Prisma.sql`set_config(${name}, ${value}, true)`),
+              )}] AS applied`,
+            );
+            if (safeguards) {
               const lease = executionContext.getStore();
               if (lease)
                 for (const slot of lease.slots) {

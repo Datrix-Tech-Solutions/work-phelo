@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/dev-ai-egress.yml
       - .github/scripts/dev-ai-egress-control.sh
+      - .github/scripts/dev-ai-bootstrap-inventory.sh
       - .github/scripts/deploy-dev.sh
       - .github/workflows/dev-ai-database-bootstrap.yml
       - .github/scripts/dev-ai-check-provider-key.cjs

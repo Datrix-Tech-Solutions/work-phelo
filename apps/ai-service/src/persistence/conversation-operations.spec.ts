@@ -260,7 +260,12 @@ describe('Bounded transaction failures and retries (unit fixtures)', () => {
     ][];
     const options = calls[1][1];
     expect(options.maxWait + options.timeout).toBeLessThan(5000);
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).toHaveBeenCalledWith(
+      expect.objectContaining({
+        values: ['lock_timeout', '1500', 'statement_timeout', '2500'],
+      }),
+    );
   });
   it('never retries arbitrary database/network failures or leaks driver details', async () => {
     const { service, client } = await database();
