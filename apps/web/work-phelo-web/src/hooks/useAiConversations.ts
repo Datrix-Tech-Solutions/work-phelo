@@ -38,6 +38,8 @@ async function withIdempotencyKey<T>(action: string, run: (key: string) => Promi
 
 export function aiErrorMessage(error: unknown): string {
   switch (statusOf(error)) {
+    case 400:
+      return 'Choose a suggested question for the current topic, or start another topic.';
     case 401:
       return 'Please sign in again.';
     case 403:
