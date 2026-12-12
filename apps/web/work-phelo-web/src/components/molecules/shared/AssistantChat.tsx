@@ -40,11 +40,13 @@ function ConversationList({
   activeId,
   onOpen,
   onNew,
+  readOnly,
 }: {
   activeId: string | null;
   onOpen: (id: string) => void;
   /** Replaces creating a conversation straight away. */
   onNew?: () => void;
+  readOnly: boolean;
 }) {
   const list = useAiConversationList();
   const create = useCreateAiConversation();
@@ -58,6 +60,7 @@ function ConversationList({
         <Button
           size="sm"
           onClick={onNew ?? startNew}
+          disabled={readOnly}
           isLoading={create.isPending}
           loadingText="Starting..."
         >
@@ -224,6 +227,7 @@ function ConversationView({
   firstQuestion,
   onFirstQuestionSent,
   onBack,
+  readOnly,
 }: {
   id: string;
   isPage: boolean;
@@ -231,6 +235,7 @@ function ConversationView({
   firstQuestion: string | null;
   onFirstQuestionSent: () => void;
   onBack: () => void;
+  readOnly: boolean;
 }) {
   const conversation = useAiConversation(id);
   const send = useSendAiQuestion(id);
@@ -254,14 +259,14 @@ function ConversationView({
 
   const { mutate } = send;
   useEffect(() => {
-    if (!firstQuestion) return;
+    if (!firstQuestion || readOnly) return;
     // Deferred, so that React's double run of effects in development sends it only once.
     const timer = setTimeout(() => {
       onFirstQuestionSent();
       mutate(firstQuestion);
     });
     return () => clearTimeout(timer);
-  }, [firstQuestion, onFirstQuestionSent, mutate]);
+  }, [firstQuestion, onFirstQuestionSent, mutate, readOnly]);
 
   const lastReply = messages.at(-1);
   const lastQuestion = messages.at(-2);
@@ -272,7 +277,7 @@ function ConversationView({
     lastQuestion.sequence + 1 === lastReply.sequence
       ? lastQuestion.content
       : undefined;
-  const canSend = !send.isPending && conversation.isSuccess;
+  const canSend = !readOnly && !send.isPending && conversation.isSuccess;
   const ask = (text: string) => {
     const content = text.trim();
     if (!content || !canSend) return false;
@@ -353,19 +358,28 @@ function ConversationView({
             <ErrorLine error={conversation.error} onRetry={() => void conversation.refetch()} />
           )}
           {send.isError && (
-            <ErrorLine error={send.error} onRetry={() => send.mutate(send.variables)} />
+            <ErrorLine
+              error={send.error}
+              onRetry={readOnly ? undefined : () => send.mutate(send.variables)}
+            />
           )}
           <div ref={endRef} />
         </div>
       </div>
 
-      <Composer
-        draft={draft}
-        onDraftChange={setDraft}
-        canSend={canSend}
-        onSend={sendDraft}
-        previousQuestion={previousQuestion}
-      />
+      {readOnly ? (
+        <p role="status" className="p-3 text-sm text-gray-600">
+          No AI budget is currently available for this workspace. Saved chats are still available.
+        </p>
+      ) : (
+        <Composer
+          draft={draft}
+          onDraftChange={setDraft}
+          canSend={canSend}
+          onSend={sendDraft}
+          previousQuestion={previousQuestion}
+        />
+      )}
     </div>
   );
 }
@@ -429,6 +443,8 @@ export function AssistantChat({
   const [firstQuestion, setFirstQuestion] = useState<string | null>(null);
   const clearFirstQuestion = useCallback(() => setFirstQuestion(null), []);
   const eligibility = useAiEligibility();
+  const status = eligibility.data?.livePilotStatus;
+  const budgetExhausted = status === 'budget_exhausted';
   const available =
     eligibility.data?.inferenceAvailable === true || eligibility.data?.demo?.configured === true;
 
@@ -438,10 +454,18 @@ export function AssistantChat({
         Checking your Workphelo AI access…
       </p>
     );
-  if (eligibility.isError || !available) {
+  if (eligibility.isError || (!available && !budgetExhausted)) {
+    const message =
+      status === 'not_enrolled'
+        ? 'AI is not enabled for this workspace.'
+        : status === 'not_permitted'
+          ? 'Your account does not have access to the WorkPhelo AI assistant.'
+          : status === 'temporarily_disabled'
+            ? 'The WorkPhelo AI assistant is temporarily unavailable for this workspace.'
+            : 'The WorkPhelo AI assistant is unavailable for this account.';
     return (
       <p role="status" className="p-4 text-sm text-gray-500">
-        The Workphelo AI assistant is unavailable for this account.
+        {message}
       </p>
     );
   }
@@ -465,10 +489,16 @@ export function AssistantChat({
               : 'flex flex-1',
         )}
       >
+        {budgetExhausted && !conversationId && (
+          <p role="status" className="px-4 pt-3 text-sm text-gray-600">
+            No AI budget is currently available for this workspace.
+          </p>
+        )}
         <ConversationList
           activeId={conversationId}
           onOpen={open}
           onNew={isPage ? () => setOpenId(NEW) : undefined}
+          readOnly={budgetExhausted}
         />
       </div>
       <div
@@ -487,9 +517,15 @@ export function AssistantChat({
             id={conversationId}
             isPage={isPage}
             firstQuestion={firstQuestion}
+            readOnly={budgetExhausted}
             onFirstQuestionSent={clearFirstQuestion}
             onBack={() => setOpenId(null)}
           />
+        ) : budgetExhausted ? (
+          <p role="status" className="p-3 text-sm text-gray-600">
+            No AI budget is currently available for this workspace. Open an existing conversation to
+            read it.
+          </p>
         ) : (
           <NewConversation
             onStarted={(id, question) => {
