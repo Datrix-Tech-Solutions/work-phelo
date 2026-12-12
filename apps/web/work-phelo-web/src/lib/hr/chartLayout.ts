@@ -1,4 +1,4 @@
-import type { ChartResult, ChartType } from '@/types/reports';
+import type { ChartResult, ChartType, ReportBlock } from '@/types/reports';
 
 /**
  * Where the charts of a report sit. A row has up to four places, each at least 22rem wide, and
@@ -17,12 +17,25 @@ const WIDER_PLACE_MAX = 12;
  * is along their bottom axis. Horizontal bars stay at one place and grow taller instead. */
 export function chartPlaces(chartType: ChartType | undefined, result: ChartResult | null): Places {
   if (chartType === 'SCATTER') return 2;
+  if (chartType === 'KPI') return 1;
   if (!result || chartType === 'PIE' || chartType === 'DONUT' || chartType === 'BAR_HORIZONTAL') {
     return 1;
   }
-  const count = result.rows.length * (chartType === 'BAR' ? result.measures.length : 1);
+  const count =
+    result.rows.length *
+    (chartType === 'BAR' || chartType === 'COMBO' ? result.measures.length : 1);
   if (count <= ONE_PLACE_MAX) return 1;
   return count <= WIDER_PLACE_MAX ? 1.5 : 2;
+}
+
+/**
+ * How many grid columns an analysis covers. A table or summary always takes the whole row. A
+ * chart takes the width its type and size suggest, unless its own size has been set.
+ */
+export function analysisSpan(block: ReportBlock, result: ChartResult | null, columns: number) {
+  if (!block.chartType) return columns;
+  const places = block.layout?.places ?? chartPlaces(block.chartType, result);
+  return chartSpan(places, columns);
 }
 
 /** Grid columns for a width in pixels: the places, 22rem each, plus the 0.75rem gaps. */

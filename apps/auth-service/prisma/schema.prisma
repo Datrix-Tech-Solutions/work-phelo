@@ -614,3 +614,25 @@ model AuditLog {
   @@index([tenantId, userId])
   @@schema("w_auth")
 }
+
+/// A saved Analytics report: its definition (period, analyses and layout), never the data it shows.
+/// The data is worked out again, by the service that owns each dataset, whenever it is opened.
+model AnalyticsReport {
+  id            String   @id @default(uuid())
+  tenantId      String
+  name          String
+  description   String?
+  /// TABLE or CHART, as the report builder still tells them apart.
+  type          String
+  /// The shape of `definition`, so it can grow without breaking reports saved before.
+  schemaVersion Int      @default(1)
+  definition    Json
+  createdBy     String
+  createdByName String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([tenantId, name])
+  @@index([tenantId, updatedAt])
+  @@schema("w_auth")
+}

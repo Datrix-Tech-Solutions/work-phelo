@@ -39,6 +39,13 @@ export interface ReportDatasetSchema {
   employeeField?: string;
   /** What those people are called here, when "Employee" isn't it. */
   personLabel?: string;
+  /**
+   * The shared dimensions this dataset has, each with the field that carries it. A filter set
+   * for a whole report on one of these reaches this dataset through that field. A dataset only
+   * lists a dimension when its field really means the same thing as in the others (the same
+   * departments, say): a field is never matched to another just because the names agree.
+   */
+  shared?: { dimension: string; field: string }[];
 }
 
 /** A dataset with its loader. `Db` is the service's own database client. */

@@ -1,13 +1,15 @@
 'use client';
 
+import { layoutWith } from '@/lib/hr/reportBuilder';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Badge } from '@/components/atoms/Badge';
 import { Button } from '@/components/atoms/Button';
+import { DatePicker } from '@/components/atoms/DatePicker';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { Skeleton } from '@/components/atoms/Skeleton';
+import { ReportLevelFilters } from '@/components/molecules/hr/reports/ReportLevelFilters';
 import { ReportBuilderPanel } from '@/components/organisms/hr/reports/ReportBuilderPanel';
-import { ReportView } from '@/components/organisms/hr/reports/ReportView';
+import { ReportCanvas } from '@/components/organisms/hr/reports/ReportCanvas';
 import { SaveReportModal } from '@/components/organisms/hr/reports/SaveReportModal';
 import { Modal } from '@/components/organisms/shared/Modal';
 import {
@@ -22,12 +24,24 @@ import { usePermission } from '@/hooks/hr/usePermission';
 import { useToast } from '@/hooks/useToast';
 import { apiErrorMessage } from '@/lib/apiError';
 import { formatDate } from '@/lib/formatters';
+import { copyAnalysis, newAnalysisId, withIds } from '@/lib/hr/reportBuilder';
 import { Permission } from '@/lib/permissionMap';
 import { cardClass } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth.store';
-import { ReportModule, ReportSpec, SavedReportSummary } from '@/types/reports';
+import {
+  LayoutHeight,
+  LayoutPlaces,
+  ReportBlock,
+  ReportLevelFilter,
+  ReportModule,
+  ReportSpec,
+  SavedReportSummary,
+} from '@/types/reports';
 
-const TYPE_LABEL = { TABLE: 'Table', CHART: 'Charts' } as const;
+const EMPTY_SPEC: ReportSpec = { period: {}, blocks: [] };
+
+/** The most analyses a report holds, until the server says otherwise. */
+const DEFAULT_MAX_ANALYSES = 12;
 
 interface AnalyticsViewProps {
   tenantSlug: string;
@@ -35,7 +49,11 @@ interface AnalyticsViewProps {
   home: ReportModule;
 }
 
-/** The Analytics page: one for every module, with the same saved reports whichever way you come. */
+/**
+ * The Analytics page: one for every module, with the same saved reports whichever way you come.
+ * A report is a set of analyses, each drawn from its own data, which can be added, changed,
+ * copied, moved and removed one at a time.
+ */
 export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
   const router = useRouter();
   const toast = useToast();
@@ -48,34 +66,67 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
   const update = useUpdateSavedReport();
   const remove = useDeleteSavedReport();
 
-  const [spec, setSpec] = useState<ReportSpec | null>(null);
+  const [spec, setSpec] = useState<ReportSpec>(EMPTY_SPEC);
   const [opened, setOpened] = useState<SavedReportSummary | null>(null);
-  const [builderOpen, setBuilderOpen] = useState(false);
+  /** The analysis being set up: null for a new one. Undefined while the panel is shut. */
+  const [panel, setPanel] = useState<{ id: string | null } | null>(null);
   const [saveMode, setSaveMode] = useState<'new' | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [saveError, setSaveError] = useState<string>();
 
-  // Without the permission this page is not theirs: send them back to HR.
+  // Without the permission this page is not theirs: send them back to where they came from.
   useEffect(() => {
     if (user !== null && !canViewReports) router.replace(`/${tenantSlug}/${home}`);
   }, [user, canViewReports, tenantSlug, home, router]);
 
   if (!canViewReports) return null;
 
+  const { blocks, period } = spec;
+  const reportFilters = spec.filters ?? [];
+  const maxAnalyses = catalog?.maxBlocksPerReport ?? DEFAULT_MAX_ANALYSES;
+  const canAdd = blocks.length < maxAnalyses;
+  const editing = panel?.id ? (blocks.find((b) => b.id === panel.id) ?? null) : null;
+
   // Only the author or an admin may change a saved report; everyone may open it.
   const canChangeOpened =
     !!opened && (user?.role === 'TENANT_ADMIN' || opened.createdBy === user?.id);
+
+  const setBlocks = (next: ReportBlock[]) => setSpec((current) => ({ ...current, blocks: next }));
+  const changeBlock = (id: string, change: (block: ReportBlock) => ReportBlock) =>
+    setSpec((current) => ({
+      ...current,
+      blocks: current.blocks.map((b) => (b.id === id ? change(b) : b)),
+    }));
+
+  const saveAnalysis = (block: ReportBlock) => {
+    if (editing?.id) {
+      // Its id and width stay its own, whatever else was changed.
+      changeBlock(editing.id, (current) => ({ ...block, id: current.id, layout: current.layout }));
+    } else {
+      // From the latest report, so several added one after another all stay.
+      setSpec((current) => ({
+        ...current,
+        blocks: [...current.blocks, { ...block, id: newAnalysisId() }],
+      }));
+    }
+  };
+
+  const duplicate = (id: string) => {
+    const at = blocks.findIndex((b) => b.id === id);
+    if (at < 0 || !canAdd) return;
+    setBlocks([...blocks.slice(0, at + 1), copyAnalysis(blocks[at]), ...blocks.slice(at + 1)]);
+  };
 
   const openSaved = async (id: string) => {
     const summary = saved.find((r) => r.id === id);
     if (!summary) return;
     try {
-      const report = await fetchSavedReport(id);
+      const report = await fetchSavedReport(id, summary.source);
       setOpened(summary);
       setSpec({
-        type: report.type,
         period: report.definition.period ?? {},
-        blocks: report.definition.blocks,
+        filters: report.definition.filters ?? [],
+        blocks: withIds(report.definition.blocks),
       });
     } catch (error) {
       toast.error(apiErrorMessage(error, 'That report could not be opened.'));
@@ -83,14 +134,13 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
   };
 
   const saveNew = (values: { name: string; description?: string }) => {
-    if (!spec) return;
     setSaveError(undefined);
     save.mutate(
       { ...values, spec },
       {
         onSuccess: (report) => {
           toast.success('Report saved');
-          setOpened(report);
+          setOpened({ ...report, source: 'platform' });
           setSaveMode(null);
         },
         onError: (error) => setSaveError(apiErrorMessage(error, 'The report could not be saved.')),
@@ -99,11 +149,21 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
   };
 
   const saveChanges = () => {
-    if (!spec || !opened) return;
+    if (!opened) return;
     update.mutate(
-      { id: opened.id, name: opened.name, description: opened.description ?? undefined, spec },
       {
-        onSuccess: () => toast.success('Changes saved'),
+        id: opened.id,
+        source: opened.source,
+        name: opened.name,
+        description: opened.description ?? undefined,
+        spec,
+      },
+      {
+        onSuccess: (report) => {
+          toast.success('Changes saved');
+          // A report kept the old way now has a new home, and so a new id.
+          if (report.id !== opened.id) setOpened({ ...report, source: 'platform' });
+        },
         onError: (error) => toast.error(apiErrorMessage(error, 'The changes could not be saved.')),
       },
     );
@@ -111,15 +171,18 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
 
   const confirmDelete = () => {
     if (!opened) return;
-    remove.mutate(opened.id, {
-      onSuccess: () => {
-        toast.success('Report deleted');
-        setOpened(null);
-        setSpec(null);
-        setDeleteOpen(false);
+    remove.mutate(
+      { id: opened.id, source: opened.source },
+      {
+        onSuccess: () => {
+          toast.success('Report deleted');
+          setOpened(null);
+          setSpec(EMPTY_SPEC);
+          setDeleteOpen(false);
+        },
+        onError: (error) => toast.error(apiErrorMessage(error, 'The report could not be deleted.')),
       },
-      onError: (error) => toast.error(apiErrorMessage(error, 'The report could not be deleted.')),
-    });
+    );
   };
 
   return (
@@ -137,7 +200,7 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-end gap-2">
           {saved.length > 0 && (
             <div className="w-56">
               <SearchSelect
@@ -145,48 +208,104 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
                 options={saved.map((r) => ({
                   value: r.id,
                   label: r.name,
-                  sublabel: `${TYPE_LABEL[r.type]} · ${r.createdByName}`,
+                  sublabel: r.createdByName,
                 }))}
                 value={opened?.id ?? ''}
                 onChange={(id) => {
                   if (id) void openSaved(id);
                   else {
                     setOpened(null);
-                    setSpec(null);
+                    setSpec(EMPTY_SPEC);
                   }
                 }}
               />
             </div>
           )}
-          {spec && opened && canChangeOpened && (
+          {opened && canChangeOpened && (
             <Button variant="outline" isLoading={update.isPending} onClick={saveChanges}>
               Save changes
             </Button>
           )}
-          {spec && opened && canChangeOpened && (
+          {opened && canChangeOpened && (
             <Button variant="ghost" onClick={() => setDeleteOpen(true)}>
               Delete
             </Button>
           )}
-          {spec && (
+          {blocks.length > 0 && (
             <Button variant="outline" onClick={() => setSaveMode('new')}>
               {opened ? 'Save as new' : 'Save report'}
             </Button>
           )}
-          <Button onClick={() => setBuilderOpen(true)}>Generate report</Button>
+          <Button disabled={!canAdd} onClick={() => setPanel({ id: null })}>
+            Add analysis
+          </Button>
         </div>
       </div>
 
-      {spec ? (
-        <ReportView spec={spec} onReorder={(blocks) => setSpec({ ...spec, blocks })} />
+      <div className="grid max-w-md grid-cols-2 gap-2">
+        <DatePicker
+          label="From"
+          value={period.from}
+          maxDate={period.to}
+          onChange={(from) =>
+            setSpec((current) => ({
+              ...current,
+              period: { ...current.period, from: from || undefined },
+            }))
+          }
+        />
+        <DatePicker
+          label="To"
+          value={period.to}
+          minDate={period.from}
+          onChange={(to) =>
+            setSpec((current) => ({
+              ...current,
+              period: { ...current.period, to: to || undefined },
+            }))
+          }
+        />
+      </div>
+      <ReportLevelFilters
+        filters={reportFilters}
+        blocks={blocks}
+        datasets={catalog?.datasets ?? []}
+        period={period}
+        onChange={(filters: ReportLevelFilter[]) => setSpec((current) => ({ ...current, filters }))}
+      />
+      {!canAdd && (
+        <p className="text-xs text-gray-500">
+          A report holds up to {maxAnalyses} analyses. Remove one to add another.
+        </p>
+      )}
+
+      {blocks.length > 0 ? (
+        <ReportCanvas
+          blocks={blocks}
+          period={period}
+          reportFilters={reportFilters}
+          datasets={catalog?.datasets ?? []}
+          canDuplicate={canAdd}
+          onReorder={setBlocks}
+          onEdit={(id) => setPanel({ id })}
+          onDuplicate={duplicate}
+          onRemove={(id) => setBlocks(blocks.filter((b) => b.id !== id))}
+          onPlaces={(id, places: LayoutPlaces | undefined) =>
+            changeBlock(id, (block) => ({ ...block, layout: layoutWith(block, { places }) }))
+          }
+          onHeight={(id, height: LayoutHeight | undefined) =>
+            changeBlock(id, (block) => ({ ...block, layout: layoutWith(block, { height }) }))
+          }
+        />
       ) : savedLoading ? (
         <Skeleton className="h-40 w-full" />
       ) : (
         <div className={cardClass('flex flex-col items-center gap-3 px-6 py-14 text-center')}>
-          <h3 className="text-sm font-semibold text-gray-900">No report yet</h3>
+          <h3 className="text-sm font-semibold text-gray-900">Nothing on this report yet</h3>
           <p className="max-w-sm text-sm text-gray-500">
-            Choose Generate report to build a table or charts from your data.
-            {saved.length > 0 ? ' Or open one that was saved before.' : ''}
+            Choose Add analysis to put a table or chart from any of your data on the page, then add
+            another from somewhere else.
+            {saved.length > 0 ? ' Or open a report that was saved before.' : ''}
           </p>
           {saved.length > 0 && (
             <div className="mt-2 flex w-full max-w-xl flex-col gap-2 text-left">
@@ -207,7 +326,6 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
                       {report.createdByName} · updated {formatDate(report.updatedAt)}
                     </span>
                   </span>
-                  <Badge label={TYPE_LABEL[report.type]} variant="info" />
                 </button>
               ))}
             </div>
@@ -216,11 +334,15 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
       )}
 
       <ReportBuilderPanel
-        isOpen={builderOpen}
-        onClose={() => setBuilderOpen(false)}
+        isOpen={panel !== null}
+        onClose={() => setPanel(null)}
         catalog={catalog}
-        initial={spec}
-        onGenerate={setSpec}
+        period={period}
+        analysis={editing}
+        startFrom={blocks.at(-1)?.dataset}
+        onSave={saveAnalysis}
+        canAddAnother={blocks.length + 1 < maxAnalyses}
+        onPeriodChange={(next) => setSpec((current) => ({ ...current, period: next }))}
       />
 
       <SaveReportModal

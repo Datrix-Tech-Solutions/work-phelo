@@ -1,88 +1,58 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { X } from 'lucide-react';
 import { Button } from '@/components/atoms/Button';
 import { DatePicker } from '@/components/atoms/DatePicker';
 import { Input } from '@/components/atoms/Input';
 import { MultiSelect } from '@/components/atoms/MultiSelect';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
-import { SegmentedToggle } from '@/components/atoms/SegmentedToggle';
-import { ChartTypePicker } from '@/components/molecules/hr/reports/ChartTypePicker';
-import { MeasureField } from '@/components/molecules/hr/reports/MeasureField';
-import { PivotFields } from '@/components/molecules/hr/reports/PivotFields';
+import { AdvancedSection } from '@/components/molecules/hr/reports/AdvancedSection';
+import { DatasetExplorer } from '@/components/molecules/hr/reports/DatasetExplorer';
 import { ReportFilters } from '@/components/molecules/hr/reports/ReportFilters';
+import { VisualizationPicker } from '@/components/molecules/hr/reports/VisualizationPicker';
 import { SidePanel } from '@/components/organisms/shared/SidePanel';
-import { MODULE_LABELS } from '@/lib/analytics/modules';
 import {
-  CHART_TYPE_LABELS,
+  AreaName,
+  Pickable,
+  addValue,
+  areaLimit,
+  areasFor,
+  columnsOf,
+  measureFor,
+  nextValue,
+  optionsFor,
+  pickables,
+  place,
+  remove as removeFrom,
+  rowsOf,
+  scatterFieldOf,
+  setAggregation,
+  setRowsField,
+  setValueField,
+  setGranularity,
+  switchVisualization,
+  valueOptions,
+  valuesOf,
+  visualizationOf,
+} from '@/lib/analytics/areas';
+import {
+  AGGREGATION_LABELS,
   GRANULARITY_LABELS,
   blockProblem,
-  chartSummary,
-  comparisonMeasure,
   defaultGranularity,
   emptyChartBlock,
-  emptyPivotBlock,
   emptyTableBlock,
-  groupableFields,
-  isOnePointChart,
-  numberFields,
-  specProblem,
-  withChartType,
 } from '@/lib/hr/reportBuilder';
-import { cardClass } from '@/lib/utils';
 import {
+  Aggregation,
   Granularity,
   ReportBlock,
   ReportCatalog,
-  ReportCatalogDataset,
-  ReportMeasure,
   ReportPeriod,
-  ReportSpec,
-  ReportType,
 } from '@/types/reports';
 
-const TYPE_OPTIONS: { label: string; value: ReportType }[] = [
-  { label: 'Table', value: 'TABLE' },
-  { label: 'Charts', value: 'CHART' },
-];
-
-const newBlock = (type: ReportType, dataset: ReportCatalogDataset): ReportBlock =>
-  type === 'TABLE' ? emptyTableBlock(dataset) : emptyChartBlock(dataset);
-
-// ── Dataset picker shared by both block kinds ──────────────────────────────
-
-interface DatasetFieldProps {
-  catalog: ReportCatalog;
-  value: string;
-  onChange: (dataset: ReportCatalogDataset) => void;
-}
-
-function DatasetField({ catalog, value, onChange }: DatasetFieldProps) {
-  return (
-    <SearchSelect
-      label="Data"
-      size="md"
-      clearable={false}
-      options={catalog.datasets.map((d) => ({
-        value: d.key,
-        label: d.label,
-        // Which module it's from only needs saying when there is more than one.
-        sublabel:
-          d.module && catalog.datasets.some((other) => other.module !== d.module)
-            ? `${MODULE_LABELS[d.module]} · ${d.description}`
-            : d.description,
-      }))}
-      value={value}
-      onChange={(key) => {
-        const dataset = catalog.datasets.find((d) => d.key === key);
-        if (dataset) onChange(dataset);
-      }}
-    />
-  );
-}
-
-// ── Table block ────────────────────────────────────────────────────────────
+// ── The builder ────────────────────────────────────────────────────────────
 
 interface BlockEditorProps {
   catalog: ReportCatalog;
@@ -90,285 +60,336 @@ interface BlockEditorProps {
   /** The report's dates, so filters offer what is in them. */
   period: ReportPeriod;
   onChange: (block: ReportBlock) => void;
+  onPeriodChange: (period: ReportPeriod) => void;
 }
 
-function TableBlockEditor({ catalog, block, period, onChange }: BlockEditorProps) {
+const AREA_TEXT: Record<AreaName, { title: string; hint: string }> = {
+  fields: { title: 'Columns', hint: 'Click or drag the fields to list.' },
+  rows: { title: 'Rows', hint: 'What to group by: one bar, slice or line each.' },
+  columns: { title: 'Columns', hint: 'Optional. Splits each row across the top.' },
+  values: { title: 'Values', hint: 'What to work out for each group.' },
+  x: { title: 'X axis', hint: 'A number.' },
+  y: { title: 'Y axis', hint: 'A number.' },
+  label: { title: 'Label points with', hint: 'Optional. Text or a category.' },
+};
+
+const GRANULARITIES = (['day', 'month', 'quarter', 'year'] as Granularity[]).map((g) => ({
+  value: g,
+  label: GRANULARITY_LABELS[g],
+}));
+
+/** Sets up one analysis PivotTable style: fields go in Rows, Columns and Values. */
+function AnalysisBuilder({ catalog, block, period, onChange, onPeriodChange }: BlockEditorProps) {
+  const [notice, setNotice] = useState<{ area: AreaName; text: string } | null>(null);
   const dataset = catalog.datasets.find((d) => d.key === block.dataset);
   if (!dataset) return null;
+
+  const viz = visualizationOf(block);
+  const fields = pickables(dataset);
+  const byKey = new Map(fields.map((f) => [f.key, f]));
+  const labelOf = (key: string) => byKey.get(key)?.label ?? key;
+
+  const field = (key: string) => byKey.get(key);
+  const asOptions = (list: Pickable[]) => list.map((f) => ({ value: f.key, label: f.label }));
   const columns = block.columns ?? [];
+  const rows = rowsOf(block);
+  const across = columnsOf(block);
+  const values = valuesOf(block);
+  const isPivot = viz === 'PIVOT';
+  const hasRowsArea = areasFor(viz).includes('rows');
+  const valueLimit = areaLimit(block, 'values');
+  const upNext = nextValue(block, fields);
 
-  return (
-    <div className="flex flex-col gap-4">
-      <DatasetField
-        catalog={catalog}
-        value={block.dataset}
-        onChange={(next) => onChange(block.pivot ? emptyPivotBlock(next) : emptyTableBlock(next))}
+  const apply = (result: ReturnType<typeof place>, area: AreaName) => {
+    if (result.block) {
+      setNotice(null);
+      onChange(result.block);
+    } else setNotice({ area, text: result.problem });
+  };
+
+  const granularity = (area: 'rows' | 'columns') => {
+    const grouping = area === 'rows' ? rows : across;
+    if (!grouping || byKey.get(grouping.field)?.kind !== 'date') return null;
+    return (
+      <SearchSelect
+        label="Per"
+        size="md"
+        clearable={false}
+        options={GRANULARITIES}
+        value={grouping.granularity ?? defaultGranularity()}
+        onChange={(g) => onChange(setGranularity(block, area, g as Granularity))}
       />
-      {dataset.pivot && (
-        <SegmentedToggle
-          value={block.pivot ? 'SUMMARY' : 'LIST'}
-          onChange={(mode) => {
-            if ((mode === 'SUMMARY') === !!block.pivot) return;
-            const next = mode === 'SUMMARY' ? emptyPivotBlock(dataset) : emptyTableBlock(dataset);
-            onChange({ ...next, filters: block.filters });
+    );
+  };
+
+  /** One value: what to work out, and how. Always on offer, whatever has been chosen. */
+  const valueRow = (index: number) => {
+    const measure = values[index];
+    const choices = valueOptions(block, fields, measure ? index : undefined);
+    const aggregations = measure ? (byKey.get(measure.field)?.aggregations ?? []) : [];
+    return (
+      <div className="grid grid-cols-[1fr_8rem_auto] items-end gap-2">
+        <SearchSelect
+          label={index === 0 ? (valueLimit === 1 ? 'Value' : 'Values') : undefined}
+          size="md"
+          clearable={false}
+          placeholder="Pick what to work out"
+          options={asOptions(choices)}
+          value={measure?.field ?? ''}
+          onChange={(key) => {
+            const picked = field(key);
+            if (!picked) return;
+            onChange(
+              measure ? setValueField(block, index, picked) : addValue(block, measureFor(picked)),
+            );
           }}
-          options={[
-            { label: 'List', value: 'LIST' },
-            { label: 'Summary', value: 'SUMMARY' },
-          ]}
         />
-      )}
-      {block.pivot ? (
-        <PivotFields
-          dataset={dataset}
-          pivot={block.pivot}
-          onChange={(pivot) => onChange({ ...block, pivot })}
+        <SearchSelect
+          size="md"
+          clearable={false}
+          disabled={aggregations.length < 2}
+          options={aggregations.map((a) => ({ value: a, label: AGGREGATION_LABELS[a] }))}
+          value={measure?.aggregation ?? ''}
+          onChange={(a) => onChange(setAggregation(block, index, a as Aggregation))}
         />
-      ) : (
-        <>
-          <MultiSelect
-            label="Columns"
-            size="md"
-            placeholder="Pick the columns to show"
-            options={dataset.fields.map((f) => ({ value: f.key, label: f.label }))}
-            value={columns}
-            onChange={(next) =>
-              onChange({
-                ...block,
-                columns: next,
-                sort: block.sort && next.includes(block.sort.field) ? block.sort : undefined,
-              })
-            }
-          />
-          <div className="grid grid-cols-2 gap-2">
-            <SearchSelect
-              label="Sort by"
-              size="md"
-              placeholder="No sorting"
-              options={columns.map((key) => ({
-                value: key,
-                label: dataset.fields.find((f) => f.key === key)?.label ?? key,
-              }))}
-              value={block.sort?.field ?? ''}
-              onChange={(field) =>
-                onChange({
-                  ...block,
-                  sort: field ? { field, direction: block.sort?.direction ?? 'asc' } : undefined,
-                })
-              }
-            />
-            <SearchSelect
-              label="Order"
-              size="md"
-              clearable={false}
-              disabled={!block.sort}
-              options={[
-                { value: 'asc', label: 'Ascending' },
-                { value: 'desc', label: 'Descending' },
-              ]}
-              value={block.sort?.direction ?? 'asc'}
-              onChange={(direction) =>
-                block.sort &&
-                onChange({
-                  ...block,
-                  sort: { ...block.sort, direction: direction as 'asc' | 'desc' },
-                })
-              }
-            />
-          </div>
-        </>
-      )}
-      <ReportFilters
-        dataset={dataset}
-        block={block}
-        period={period}
-        onChange={(filters) => onChange({ ...block, filters })}
-      />
-    </div>
-  );
-}
-
-// ── Chart block ────────────────────────────────────────────────────────────
-
-function ChartBlockEditor({ catalog, block, period, onChange }: BlockEditorProps) {
-  const [customising, setCustomising] = useState(false);
-  const dataset = catalog.datasets.find((d) => d.key === block.dataset);
-  if (!dataset) return null;
-
-  const chartType = block.chartType ?? 'BAR';
-  const measures = block.measures ?? [];
-  const groups = groupableFields(dataset, chartType);
-  const groupField = dataset.fields.find((f) => f.key === block.groupBy?.field);
-  const numbers = numberFields(dataset);
-  const canCompare = chartType !== 'SCATTER' && !isOnePointChart(chartType);
-  const comparison = comparisonMeasure(dataset, measures[0]);
-  const problem = blockProblem(block, 'CHART', dataset);
-  // Anything still to be picked lives under Customise, so it can't stay shut then.
-  const showOptions = customising || problem !== null;
-
-  const setMeasure = (index: number, value: ReportMeasure) =>
-    onChange({ ...block, measures: measures.map((m, i) => (i === index ? value : m)) });
+        {index > 0 ? (
+          <button
+            type="button"
+            aria-label={`Remove ${labelOf(measure?.field ?? '')}`}
+            onClick={() => onChange(removeFrom(block, 'values', index))}
+            className="mb-2 text-gray-500 hover:text-gray-900"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        ) : (
+          <span />
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="flex flex-col gap-4">
-      <DatasetField
+      <DatasetExplorer
         catalog={catalog}
         value={block.dataset}
-        onChange={(next) => onChange({ ...emptyChartBlock(next, chartType), title: block.title })}
-      />
-      <ChartTypePicker
-        dataset={dataset}
-        types={catalog.chartTypes}
-        value={chartType}
         onChange={(next) =>
-          onChange(
-            // Scatter has no grouping to carry back, so the usual starting point is used.
-            chartType === 'SCATTER'
-              ? { ...emptyChartBlock(dataset, next), title: block.title, filters: block.filters }
-              : withChartType(dataset, block, next),
-          )
+          onChange({
+            ...(viz === 'LIST'
+              ? emptyTableBlock(next)
+              : switchVisualization(next, emptyChartBlock(next), viz)),
+            title: block.title,
+          })
         }
       />
-      <ReportFilters
+      <VisualizationPicker
         dataset={dataset}
-        block={block}
-        period={period}
-        onChange={(filters) => onChange({ ...block, filters })}
+        chartTypes={catalog.chartTypes}
+        value={viz}
+        onChange={(to) => {
+          setNotice(null);
+          onChange(switchVisualization(dataset, block, to));
+        }}
       />
 
-      {canCompare && measures[1] ? (
-        <MeasureField
-          label="Compare with"
-          dataset={dataset}
-          value={measures[1]}
-          onChange={(value) => setMeasure(1, value)}
-          onRemove={() => onChange({ ...block, measures: measures.slice(0, 1) })}
-        />
-      ) : canCompare && comparison ? (
-        <button
-          type="button"
-          className="self-start text-sm font-medium text-(--module-btn-bg,var(--color-brand)) hover:underline"
-          onClick={() => onChange({ ...block, measures: [...measures, comparison] })}
-        >
-          + Compare with another measure
-        </button>
-      ) : null}
-
-      <div className="flex flex-col items-start gap-1">
-        <p className="text-sm text-gray-500">{problem ?? chartSummary(dataset, block)}</p>
-        <button
-          type="button"
-          aria-expanded={showOptions}
-          onClick={() => setCustomising(!showOptions)}
-          className="flex items-center gap-1 text-sm font-medium text-gray-700 hover:text-gray-900"
-        >
-          {showOptions ? (
-            <ChevronDown className="h-4 w-4" aria-hidden />
-          ) : (
-            <ChevronRight className="h-4 w-4" aria-hidden />
-          )}
-          Customise
-        </button>
-      </div>
-
-      {showOptions && (
-        <Input
-          label="Chart title (optional)"
-          value={block.title ?? ''}
-          maxLength={120}
-          onChange={(e) => onChange({ ...block, title: e.target.value || undefined })}
-        />
-      )}
-
-      {!showOptions ? null : chartType === 'SCATTER' ? (
-        <>
-          <SearchSelect
-            label="X axis"
-            size="md"
-            clearable={false}
-            options={numbers.map((f) => ({ value: f.key, label: f.label }))}
-            value={block.scatter?.x ?? ''}
-            onChange={(x) =>
-              onChange({ ...block, scatter: { ...(block.scatter ?? { y: '' }), x } })
-            }
-          />
-          <SearchSelect
-            label="Y axis"
-            size="md"
-            clearable={false}
-            options={numbers.map((f) => ({ value: f.key, label: f.label }))}
-            value={block.scatter?.y ?? ''}
-            onChange={(y) =>
-              onChange({ ...block, scatter: { ...(block.scatter ?? { x: '' }), y } })
-            }
-          />
-          <SearchSelect
-            label="Label each point with (optional)"
-            size="md"
-            options={dataset.fields
-              .filter((f) => f.kind === 'text' || f.kind === 'category')
-              .map((f) => ({ value: f.key, label: f.label }))}
-            value={block.scatter?.label ?? ''}
-            onChange={(label) =>
-              block.scatter &&
-              onChange({ ...block, scatter: { ...block.scatter, label: label || undefined } })
-            }
-          />
-        </>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-2">
-            <SearchSelect
-              label="Group by"
+      <div className="flex flex-col gap-3">
+        {viz === 'LIST' && (
+          <>
+            <MultiSelect
+              label="Columns"
               size="md"
-              clearable={false}
-              options={groups.map((f) => ({ value: f.key, label: f.label }))}
-              value={block.groupBy?.field ?? ''}
-              onChange={(field) => {
-                const picked = groups.find((f) => f.key === field);
+              placeholder="Pick the columns to show"
+              options={asOptions(optionsFor(block, 'fields', fields))}
+              value={columns}
+              onChange={(next) =>
                 onChange({
                   ...block,
-                  groupBy: {
-                    field,
-                    granularity:
-                      picked?.kind === 'date'
-                        ? (block.groupBy?.granularity ?? defaultGranularity())
-                        : undefined,
-                  },
-                });
-              }}
+                  columns: next,
+                  sort: block.sort && next.includes(block.sort.field) ? block.sort : undefined,
+                })
+              }
             />
-            {groupField?.kind === 'date' && (
+            <div className="grid grid-cols-2 gap-2">
               <SearchSelect
-                label="Per"
+                label="Sort by"
                 size="md"
-                clearable={false}
-                options={(['day', 'month', 'quarter', 'year'] as Granularity[]).map((g) => ({
-                  value: g,
-                  label: GRANULARITY_LABELS[g],
-                }))}
-                value={block.groupBy?.granularity ?? defaultGranularity()}
-                onChange={(granularity) =>
-                  block.groupBy &&
+                placeholder="No sorting"
+                options={columns.map((key) => ({ value: key, label: labelOf(key) }))}
+                value={block.sort?.field ?? ''}
+                onChange={(f) =>
                   onChange({
                     ...block,
-                    groupBy: { ...block.groupBy, granularity: granularity as Granularity },
+                    sort: f ? { field: f, direction: block.sort?.direction ?? 'asc' } : undefined,
                   })
                 }
               />
-            )}
-          </div>
+              <SearchSelect
+                label="Order"
+                size="md"
+                clearable={false}
+                disabled={!block.sort}
+                options={[
+                  { value: 'asc', label: 'Ascending' },
+                  { value: 'desc', label: 'Descending' },
+                ]}
+                value={block.sort?.direction ?? 'asc'}
+                onChange={(direction) =>
+                  block.sort &&
+                  onChange({
+                    ...block,
+                    sort: { ...block.sort, direction: direction as 'asc' | 'desc' },
+                  })
+                }
+              />
+            </div>
+          </>
+        )}
 
-          {measures[0] && (
-            <MeasureField
-              label="Measure"
-              dataset={dataset}
-              value={measures[0]}
-              onChange={(value) => setMeasure(0, value)}
+        {viz === 'SCATTER' &&
+          (['x', 'y', 'label'] as const).map((area) => (
+            <SearchSelect
+              key={area}
+              label={AREA_TEXT[area].title}
+              size="md"
+              placeholder={AREA_TEXT[area].hint}
+              clearable={area === 'label'}
+              options={asOptions(optionsFor(block, area, fields)).filter(
+                (o) =>
+                  o.value !== scatterFieldOf(block, area === 'x' ? 'y' : 'x') || area === 'label',
+              )}
+              value={scatterFieldOf(block, area) ?? ''}
+              onChange={(key) => {
+                const picked = field(key);
+                if (picked) apply(place(block, area, picked), area);
+                else onChange(removeFrom(block, area));
+              }}
+            />
+          ))}
+
+        {(hasRowsArea || areasFor(viz).includes('values')) && (
+          <div className="grid items-end gap-3 md:grid-cols-2">
+            {hasRowsArea && (
+              <div className="flex items-end gap-2">
+                <div className="min-w-0 flex-1">
+                  <SearchSelect
+                    label="Rows"
+                    size="md"
+                    clearable={false}
+                    placeholder="Pick what to group by"
+                    options={asOptions(optionsFor(block, 'rows', fields))}
+                    value={rows?.field ?? ''}
+                    onChange={(key) => {
+                      const picked = field(key);
+                      if (picked) onChange(setRowsField(block, picked, fields));
+                    }}
+                  />
+                </div>
+                {granularity('rows') && <div className="w-32">{granularity('rows')}</div>}
+              </div>
+            )}
+            {areasFor(viz).includes('values') && valueRow(0)}
+          </div>
+        )}
+
+        {isPivot && (
+          <div className="grid items-end gap-3 md:grid-cols-2">
+            <div className="flex items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <SearchSelect
+                  label="Columns (optional)"
+                  size="md"
+                  placeholder="Nothing across the top"
+                  options={asOptions(optionsFor(block, 'columns', fields))}
+                  value={across?.field ?? ''}
+                  onChange={(key) => {
+                    const picked = field(key);
+                    if (picked) apply(place(block, 'columns', picked), 'columns');
+                    else onChange(removeFrom(block, 'columns'));
+                  }}
+                />
+              </div>
+              {granularity('columns') && <div className="w-32">{granularity('columns')}</div>}
+            </div>
+            <p className="pb-2 text-xs text-gray-500">
+              {across ? 'With columns, a summary has one value.' : ''}
+            </p>
+          </div>
+        )}
+
+        {areasFor(viz).includes('values') && (
+          <>
+            {values.slice(1).map((_, i) => (
+              <div key={i + 1} className="md:w-[calc(50%-0.375rem)] md:self-end">
+                {valueRow(i + 1)}
+              </div>
+            ))}
+            {valueLimit > 1 && values.length < valueLimit && values.length > 0 && upNext && (
+              <button
+                type="button"
+                className="self-start text-sm font-medium text-(--module-btn-bg,var(--color-brand)) hover:underline"
+                onClick={() => onChange(addValue(block, upNext))}
+              >
+                + Add a value
+              </button>
+            )}
+          </>
+        )}
+        {notice && (
+          <p role="status" className="text-xs text-amber-600">
+            {notice.text}
+          </p>
+        )}
+
+        <div className="flex flex-col gap-1">
+          <div className="grid grid-cols-2 gap-2">
+            <DatePicker
+              label="From"
+              value={period.from}
+              maxDate={period.to}
+              onChange={(from) => onPeriodChange({ ...period, from: from || undefined })}
+            />
+            <DatePicker
+              label="To"
+              value={period.to}
+              minDate={period.from}
+              onChange={(to) => onPeriodChange({ ...period, to: to || undefined })}
+            />
+          </div>
+          <p className="text-xs text-gray-500">The dates apply to the whole report.</p>
+        </div>
+        <ReportFilters
+          dataset={dataset}
+          block={block}
+          period={period}
+          onChange={(filters) => onChange({ ...block, filters })}
+        />
+        <AdvancedSection>
+          <Input
+            label="Title (optional)"
+            value={block.title ?? ''}
+            maxLength={120}
+            onChange={(e) => onChange({ ...block, title: e.target.value || undefined })}
+          />
+          {block.chartType && block.chartType !== 'SCATTER' && (
+            <SearchSelect
+              label="Numbers"
+              size="md"
+              clearable={false}
+              options={[
+                { value: 'full', label: 'In full (12,345)' },
+                { value: 'compact', label: 'Shortened (12.3K)' },
+              ]}
+              value={block.display?.numberFormat ?? 'full'}
+              onChange={(format) =>
+                onChange({
+                  ...block,
+                  display: format === 'compact' ? { numberFormat: 'compact' } : undefined,
+                })
+              }
             />
           )}
-        </>
-      )}
+        </AdvancedSection>
+      </div>
     </div>
   );
 }
@@ -379,193 +400,98 @@ interface ReportBuilderPanelProps {
   isOpen: boolean;
   onClose: () => void;
   catalog: ReportCatalog | undefined;
-  /** The report on the page now; the form starts from it. */
-  initial: ReportSpec | null;
-  onGenerate: (spec: ReportSpec) => void;
+  /** The report's dates, so filters offer what is in them. */
+  period: ReportPeriod;
+  /** The analysis being changed, or null to add a new one. */
+  analysis: ReportBlock | null;
+  /** The data the report is drawn from so far; a new analysis starts from the last of it. */
+  startFrom?: string;
+  onSave: (block: ReportBlock) => void;
+  /** Whether the report has room for one more after this one is added. */
+  canAddAnother?: boolean;
+  onPeriodChange: (period: ReportPeriod) => void;
 }
 
+/** Sets up one analysis: what it is drawn from, how it is shown, and how it is narrowed down. */
 export function ReportBuilderPanel({
   isOpen,
   onClose,
   catalog,
-  initial,
-  onGenerate,
+  period,
+  analysis,
+  startFrom,
+  onSave,
+  canAddAnother,
+  onPeriodChange,
 }: ReportBuilderPanelProps) {
-  const [spec, setSpec] = useState<ReportSpec | null>(null);
-  /** The one chart shown in full; the rest are folded to their heading. */
-  const [openChart, setOpenChart] = useState<number | null>(0);
+  const [block, setBlock] = useState<ReportBlock | null>(null);
+  const [added, setAdded] = useState(0);
 
-  // Each time the panel opens it starts from the report on the page, or a fresh table.
+  // Each time the panel opens it starts from the analysis being changed, or a fresh chart.
   useEffect(() => {
     if (!isOpen || !catalog) return;
-    setOpenChart(0);
-    if (initial) {
-      setSpec(structuredClone(initial));
+    setAdded(0);
+    if (analysis) {
+      setBlock(structuredClone(analysis));
       return;
     }
-    const first = catalog.datasets[0];
-    setSpec(first ? { type: 'TABLE', period: {}, blocks: [emptyTableBlock(first)] } : null);
-    // Only on open: edits to the page's report while the panel is shut don't matter.
+    const first = catalog.datasets.find((d) => d.key === startFrom) ?? catalog.datasets[0];
+    setBlock(first ? emptyChartBlock(first) : null);
+    // Only on open: edits to the report while the panel is shut don't matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  const problem =
-    spec && catalog ? specProblem(spec, catalog.datasets) : 'Nothing to generate yet.';
-
-  const changeType = (type: ReportType) => {
-    if (!spec || !catalog || spec.type === type) return;
-    const first =
-      catalog.datasets.find((d) => d.key === spec.blocks[0]?.dataset) ?? catalog.datasets[0];
-    if (!first) return;
-    setOpenChart(0);
-    setSpec({ ...spec, type, blocks: [newBlock(type, first)] });
-  };
-
-  const setBlock = (index: number, block: ReportBlock) =>
-    spec && setSpec({ ...spec, blocks: spec.blocks.map((b, i) => (i === index ? block : b)) });
+  const dataset = catalog?.datasets.find((d) => d.key === block?.dataset);
+  const problem = block && catalog ? blockProblem(block, dataset) : 'Nothing to add yet.';
 
   return (
     <SidePanel
       isOpen={isOpen}
       onClose={onClose}
-      title="Generate report"
+      title={analysis ? 'Edit analysis' : 'Add analysis'}
       description="Choose what to see. Everything is calculated from live data."
       width="sm:w-[960px] sm:max-w-full"
       footer={
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xs text-gray-500">{problem ?? ''}</span>
+          <span className="text-xs text-gray-500">
+            {problem ?? (added > 0 ? `${added} added to the report.` : '')}
+          </span>
           <div className="flex gap-2">
             <Button variant="secondary" onClick={onClose}>
-              Cancel
+              {added > 0 ? 'Done' : 'Cancel'}
             </Button>
             <Button
               disabled={!!problem}
               onClick={() => {
-                if (!spec) return;
-                onGenerate(spec);
-                onClose();
+                if (!block || !catalog) return;
+                onSave(block);
+                // Adding keeps the form open for the next one, starting from the same data,
+                // until it's closed. Editing, or a full report, closes it.
+                if (analysis || !canAddAnother) return onClose();
+                setAdded((n) => n + 1);
+                const same = catalog.datasets.find((d) => d.key === block.dataset);
+                setBlock(same ? emptyChartBlock(same) : null);
               }}
             >
-              Generate
+              {analysis ? 'Save' : 'Add to report'}
             </Button>
           </div>
         </div>
       }
     >
-      {!catalog || !spec ? (
+      {!catalog || !block ? (
         <p className="text-sm text-gray-500">Loading…</p>
       ) : catalog.datasets.length === 0 ? (
         <p className="text-sm text-gray-500">There is no data you can report on yet.</p>
       ) : (
         <div className="flex flex-col gap-5">
-          <div className="flex flex-col gap-1">
-            <span className="text-sm font-bold text-gray-900">Show me</span>
-            <SegmentedToggle value={spec.type} onChange={changeType} options={TYPE_OPTIONS} />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <DatePicker
-              label="From"
-              value={spec.period.from}
-              maxDate={spec.period.to}
-              onChange={(from) =>
-                setSpec({ ...spec, period: { ...spec.period, from: from || undefined } })
-              }
-            />
-            <DatePicker
-              label="To"
-              value={spec.period.to}
-              minDate={spec.period.from}
-              onChange={(to) =>
-                setSpec({ ...spec, period: { ...spec.period, to: to || undefined } })
-              }
-            />
-          </div>
-
-          {spec.type === 'TABLE' ? (
-            <TableBlockEditor
-              catalog={catalog}
-              block={spec.blocks[0]}
-              period={spec.period}
-              onChange={(block) => setBlock(0, block)}
-            />
-          ) : (
-            <>
-              {spec.blocks.map((block, index) => {
-                const dataset = catalog.datasets.find((d) => d.key === block.dataset);
-                const open = openChart === index;
-                const unfinished = blockProblem(block, 'CHART', dataset) !== null;
-                return (
-                  <div key={index} className={cardClass('flex flex-col gap-4 p-4')}>
-                    <div className="flex items-center justify-between gap-3">
-                      <button
-                        type="button"
-                        aria-expanded={open}
-                        onClick={() => setOpenChart(open ? null : index)}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                      >
-                        {open ? (
-                          <ChevronDown className="h-4 w-4 shrink-0" aria-hidden />
-                        ) : (
-                          <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
-                        )}
-                        <span className="truncate text-sm font-semibold text-gray-900">
-                          {block.title ||
-                            [
-                              `Chart ${index + 1}`,
-                              dataset?.label,
-                              CHART_TYPE_LABELS[block.chartType ?? 'BAR'],
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                        </span>
-                        {!open && unfinished && (
-                          <span className="shrink-0 text-xs text-red-600">Not finished</span>
-                        )}
-                      </button>
-                      {spec.blocks.length > 1 && (
-                        <button
-                          type="button"
-                          className="text-xs text-gray-500 hover:text-red-600"
-                          onClick={() => {
-                            setSpec({ ...spec, blocks: spec.blocks.filter((_, i) => i !== index) });
-                            // Keep the same chart open when one above it goes.
-                            if (openChart !== null && openChart >= index) {
-                              setOpenChart(open ? null : openChart - 1);
-                            }
-                          }}
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                    {open && (
-                      <ChartBlockEditor
-                        catalog={catalog}
-                        block={block}
-                        period={spec.period}
-                        onChange={(next) => setBlock(index, next)}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-              {spec.blocks.length < catalog.maxBlocksPerReport && (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    const dataset =
-                      catalog.datasets.find((d) => d.key === spec.blocks.at(-1)?.dataset) ??
-                      catalog.datasets[0];
-                    setSpec({ ...spec, blocks: [...spec.blocks, emptyChartBlock(dataset)] });
-                    setOpenChart(spec.blocks.length);
-                  }}
-                >
-                  Add another chart
-                </Button>
-              )}
-            </>
-          )}
+          <AnalysisBuilder
+            catalog={catalog}
+            block={block}
+            period={period}
+            onChange={setBlock}
+            onPeriodChange={onPeriodChange}
+          />
         </div>
       )}
     </SidePanel>

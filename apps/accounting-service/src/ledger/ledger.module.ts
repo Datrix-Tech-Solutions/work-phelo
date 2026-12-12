@@ -32,6 +32,8 @@ import { PayrollSetupService } from './payroll-setup.service';
 import { RecurringJournalsController } from './recurring-journals.controller';
 import { RecurringJournalsCron } from './recurring-journals.cron';
 import { RecurringJournalsService } from './recurring-journals.service';
+import { AnalyticsController } from './analytics/analytics.controller';
+import { AnalyticsService } from './analytics/analytics.service';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
 import { ReceivablesController } from './receivables.controller';
@@ -73,6 +75,7 @@ import { TransactionTypeRulesService } from './transaction-type-rules.service';
     RecurringJournalsController,
     ReceivablesController,
     ReportsController,
+    AnalyticsController,
     SourceLedgerController,
     SourceTypesController,
     TransactionTypeRulesController,
@@ -97,6 +100,7 @@ import { TransactionTypeRulesService } from './transaction-type-rules.service';
     RecurringJournalsService,
     ReceivablesService,
     ReportsService,
+    AnalyticsService,
     SourceEventsNotifier,
     SourceLedgerService,
     SourceProvisioningService,

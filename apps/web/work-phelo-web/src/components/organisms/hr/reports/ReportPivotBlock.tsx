@@ -3,6 +3,7 @@
 import { Skeleton } from '@/components/atoms/Skeleton';
 import { useFilterCaption, useRunReportBlock } from '@/hooks/hr/useReports';
 import { apiErrorMessage } from '@/lib/apiError';
+import { pivotValuesOf } from '@/lib/hr/reportBuilder';
 import { cardClass, cn } from '@/lib/utils';
 import { ReportBlock, ReportPeriod } from '@/types/reports';
 
@@ -34,10 +35,11 @@ export function ReportPivotBlock({ block, period }: ReportPivotBlockProps) {
   if (isLoading || !result) return <Skeleton className="h-40 w-full" />;
 
   // Adding up only describes counts and totals; an average of everything isn't a "total".
-  const aggregation = block.pivot?.value.aggregation;
+  const separate = result.valuesAreColumns === true;
+  const aggregation = block.pivot ? pivotValuesOf(block.pivot)[0]?.aggregation : undefined;
   const totalLabel = aggregation === 'sum' || aggregation === 'count' ? 'Total' : 'Overall';
   const heading = [
-    result.valueLabel,
+    separate ? (result.valueLabels ?? []).join(', ') : result.valueLabel,
     `by ${result.rowLabel.toLowerCase()}`,
     result.columnLabel ? `and ${result.columnLabel.toLowerCase()}` : '',
   ]
@@ -48,7 +50,7 @@ export function ReportPivotBlock({ block, period }: ReportPivotBlockProps) {
     <div className="flex flex-col gap-2">
       <div>
         <h3 className="text-sm font-semibold text-gray-900">{block.title || heading}</h3>
-        {filtered && <p className="text-xs text-gray-500">Filtered to {filtered}</p>}
+        {filtered && <p className="text-xs text-gray-500">Filtered: {filtered}</p>}
       </div>
 
       {result.rows.length === 0 ? (
@@ -66,9 +68,11 @@ export function ReportPivotBlock({ block, period }: ReportPivotBlockProps) {
                     {column}
                   </th>
                 ))}
-                <th scope="col" className={cn(CELL, 'font-bold')}>
-                  {totalLabel}
-                </th>
+                {!separate && (
+                  <th scope="col" className={cn(CELL, 'font-bold')}>
+                    {totalLabel}
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -82,21 +86,23 @@ export function ReportPivotBlock({ block, period }: ReportPivotBlockProps) {
                       {formatNumber(value)}
                     </td>
                   ))}
-                  <td className={cn(CELL, 'font-semibold')}>{formatNumber(row.total)}</td>
+                  {!separate && (
+                    <td className={cn(CELL, 'font-semibold')}>{formatNumber(row.total)}</td>
+                  )}
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr className="border-t border-gray-200 font-bold">
                 <th scope="row" className={SIDE}>
-                  {totalLabel}
+                  {separate ? 'All' : totalLabel}
                 </th>
                 {result.totals.map((value, i) => (
                   <td key={result.columns[i]} className={CELL}>
                     {formatNumber(value)}
                   </td>
                 ))}
-                <td className={CELL}>{formatNumber(result.total)}</td>
+                {!separate && <td className={CELL}>{formatNumber(result.total)}</td>}
               </tr>
             </tfoot>
           </table>

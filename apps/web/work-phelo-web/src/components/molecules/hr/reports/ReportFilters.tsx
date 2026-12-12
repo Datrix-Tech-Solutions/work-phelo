@@ -1,18 +1,28 @@
 'use client';
 
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
+import { DatePicker } from '@/components/atoms/DatePicker';
+import { Input } from '@/components/atoms/Input';
 import { MultiSelect } from '@/components/atoms/MultiSelect';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { reportEmployeesQuery, runReportBlockQuery } from '@/hooks/hr/useReports';
 import { apiErrorMessage } from '@/lib/apiError';
-import { MAX_FILTER_VALUES, fieldsBesidePeople, filterableFields } from '@/lib/hr/reportBuilder';
+import {
+  MAX_FILTER_VALUES,
+  fieldsBesidePeople,
+  filterableFields,
+  opLabel,
+  opsFor,
+} from '@/lib/hr/reportBuilder';
 import {
   COUNT_FIELD,
   EMPLOYEE_FILTER,
   ReportBlock,
   ReportCatalogDataset,
   ReportFilter,
+  ReportFilterOp,
   ReportPeriod,
 } from '@/types/reports';
 
@@ -46,7 +56,7 @@ function FilterValues({ dataset, filter, label, period, onChange }: FilterValues
 
   return (
     <MultiSelect
-      label="Is any of"
+      label="Values"
       size="md"
       placeholder={isLoading ? 'Loading…' : `Any ${label.toLowerCase()}`}
       options={options}
@@ -80,7 +90,7 @@ function EmployeeValues({
 
   return (
     <MultiSelect
-      label="Is any of"
+      label="Values"
       size="md"
       placeholder={isLoading ? 'Loading…' : anyLabel}
       options={options}
@@ -91,6 +101,110 @@ function EmployeeValues({
   );
 }
 
+const NUMERIC = /^-?\d+(\.\d+)?$/;
+
+/**
+ * Typed numbers. What is typed is kept here, so half a number ("-", "2.") can be on screen
+ * without the filter asking the server anything; the filter only holds whole numbers.
+ */
+function NumberValues({
+  count,
+  values,
+  onChange,
+}: {
+  count: 1 | 2;
+  values: string[];
+  onChange: (values: string[]) => void;
+}) {
+  const [draft, setDraft] = useState(() =>
+    Array.from({ length: count }, (_, i) => values[i] ?? ''),
+  );
+  const change = (index: number, text: string) => {
+    if (!/^-?\d*\.?\d*$/.test(text)) return;
+    const next = draft.map((d, i) => (i === index ? text : d));
+    setDraft(next);
+    onChange(next.every((d) => NUMERIC.test(d)) ? next : []);
+  };
+
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <Input
+        label={count === 2 ? 'From' : 'Number'}
+        inputMode="decimal"
+        value={draft[0]}
+        onChange={(e) => change(0, e.target.value)}
+        className={count === 1 ? 'col-span-2' : undefined}
+      />
+      {count === 2 && (
+        <Input
+          label="To"
+          inputMode="decimal"
+          value={draft[1]}
+          onChange={(e) => change(1, e.target.value)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The values a filter compares with, in the form its field and operator call for. */
+function ComparisonValues({
+  field,
+  op,
+  filter,
+  onChange,
+}: {
+  field: { kind: string; label: string } | undefined;
+  op: ReportFilterOp;
+  filter: ReportFilter;
+  onChange: (values: string[]) => void;
+}) {
+  const count = op === 'between' ? 2 : 1;
+
+  if (field?.kind === 'date') {
+    const [from = '', to = ''] = filter.values;
+    return (
+      <div className="grid grid-cols-2 gap-2">
+        <div className={count === 1 ? 'col-span-2' : undefined}>
+          <DatePicker
+            label={count === 2 ? 'From' : 'Date'}
+            value={from || undefined}
+            maxDate={count === 2 ? to || undefined : undefined}
+            onChange={(value) => {
+              if (count === 1) onChange(value ? [value] : []);
+              else onChange(value && to ? [value, to] : value ? [value, ''] : []);
+            }}
+          />
+        </div>
+        {count === 2 && (
+          <DatePicker
+            label="To"
+            value={to || undefined}
+            minDate={from || undefined}
+            onChange={(value) => onChange(from && value ? [from, value] : value ? ['', value] : [])}
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (field?.kind === 'number') {
+    return <NumberValues count={count} values={filter.values} onChange={onChange} />;
+  }
+
+  return (
+    <Input
+      label="Text"
+      value={filter.values[0] ?? ''}
+      onChange={(e) => onChange(e.target.value ? [e.target.value] : [])}
+    />
+  );
+}
+
+/** Whether changing the operator keeps the values: a list stays a list, one value stays one. */
+const valueShape = (op: ReportFilterOp) =>
+  op === 'in' || op === 'notIn' ? 'list' : op === 'between' ? 'range' : 'one';
+
 interface ReportFiltersProps {
   dataset: ReportCatalogDataset;
   block: ReportBlock;
@@ -98,12 +212,19 @@ interface ReportFiltersProps {
   onChange: (filters: ReportFilter[] | undefined) => void;
 }
 
-/** Narrows a table or chart to some departments, leave types and the like. */
+/** Narrows a table or chart: to some departments, to days over a number, to a span of dates. */
 export function ReportFilters({ dataset, block, period, onChange }: ReportFiltersProps) {
-  const fields: { key: string; label: string }[] = [
+  const fields = [
     ...fieldsBesidePeople(dataset, filterableFields(dataset)),
     ...(dataset.byEmployee
-      ? [{ key: EMPLOYEE_FILTER, label: dataset.personLabel ?? 'Employees' }]
+      ? [
+          {
+            key: EMPLOYEE_FILTER,
+            label: dataset.personLabel ?? 'Employees',
+            kind: 'category' as const,
+            operators: ['in', 'notIn'] as ReportFilterOp[],
+          },
+        ]
       : []),
   ];
   const filters = block.filters ?? [];
@@ -116,7 +237,9 @@ export function ReportFilters({ dataset, block, period, onChange }: ReportFilter
   return (
     <div className="flex flex-col items-start gap-2">
       {filters.map((filter, index) => {
-        const label = fields.find((f) => f.key === filter.field)?.label ?? filter.field;
+        const field = fields.find((f) => f.key === filter.field);
+        const label = field?.label ?? filter.field;
+        const op = filter.op ?? 'in';
         return (
           <div key={filter.field} className="flex w-full items-end gap-2">
             <div className="min-w-0 flex-2">
@@ -128,10 +251,33 @@ export function ReportFilters({ dataset, block, period, onChange }: ReportFilter
                   .filter((f) => f.key === filter.field || unused.includes(f))
                   .map((f) => ({ value: f.key, label: f.label }))}
                 value={filter.field}
-                onChange={(field) => set(index, { field, values: [] })}
+                onChange={(key) => {
+                  const next = fields.find((f) => f.key === key);
+                  set(index, { field: key, op: opsFor(next)[0], values: [] });
+                }}
               />
             </div>
-            <div className="min-w-0 flex-3">
+            <div className="min-w-0 flex-2">
+              <SearchSelect
+                label="Condition"
+                size="md"
+                clearable={false}
+                options={opsFor(field).map((value) => ({
+                  value,
+                  label: opLabel(value, field?.kind),
+                }))}
+                value={op}
+                onChange={(value) => {
+                  const next = value as ReportFilterOp;
+                  set(index, {
+                    ...filter,
+                    op: next,
+                    values: valueShape(next) === valueShape(op) ? filter.values : [],
+                  });
+                }}
+              />
+            </div>
+            <div key={`${filter.field}:${valueShape(op)}`} className="min-w-0 flex-3">
               {filter.field === EMPLOYEE_FILTER ? (
                 <EmployeeValues
                   anyLabel={dataset.personLabel ? 'Anyone' : 'Any employee'}
@@ -140,12 +286,19 @@ export function ReportFilters({ dataset, block, period, onChange }: ReportFilter
                   period={period}
                   onChange={(values) => set(index, { ...filter, values })}
                 />
-              ) : (
+              ) : field?.kind === 'category' || !field ? (
                 <FilterValues
                   dataset={dataset.key}
                   filter={filter}
                   label={label}
                   period={period}
+                  onChange={(values) => set(index, { ...filter, values })}
+                />
+              ) : (
+                <ComparisonValues
+                  field={field}
+                  op={op}
+                  filter={filter}
                   onChange={(values) => set(index, { ...filter, values })}
                 />
               )}
@@ -171,7 +324,7 @@ export function ReportFilters({ dataset, block, period, onChange }: ReportFilter
           onClick={() => {
             // Department is what people narrow by most, so it's offered first.
             const next = unused.find((f) => f.key === 'department') ?? unused[0];
-            onChange([...filters, { field: next.key, values: [] }]);
+            onChange([...filters, { field: next.key, op: opsFor(next)[0], values: [] }]);
           }}
         >
           + Add a filter

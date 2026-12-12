@@ -137,7 +137,15 @@ describe('pivot tables', () => {
         rows: { field: 'department' },
         value: { field: 'status', aggregation: 'sum' as const },
       },
-      'is not a number',
+      "can't be measured that way",
+    ],
+    [
+      'adding up a number as if it were a count of different ones',
+      {
+        rows: { field: 'department' },
+        value: { field: 'totalDays', aggregation: 'distinct' as const },
+      },
+      "can't be measured that way",
     ],
   ])('refuses %s', (_, pivot, message) => {
     expect(() => validateBlock(block(pivot), 'TABLE', everything)).toThrow(

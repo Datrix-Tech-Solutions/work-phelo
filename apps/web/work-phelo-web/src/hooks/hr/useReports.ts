@@ -1,7 +1,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { datasetModule, mergeCatalogs, reportsPath } from '@/lib/analytics/modules';
 import { api } from '@/lib/api';
-import { filterCaption } from '@/lib/hr/reportBuilder';
+import { blockKind, filterCaption, runnableBlock } from '@/lib/hr/reportBuilder';
 import { useAuthStore } from '@/store/auth.store';
 import {
   EMPLOYEE_FILTER,
@@ -14,6 +14,7 @@ import {
   ReportSpec,
   ReportType,
   SavedReport,
+  SavedReportSource,
   SavedReportSummary,
 } from '@/types/reports';
 
@@ -34,16 +35,20 @@ const catalogQuery = (module: ReportModule) =>
  */
 export function useReportCatalog(first: ReportModule = 'hr') {
   const marketingOn = useAuthStore((s) => !!s.user?.featureConfig?.marketing?.['sales-crm']);
+  const accountingOn = useAuthStore((s) => !!s.user?.moduleConfig?.accounting);
   const hr = useQuery(catalogQuery('hr'));
   const marketing = useQuery({ ...catalogQuery('marketing'), enabled: marketingOn });
+  const accounting = useQuery({ ...catalogQuery('accounting'), enabled: accountingOn });
 
   const catalogs = [
     { module: 'hr' as const, catalog: hr.data },
     { module: 'marketing' as const, catalog: marketing.data },
+    { module: 'accounting' as const, catalog: accounting.data },
   ];
-  if (first === 'marketing') catalogs.reverse();
-  // Held back until both have answered, so the list doesn't change under an open form.
-  const loading = hr.isLoading || marketing.isLoading;
+  // The module the user came from goes first; the rest keep their order.
+  catalogs.sort((a, b) => Number(b.module === first) - Number(a.module === first));
+  // Held back until all have answered, so the list doesn't change under an open form.
+  const loading = hr.isLoading || marketing.isLoading || accounting.isLoading;
   return { data: loading ? undefined : mergeCatalogs(catalogs) };
 }
 
@@ -55,12 +60,13 @@ export const runReportBlockQuery = (
   paging?: { page: number; pageSize: number },
 ) =>
   queryOptions({
-    queryKey: ['reports', 'run', type, block, period, paging] as const,
+    // Only what is asked: where an analysis sits, or what it is called, never asks again.
+    queryKey: ['reports', 'run', type, runnableBlock(block), period, paging] as const,
     queryFn: async () => {
       const path = `${reportsPath(datasetModule(block.dataset))}/run`;
       const res = await api.post<ReportResult>(path, {
         type,
-        block,
+        block: runnableBlock(block),
         period: period.from || period.to ? period : undefined,
         ...paging,
       });
@@ -68,6 +74,15 @@ export const runReportBlockQuery = (
     },
     retry: false,
   });
+
+/** Asks again for one analysis, leaving the rest of the report as it is. */
+export function useRefreshAnalysis() {
+  const queryClient = useQueryClient();
+  return (block: ReportBlock) =>
+    queryClient.invalidateQueries({
+      queryKey: ['reports', 'run', blockKind(block), runnableBlock(block)],
+    });
+}
 
 /** Runs one block. Each block of a report loads and fails on its own. */
 export function useRunReportBlock(
@@ -107,18 +122,33 @@ export function useFilterCaption(block: ReportBlock, period: ReportPeriod) {
   return filterCaption(block, data && new Map(data.map((e) => [e.id, e.name])));
 }
 
+/** Saved reports belong to the platform, not to any one module. */
+const SAVED_PATH = '/auth/analytics/reports';
+/** Where reports were kept before that: still read, and removed, so none are lost. */
+const LEGACY_SAVED_PATH = '/hr/reports/saved';
+
+const savedPath = (source: SavedReportSource = 'platform') =>
+  source === 'hr' ? LEGACY_SAVED_PATH : SAVED_PATH;
+
 export function useSavedReports() {
   return useQuery({
     queryKey: ['reports', 'saved'],
-    queryFn: async () => {
-      const res = await api.get<SavedReportSummary[]>('/hr/reports/saved');
-      return res.data;
+    queryFn: async (): Promise<SavedReportSummary[]> => {
+      const [current, legacy] = await Promise.all([
+        api.get<SavedReportSummary[]>(SAVED_PATH),
+        // Older reports are a bonus: a company without them, or an HR that can't be reached, is fine.
+        api.get<SavedReportSummary[]>(LEGACY_SAVED_PATH).catch(() => null),
+      ]);
+      return [
+        ...current.data.map((r) => ({ ...r, source: 'platform' as const })),
+        ...(legacy?.data ?? []).map((r) => ({ ...r, source: 'hr' as const })),
+      ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     },
   });
 }
 
-export async function fetchSavedReport(id: string) {
-  const res = await api.get<SavedReport>(`/hr/reports/saved/${id}`);
+export async function fetchSavedReport(id: string, source?: SavedReportSource) {
+  const res = await api.get<SavedReport>(`${savedPath(source)}/${id}`);
   return res.data;
 }
 
@@ -131,8 +161,12 @@ interface SavePayload {
 const toBody = ({ name, description, spec }: SavePayload) => ({
   name,
   description,
-  type: spec.type,
+  // Kept for reports saved before analyses could mix tables and charts: every report now is a
+  // set of analyses, which is what 'CHART' has always meant.
+  type: 'CHART' as const,
   period: spec.period.from || spec.period.to ? spec.period : undefined,
+  // Always sent, so taking the last whole-report filter off a saved report takes it off for good.
+  filters: spec.filters ?? [],
   blocks: spec.blocks,
 });
 
@@ -140,18 +174,31 @@ export function useSaveReport() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload: SavePayload) => {
-      const res = await api.post<SavedReport>('/hr/reports/saved', toBody(payload));
+      const res = await api.post<SavedReport>(SAVED_PATH, toBody(payload));
       return res.data;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['reports', 'saved'] }),
   });
 }
 
+/**
+ * Saves changes to a report. One kept the old way moves to the platform as it is saved: it is
+ * written there first, so a failure never loses it, and only then removed from HR.
+ */
 export function useUpdateSavedReport() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, ...payload }: SavePayload & { id: string }) => {
-      const res = await api.patch<SavedReport>(`/hr/reports/saved/${id}`, toBody(payload));
+    mutationFn: async ({
+      id,
+      source,
+      ...payload
+    }: SavePayload & { id: string; source?: SavedReportSource }) => {
+      if (source === 'hr') {
+        const created = await api.post<SavedReport>(SAVED_PATH, toBody(payload));
+        await api.delete(`${LEGACY_SAVED_PATH}/${id}`).catch(() => undefined);
+        return created.data;
+      }
+      const res = await api.patch<SavedReport>(`${SAVED_PATH}/${id}`, toBody(payload));
       return res.data;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['reports', 'saved'] }),
@@ -161,8 +208,8 @@ export function useUpdateSavedReport() {
 export function useDeleteSavedReport() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      await api.delete(`/hr/reports/saved/${id}`);
+    mutationFn: async ({ id, source }: { id: string; source?: SavedReportSource }) => {
+      await api.delete(`${savedPath(source)}/${id}`);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['reports', 'saved'] }),
   });

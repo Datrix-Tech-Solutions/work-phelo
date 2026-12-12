@@ -10,9 +10,12 @@ export type ChartType =
   | 'AREA'
   | 'PIE'
   | 'DONUT'
-  | 'SCATTER';
+  | 'SCATTER'
+  | 'KPI'
+  | 'COMBO';
 
-export type Aggregation = 'count' | 'sum' | 'avg' | 'min' | 'max';
+/** `distinct` counts how many different values there are, once each. */
+export type Aggregation = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'distinct';
 export type Granularity = 'day' | 'month' | 'quarter' | 'year';
 export type ReportFieldKind = 'category' | 'date' | 'number' | 'text';
 
@@ -28,14 +31,24 @@ export interface ReportEmployee {
   detail: string | null;
 }
 
+/**
+ * How a filter compares a field with its values. Filters always combine with AND; "is any of" is
+ * where OR lives, among one filter's values.
+ */
+export type ReportFilterOp = 'in' | 'notIn' | 'eq' | 'neq' | 'contains' | 'gt' | 'lt' | 'between';
+
 export interface ReportCatalogField {
   key: string;
   label: string;
   kind: ReportFieldKind;
+  /** What a filter on this field can say. Not sent by a service that only filters by list. */
+  operators?: ReportFilterOp[];
+  /** What it can be worked out as when it is made a value. Not sent by an older service. */
+  aggregations?: Aggregation[];
 }
 
 /** The module a dataset's records come from, and so which service runs it. */
-export type ReportModule = 'hr' | 'marketing';
+export type ReportModule = 'hr' | 'marketing' | 'accounting';
 
 export interface ReportCatalogDataset {
   key: string;
@@ -44,12 +57,16 @@ export interface ReportCatalogDataset {
   dateField: string;
   /** Records belong to employees. Not sent by an API that can't filter on them. */
   byEmployee?: boolean;
+  /** The field holding that person's name: listable, but counting names is not counting people. */
+  personField?: string;
   /** What those people are called here, when "Employee" isn't it. */
   personLabel?: string;
   /** Added when the modules' catalogs are put together. */
   module?: ReportModule;
   /** Whether its service can make pivot tables. */
   pivot?: boolean;
+  /** Shared dimensions this data has, and the field carrying each. See `ReportLevelFilter`. */
+  shared?: { dimension: string; field: string }[];
   fields: ReportCatalogField[];
 }
 
@@ -69,9 +86,23 @@ export interface ReportMeasure {
   aggregation: Aggregation;
 }
 
-/** Keeps only the records whose category field holds one of these values. */
+/**
+ * Keeps only the records whose field passes. "Is any of" the values when `op` isn't given;
+ * a range takes a start and an end, and the other comparisons one value.
+ */
 export interface ReportFilter {
   field: string;
+  op?: ReportFilterOp;
+  values: string[];
+}
+
+/**
+ * A filter for the whole report. It names a shared dimension (such as department) rather than a
+ * field, and reaches only the analyses whose data has that dimension.
+ */
+export interface ReportLevelFilter {
+  dimension: string;
+  op?: 'in' | 'notIn';
   values: string[];
 }
 
@@ -79,12 +110,27 @@ export interface ReportFilter {
 export interface ReportPivot {
   rows: { field: string; granularity?: Granularity };
   columns?: { field: string; granularity?: Granularity };
-  value: ReportMeasure;
+  /** One value, as summaries were first saved. Newer ones use `values`. */
+  value?: ReportMeasure;
+  /** Several values go side by side, so there can't also be columns. */
+  values?: ReportMeasure[];
 }
 
+/** How wide an analysis sits on the canvas, in places. */
+export type LayoutPlaces = 1 | 1.5 | 2;
+/** How tall a chart is drawn, in pixels. */
+export type LayoutHeight = 240 | 360 | 480;
+export type NumberFormat = 'full' | 'compact';
+
 export interface ReportBlock {
+  /** Names the analysis within its report, so it can be edited, moved and copied on its own. */
+  id?: string;
   dataset: string;
   title?: string;
+  /** How it is drawn. Never part of what is asked of the server. */
+  layout?: { places?: LayoutPlaces; height?: LayoutHeight };
+  /** How it looks. Never part of what is asked of the server. */
+  display?: { numberFormat?: NumberFormat };
   // Table
   columns?: string[];
   sort?: { field: string; direction: 'asc' | 'desc' };
@@ -105,8 +151,9 @@ export interface ReportPeriod {
 
 /** A report as the builder holds it, and as it is saved. */
 export interface ReportSpec {
-  type: ReportType;
   period: ReportPeriod;
+  /** Filters for the whole report, on top of each analysis's own. */
+  filters?: ReportLevelFilter[];
   blocks: ReportBlock[];
 }
 
@@ -138,6 +185,10 @@ export interface PivotResult {
   rowLabel: string;
   columnLabel: string | null;
   valueLabel: string;
+  /** One for each value, in order. Absent from an older service, which has one value. */
+  valueLabels?: string[];
+  /** With several values they are the columns, and a row has no total. */
+  valuesAreColumns?: boolean;
   columns: string[];
   rows: { label: string; values: (number | null)[]; total: number | null }[];
   totals: (number | null)[];
@@ -148,8 +199,16 @@ export interface PivotResult {
 
 export type ReportResult = TableResult | ChartResult | PivotResult;
 
+/**
+ * Where a saved report is kept. Reports are kept by the platform; ones saved before that were
+ * kept by HR, and are still listed, opened and deleted from there until they are saved again.
+ */
+export type SavedReportSource = 'platform' | 'hr';
+
 export interface SavedReportSummary {
   id: string;
+  /** Set when the reports are listed; a report fetched on its own doesn't say. */
+  source?: SavedReportSource;
   name: string;
   description: string | null;
   type: ReportType;
@@ -160,5 +219,9 @@ export interface SavedReportSummary {
 }
 
 export interface SavedReport extends SavedReportSummary {
-  definition: { period: ReportPeriod | null; blocks: ReportBlock[] };
+  definition: {
+    period: ReportPeriod | null;
+    filters?: ReportLevelFilter[];
+    blocks: ReportBlock[];
+  };
 }
