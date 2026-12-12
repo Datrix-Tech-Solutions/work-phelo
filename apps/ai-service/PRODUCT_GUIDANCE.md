@@ -113,3 +113,28 @@ There is no database rollback for this catalog.
   unsupported inputs do not reach the catalog. Check `Cache-Control: no-store`.
 - Verify that eligibility still reports `inferenceAvailable:false`, conversation
   creation still returns 503, and the panel requests only the guidance catalog.
+
+## DEV HR and Leave chat guidance
+
+The Leave starter uses the exact published v3 “How do I request leave for
+myself?” answer. The three follow-ups use
+`workphelo-dev-contextual-guidance-v2`. Each has source references, a content
+digest and a fixed Responses envelope digest in the live guidance catalog.
+Existing published guidance and the earlier DEV chat pins keep their versions
+and exact bytes. The hosted policy must explicitly select each pin.
+
+| Workflow | Verified application behavior |
+| --- | --- |
+| Employee records | In HR → Employees, “Add Employee” requires employee creation access. “Give this employee system access” is optional and requires user invitation access. An HR record can exist without a sign-in account. Existing-account changes use the employee access lifecycle with its own permissions. The existing Employee records and system access topic covers these boundaries. |
+| Request leave | The HR dashboard exposes “Request Leave” and the form uses “Submit Request”. The signed-in user needs a linked employee profile, request-leave access and a leave type available to them. Use “My Leave” to check status. The form has document validation, but guidance refers users to HR for required files because file selection alone does not establish a saved attachment. |
+| Check balances | HR → Profile → Leave Balances uses the signed-in employee’s own data and requires own-leave read access. Entitlement depends on the employer’s configuration and employee eligibility. The assistant explains where to look. |
+| Review requests | HR → Leave Requests opens a pending request. Company administrators or users with approval access can choose “Approve” or “Reject” and confirm. Approval requires a recorded supporting document where the leave type requires it. Manager notification alone supplies no approval permission. |
+| Cancel leave | From HR home → My Leave, use “Cancel” then “Cancel Request” for your own pending request. The backend checks ownership, pending status and request permission. Ask HR about changes to approved leave. |
+
+The three follow-ups require a completed turn in the Leave topic. The starter
+can switch from any approved topic. Chat checks exact server-owned questions
+and forwards only the canonical question and its generic reference facts in the
+existing fixed request envelope. It has no access to actual employee records,
+leave balances, supporting files or prior message text for provider input.
+Unsupported questions stay local or receive the existing safe rejection.
+The actual eligibility, approval authority and outcomes remain in the HR module.

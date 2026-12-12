@@ -1681,11 +1681,14 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       await db.aiDevPilotAttempt.deleteMany();
       const compiled = listDevLiveGuidance();
       const entries = compiled.filter(({ binding }) => !followUpTopic(binding.entryId));
-      const [{ input }, employee, password] = entries;
+      const [{ input }, employee, password, leave] = entries;
       const followUp = compiled.find(
         ({ binding }) => binding.entryId === 'employee-without-access',
       )!;
-      const policyEntries = [...entries, followUp];
+      const leaveBalance = compiled.find(
+        ({ binding }) => binding.entryId === 'hr-check-own-leave-balance',
+      )!;
+      const policyEntries = [...entries, followUp, leaveBalance];
       const tenantId = randomUUID();
       const userId = randomUUID();
       const otherUserId = randomUUID();
@@ -1696,6 +1699,8 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         [employee.input.question, 'An HR record and a sign-in account serve different purposes.'],
         [password.input.question, 'Use the reset link on your workspace sign-in page.'],
         [followUp.input.question, 'Leave system access off when adding the employee.'],
+        [leave.input.question, 'Open Request Leave from your HR dashboard.'],
+        [leaveBalance.input.question, 'Your HR Profile has a Leave Balances section.'],
       ]);
       const verifiedCalls: string[] = [];
       const observations = jest
@@ -1746,7 +1751,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           policy: {
             revision: 2,
             mode: 'persistent' as const,
-            budgetMicros: 10880,
+            budgetMicros: 15232,
             principals: [
               { tenantId, userId },
               { tenantId, userId: otherUserId },
@@ -1792,6 +1797,12 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
                 label: 'Employee records and system access',
                 question: employee.input.question,
                 followUps: [followUp.input.question],
+              },
+              {
+                id: 'hr-request-leave',
+                label: 'HR · Leave',
+                question: leave.input.question,
+                followUps: [leaveBalance.input.question],
               },
             ],
           },
@@ -2037,6 +2048,31 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         expect(timing.join('\n')).not.toContain('synthetic-fixture-only');
         expect(timing.join('\n')).not.toContain(providerAnswer);
 
+        providerDelayMs = 0;
+        const leaveTarget = external + '/' + (fresh.body as { id: string }).id;
+        const sendLeave = (content: string, key = randomUUID()) =>
+          call(h!, 'POST', leaveTarget + '/messages', { content }, key, token);
+        await sendLeave(leaveBalance.input.question).expect(400);
+        expect(verifiedCalls).toHaveLength(4);
+        expectedInput = leave.input;
+        await sendLeave(leave.input.question).expect(201);
+        expectedInput = leaveBalance.input;
+        const leaveKey = randomUUID();
+        const balanceReceipt = await sendLeave(leaveBalance.input.question, leaveKey).expect(201);
+        await sendLeave(leaveBalance.input.question, leaveKey).expect(201, balanceReceipt.body);
+        expect(verifiedCalls).toHaveLength(6);
+        const leaveHistory = await call(h, 'GET', leaveTarget, undefined, undefined, token).expect(
+          200,
+        );
+        expect(leaveHistory.body).toMatchObject({
+          messages: {
+            items: [leave, leaveBalance].flatMap(({ input }) => [
+              { role: 'USER', content: input.question },
+              { role: 'ASSISTANT', content: answers.get(input.question) },
+            ]),
+          },
+        });
+
         expectedInput = input;
         providerDelayMs = 15500;
         const uncertainKey = randomUUID();
@@ -2052,7 +2088,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           randomUUID(),
           token,
         ).expect(429);
-        expect(verifiedCalls).toHaveLength(5);
+        expect(verifiedCalls).toHaveLength(7);
         expect(aborted).toBe(1);
         expect(
           await db.aiDevPilotAttempt.findFirst({ where: { completedAt: null } }),
@@ -2063,7 +2099,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           providerRequestId: null,
           providerResponseId: null,
         });
-        expect(await db.aiDevPilotAttempt.count()).toBe(5);
+        expect(await db.aiDevPilotAttempt.count()).toBe(7);
         await call(h, 'GET', target, undefined, undefined, token).expect(200, afterSlow.body);
 
         await h.dispose();
@@ -2071,7 +2107,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         h = await harness(livePilotDatabase, false, pilotHarness);
         await uncertain().expect(503);
         await call(h, 'GET', target, undefined, undefined, h.token(userId, tenantId)).expect(200);
-        expect(verifiedCalls).toHaveLength(5);
+        expect(verifiedCalls).toHaveLength(7);
       } finally {
         observations.mockRestore();
         await h?.dispose();

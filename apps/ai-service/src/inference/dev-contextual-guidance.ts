@@ -1,5 +1,6 @@
 /** Reviewed generic product behavior. Never populate this catalog from a tenant or a conversation. */
 export const CONTEXTUAL_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v1';
+export const HR_LEAVE_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v2';
 
 export const guidanceTopics = [
   { id: 'getting-started', label: 'Getting started', module: 'Workspace' },
@@ -9,12 +10,14 @@ export const guidanceTopics = [
     label: 'Employee records and system access',
     module: 'HR and Auth',
   },
+  { id: 'hr-request-leave', label: 'HR · Leave', module: 'HR' },
 ] as const;
 
 type TopicId = (typeof guidanceTopics)[number]['id'];
 type FollowUp = Readonly<{
   id: string;
   topic: TopicId;
+  catalogVersion?: typeof HR_LEAVE_GUIDANCE_VERSION;
   question: string;
   answer: string;
   sources: readonly string[];
@@ -141,5 +144,57 @@ export const contextualFollowUps: readonly FollowUp[] = [
     status: 'reviewed',
     contentSha256: 'ec8f0c19002d80d85215f42f78f1a2d4475baca04edf67559d0f0cfbd190c4f1',
     envelopeSha256: '8d8b6de803585b388a72d228d5f71091763dce8fd092d49dca9eddbb2583c6f3',
+  },
+  {
+    id: 'hr-check-own-leave-balance',
+    topic: 'hr-request-leave',
+    catalogVersion: HR_LEAVE_GUIDANCE_VERSION,
+    question: 'How do I check my leave balance?',
+    answer:
+      'Open your HR Profile and look under “Leave Balances” for the leave types shown for your employee profile. Available days depend on your employer’s leave settings and your eligibility. If a balance or leave type is missing, ask HR to check your employee profile and leave settings.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/molecules/hr/employees/ProfileLeaveBalancesSection.tsx',
+      'apps/hr-service/src/leave/leave.controller.ts#getMyBalances',
+    ],
+    applicability:
+      'Requires HR Leave access, a linked employee profile and the read-own-leave permission. Escalate individual balance or eligibility questions to HR.',
+    status: 'reviewed',
+    contentSha256: '8642b5accbb9a454c910acbb215bc324041a20cc6185fdfc7fdbe979248a9991',
+    envelopeSha256: 'e29216a66e37aea24d876fa89b6f7ccc21b58ba1c61ec07a2c28513f65d73ee7',
+  },
+  {
+    id: 'hr-review-leave-request',
+    topic: 'hr-request-leave',
+    catalogVersion: HR_LEAVE_GUIDANCE_VERSION,
+    question: 'How do I approve or reject a leave request?',
+    answer:
+      'In HR, open “Leave Requests” and select a pending request. Review the details, choose “Approve” or “Reject”, and confirm. Only a company administrator or someone with leave approval access can review a request. A required supporting document must be attached before approval.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/hr/leave/LeaveRequestDetailPanel.tsx',
+      'apps/hr-service/src/leave/leave.service.ts#reviewRequest',
+    ],
+    applicability:
+      'Requires the HR Leave feature and leave approval access. Ask HR to check configuration or document handling if approval is blocked.',
+    status: 'reviewed',
+    contentSha256: '43db9a009caab95ceb7cc4e1050bd45281f457910dd39aad295e5de658aad842',
+    envelopeSha256: '21ff07738792951df3c0904d20a5855988ed6f415559b400a77d273a041833a0',
+  },
+  {
+    id: 'hr-cancel-own-leave-request',
+    topic: 'hr-request-leave',
+    catalogVersion: HR_LEAVE_GUIDANCE_VERSION,
+    question: 'Can I cancel my leave request?',
+    answer:
+      'On the HR home dashboard, open “My Leave”, choose “Cancel” for your pending request, then confirm with “Cancel Request”. If the request has already been approved, ask HR about changing it.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/dashboard/MyLeavePanel.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/dashboard/CancelLeaveModal.tsx',
+      'apps/hr-service/src/leave/leave.service.ts#cancelRequest',
+    ],
+    applicability:
+      'Requires the request-leave permission and ownership of a pending request. Escalate changes to approved leave to HR.',
+    status: 'reviewed',
+    contentSha256: '5a743c8b096e242bf257f484d723744aa06d66612970380f7a8e98fe8f233ef4',
+    envelopeSha256: 'e49377eb1c83fb35bd378aa72a12aeb7348f76c513d6e3fcd77032892c4feedc',
   },
 ];

@@ -920,6 +920,55 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(fail('sensitive-fixture-value')).toBe('DEV AI preflight failed: runtime configuration');
   });
 
+  it('summarizes only the running legacy DEV policy and never reports raw principals or pins', () => {
+    const inventory = readFileSync(
+      join(root, '.github/scripts/dev-ai-bootstrap-inventory.sh'),
+      'utf8',
+    );
+    const summary = inventory
+      .split("  report('dev_live_enabled', process.env.AI_DEV_LIVE_PILOT_ENABLED === 'true');")[1]
+      .split('  if (!aiTarget())')[0];
+    const check = (env: Record<string, string>) =>
+      execFileSync(
+        process.execPath,
+        [
+          '-e',
+          `
+          const originalRequire = require;
+          const pin = 'a'.repeat(64);
+          const modules = {
+            './dist/config/runtime-env': { parseRuntimeEnv: () => ({ AI_DEV_LIVE_PILOT_POLICY: {
+              mode: 'persistent', revision: 5, budgetMicros: 100000,
+              principals: [{tenantId: 'private-tenant', userId: 'private-user'}],
+              entries: [{entryId: 'getting-started', envelopeSha256: process.env.PIN || pin}],
+            } }) },
+            './dist/inference/dev-live-guidance': { listDevLiveGuidance: () => [
+              {binding:{entryId: 'getting-started'}, envelopeSha256: pin},
+            ] },
+            './dist/config/dev-egress-gate': { checkDevEgress: async () => !process.env.STOPPED },
+          };
+          const safeRequire = (name) => modules[name] || originalRequire(name);
+          const report = (_label, value) => console.log(value);
+          (async (require) => { ${summary} })(safeRequire);
+          `,
+        ],
+        { env, encoding: 'utf8' },
+      ).trim();
+    const allowed = check({});
+    expect(JSON.parse(allowed)).toEqual({
+      revision: 5,
+      budgetMicros: 100000,
+      principalHash: createHash('sha256')
+        .update(JSON.stringify(['private-tenant', 'private-user']))
+        .digest('hex'),
+      entries: ['getting-started'],
+    });
+    expect(allowed).not.toContain('private-');
+    expect(allowed).not.toContain('a'.repeat(64));
+    expect(check({ STOPPED: 'true' })).toBe('');
+    expect(check({ PIN: 'private-value' })).toBe('');
+  });
+
   it('preflights all compiled DEV content pins and refuses an altered digest', () => {
     const binding = script.split('check = "approved envelope binding";')[1].split('} else if')[0];
     const program = `
@@ -933,7 +982,7 @@ describe('DEV eligibility-only deployment contract', () => {
       entryId: binding.entryId,
       envelopeSha256,
     }));
-    expect(entries).toHaveLength(11);
+    expect(entries).toHaveLength(15);
     expect(
       spawnSync(process.execPath, ['-e', program, JSON.stringify({ approved, entries })]).status,
     ).toBe(0);

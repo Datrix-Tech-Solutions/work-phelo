@@ -120,7 +120,7 @@ const schemas: Record<string, SchemaObject> = {
           questions: { type: 'array', maxItems: 4, items: { type: 'string' } },
           topics: {
             type: 'array',
-            maxItems: 3,
+            maxItems: 4,
             items: object({
               id: { type: 'string' },
               label: { type: 'string' },

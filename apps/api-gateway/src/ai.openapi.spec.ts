@@ -383,7 +383,7 @@ describe('Generated Gateway AI OpenAPI contract', () => {
         questions: { type: 'array', maxItems: 4 },
         topics: {
           type: 'array',
-          maxItems: 3,
+          maxItems: 4,
           items: { properties: { followUps: { type: 'array', maxItems: 4 } } },
         },
       },

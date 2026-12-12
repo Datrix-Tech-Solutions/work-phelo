@@ -45,6 +45,12 @@ describe('DEV live guidance allowlist', () => {
       bytes: 1056,
       envelope: 'ce918fad4b2e819e82025aab1b81845e1924bdfe82e696e68ce4aca2698aae45',
     },
+    {
+      id: 'hr-request-leave',
+      question: 'How do I request leave for myself?',
+      bytes: 947,
+      envelope: '2a9ea84ad2119d40092bc8294c7c443e224f5e830dbb49a23e9cae8347b0fe40',
+    },
   ];
 
   it.each(added)('pins the published source and exact wire bytes for $id', (entry) => {
@@ -85,7 +91,9 @@ describe('DEV live guidance allowlist', () => {
     ).toEqual([question, ...added.map((entry) => entry.question)]);
     for (const input of [
       question + ' ',
-      'How do I request leave for myself?',
+      'How many leave days do I have left?',
+      'Approve leave for employee Jane Doe',
+      'Can I cancel my approved leave?',
       'What can this demo do?',
       'Tell me about my tenant',
       'Reset my password with a secret value',
@@ -116,7 +124,9 @@ describe('DEV live guidance allowlist', () => {
       const guidance = resolveDevLiveGuidance(entry.question)!;
       const root = listDevLiveGuidance().find(({ binding }) => binding.entryId === entry.topic)!;
       const wire = serializeOpenAiResponsesBody(guidance.input, 128, true);
-      expect(guidance.binding.catalogVersion).toBe(CONTEXTUAL_GUIDANCE_VERSION);
+      expect(guidance.binding.catalogVersion).toBe(
+        entry.catalogVersion ?? CONTEXTUAL_GUIDANCE_VERSION,
+      );
       expect(createHash('sha256').update(wire).digest('hex')).toBe(entry.envelopeSha256);
       expect(guidance.input).toEqual({ question: entry.question, answer: entry.answer });
       expect(allowsDevGuidanceTransition(entry.id)).toBe(false);

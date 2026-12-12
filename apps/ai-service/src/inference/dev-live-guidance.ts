@@ -30,6 +30,12 @@ const reviewed = [
     contentSha256: 'c578fcf2797caccc8bd7d4761443f3d1ddce8fee4da1640f0114b7909f5542c1',
     envelopeSha256: 'ce918fad4b2e819e82025aab1b81845e1924bdfe82e696e68ce4aca2698aae45',
   },
+  {
+    catalogVersion: 'workphelo-in-app-guidance-v3',
+    entryId: 'hr-request-leave',
+    contentSha256: 'afa90899e29c93ff5bd5c4a03f0c7f21abd4078b9b646f2de56f597e0096e4ae',
+    envelopeSha256: '2a9ea84ad2119d40092bc8294c7c443e224f5e830dbb49a23e9cae8347b0fe40',
+  },
 ] as const;
 
 export const DEV_LIVE_MAX_OUTPUT_TOKENS = 128;
@@ -105,7 +111,11 @@ export function listDevLiveGuidance(): readonly ResolvedGuidance[] {
     )
       continue;
     const guidance = bindGuidance(
-      { ...entry, entryId: entry.id, catalogVersion: CONTEXTUAL_GUIDANCE_VERSION },
+      {
+        ...entry,
+        entryId: entry.id,
+        catalogVersion: entry.catalogVersion ?? CONTEXTUAL_GUIDANCE_VERSION,
+      },
       entry,
     );
     if (guidance) candidates.push(guidance);
