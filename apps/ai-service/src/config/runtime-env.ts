@@ -79,7 +79,7 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
     value.principals.length > 10 ||
     !Array.isArray(value.entries) ||
     value.entries.length < 1 ||
-    value.entries.length > (persistent ? 11 : 4)
+    value.entries.length > (persistent ? 15 : 4)
   )
     throw invalid();
   const principals = value.principals.map((item: unknown) => {
