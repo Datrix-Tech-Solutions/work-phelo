@@ -15,7 +15,11 @@ const options = new Set([
 ]);
 
 /** Deployment-only verification against the AI runtime connection. */
-export async function verifyDevSharedDatabase(databaseUrl: string, expectedTarget: string) {
+export async function verifyDevSharedDatabase(
+  databaseUrl: string,
+  expectedTarget: string,
+  tenantBeta = false,
+) {
   const url = new URL(databaseUrl);
   const port = url.port || '5432';
   const username = decodeURIComponent(url.username);
@@ -98,6 +102,19 @@ export async function verifyDevSharedDatabase(databaseUrl: string, expectedTarge
           has_column_privilege('ai."AiDevPilotAttempt"', 'providerResponseId', 'UPDATE') AS ready
       `;
       if (required.ready !== true) throw new Error('Missing AI ledger runtime grants');
+      if (tenantBeta) {
+        const [beta] = await tx.$queryRaw<{ safe: boolean }[]>`
+          SELECT has_table_privilege('ai."AiDevTenantEnrollment"', 'SELECT')
+             AND NOT has_table_privilege('ai."AiDevTenantEnrollment"', 'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
+             AND NOT has_any_column_privilege('ai."AiDevTenantEnrollment"', 'INSERT,UPDATE')
+             AND has_table_privilege('ai."AiDevTenantReservation"', 'SELECT')
+             AND has_table_privilege('ai."AiDevTenantReservation"', 'INSERT')
+             AND NOT has_table_privilege('ai."AiDevTenantReservation"', 'UPDATE,DELETE,TRUNCATE,TRIGGER')
+             AND NOT has_any_column_privilege('ai."AiDevTenantReservation"', 'UPDATE')
+             AS safe
+        `;
+        if (!beta.safe) throw new Error('Unsafe tenant beta runtime permissions');
+      }
     });
   } finally {
     await db.$disconnect();

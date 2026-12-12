@@ -326,7 +326,7 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(workflow).toContain('node .github/scripts/dev-ai-shared-database-target.cjs');
     expect(script).not.toContain('workphelo_ai_dev_pilot');
     expect(script).toContain(
-      'verifyDevSharedDatabase(process.env.DATABASE_URL,process.env.DEV_AI_SHARED_DB_TARGET_SHA256)',
+      'verifyDevSharedDatabase(process.env.DATABASE_URL,process.env.DEV_AI_SHARED_DB_TARGET_SHA256,',
     );
     expect(preflight).toContain('SET TRANSACTION READ ONLY');
     expect(preflight).toContain('pg_auth_members');

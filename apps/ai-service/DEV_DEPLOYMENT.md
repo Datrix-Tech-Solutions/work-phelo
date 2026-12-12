@@ -541,3 +541,92 @@ persistence and response delivery. The DEV coordinator stops after at most
 19 seconds, and the DEV Responses transport stops after at most 15 seconds.
 The signed deadline can shorten either bound. Other routes, provider callers,
 and budgets retain their existing limits.
+
+## Controlled multi-tenant DEV beta
+
+The legacy single-account deployment works with its existing policy and database. Beta
+activation is explicit. Set `tenantBeta: true` on a new persistent DEV policy revision
+only after the dedicated AI bootstrap has applied migration
+`20261211220000_ai_dev_tenant_beta` and verified all six AI migrations. Keep
+`DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS=true`. Use the existing temporary restricted
+migration identity against the verified shared DEV database and `schema=ai`, then
+retire the migration login. No normal deploy runs this migration. Use the existing
+guarded release sequence after staging the policy.
+
+### Enrollment and allowance administration
+
+The established hosted DEV database administration path controls enrollment. The
+application runtime can only read enrollment revisions and insert reservation
+attribution. It cannot change enrollments, change attribution, reduce holds, or
+delete either ledger. No browser, tenant-admin role, or platform role overrides the
+policy. This phase exposes no administrative HTTP surface.
+
+For each explicitly approved DEV tenant, verify its ID and the intended user IDs
+from current Auth state before changing anything. An enrollment does not enroll
+users by itself. The existing policy `principals` list is the explicit baseline AI
+entitlement and must list each exact tenant/user pair. Keep the reviewed entry pins
+and the existing hard global cap. Never derive an enrollment or an entitlement from
+a browser-supplied tenant selector. Do not enroll a real tenant as part of migration.
+
+An authorized database operator can append a scoped enrollment revision with psql
+variables `tenant_id`, `status`, `budget_micros` and `change_ref`. Set the last variable
+to the reviewed change reference. Use `enabled`, `disabled` or `suspended`. For a
+suspension or disable, keep the current allowance. Execute against the verified DEV
+AI schema only, with the authorized database owner and `ON_ERROR_STOP=1`.
+
+```sql
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('workphelo.ai.dev-live-budget.v1', 0));
+INSERT INTO ai."AiDevTenantEnrollment" ("tenantId", "revision", "status", "budgetMicros", "changeRef")
+SELECT :'tenant_id', COALESCE(MAX("revision"), 0) + 1, :'status',
+       :'budget_micros'::integer, :'change_ref'
+FROM ai."AiDevTenantEnrollment" WHERE "tenantId" = :'tenant_id';
+COMMIT;
+```
+
+The database records the login and modification time. Record the authenticated
+operator identity in the reviewed change reference when the database uses a shared
+operator role. Roll back a control change with a new higher enrollment revision.
+For incident response, use the independent egress stop. A policy change cannot
+retract provider bytes after submission admission.
+
+### Read-only usage
+
+An authorized operator can inspect one reviewed tenant using the following
+read-only query. No conversation content or provider credentials participate.
+
+```sql
+BEGIN READ ONLY;
+WITH enrollment AS (
+  SELECT "tenantId", "revision", "status", "budgetMicros"
+  FROM ai."AiDevTenantEnrollment" WHERE "tenantId" = :'tenant_id'
+  ORDER BY "revision" DESC LIMIT 1
+), tenant_ledger AS (
+  SELECT COALESCE(SUM(a."costMicros"), 0) AS held,
+         COUNT(*) FILTER (WHERE a."completedAt" IS NOT NULL) AS completed,
+         COUNT(*) FILTER (WHERE a."completedAt" IS NULL AND a."inFlightUntil" > now()) AS in_flight,
+         COUNT(*) FILTER (WHERE a."completedAt" IS NULL AND a."inFlightUntil" <= now()) AS unknown
+  FROM ai."AiDevTenantReservation" r JOIN ai."AiDevPilotAttempt" a USING ("operationId")
+  WHERE r."tenantId" = :'tenant_id'
+), global_ledger AS (
+  SELECT COALESCE(SUM("costMicros"), 0) AS held FROM ai."AiDevPilotAttempt"
+)
+SELECT e."revision", e."status", e."budgetMicros", t.held, t.completed, t.in_flight, t.unknown,
+       GREATEST(0, LEAST(e."budgetMicros" - t.held, :'global_cap_micros'::integer - g.held)) AS available
+FROM enrollment e CROSS JOIN tenant_ledger t CROSS JOIN global_ledger g;
+COMMIT;
+```
+
+The allowance is cumulative. All historic pilot attempts retain their original
+rows and count against the global cap. They are not retrospectively assigned to a
+tenant. A beta claim uses the same ledger plus one attribution row, both inserted
+in the original atomic reservation transaction. Pre-claim refusals have no
+reservation and are excluded from spending summaries. A non-completed claim that
+outlives its in-flight window remains held as UNKNOWN. Keeping a hold does not
+establish that the provider billed it. Reconciliation uses the existing receipt
+and token fields without reducing holds.
+
+For browser acceptance, sign in separately to two expressly enrolled test tenants
+and check eligibility, the reviewed suggestions, and isolated saved history.
+Verify an unenrolled tenant and an unapproved user do not receive suggestions.
+Comparing statuses and opening history do not require submitting a prompt.

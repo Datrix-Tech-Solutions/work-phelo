@@ -10,6 +10,7 @@ const names = [
   '20261125120000_ai_shared_resource_safeguards',
   '20261126120000_ai_internal_demo_reply',
   '20261208140000_ai_dev_live_pilot',
+  '20261211220000_ai_dev_tenant_beta',
 ];
 const expected = process.env.DEV_AI_SHARED_DB_TARGET_SHA256;
 const migrationDirectory = join(__dirname, 'prisma/migrations');
@@ -133,6 +134,8 @@ async function main() {
             ai."AiConversationUsage", ai."AiExecutionSlot" TO pilot_app
         `;
           await tx.$executeRaw`GRANT SELECT, INSERT ON ai."AiDevPilotAttempt" TO pilot_app`;
+          await tx.$executeRaw`GRANT SELECT ON ai."AiDevTenantEnrollment" TO pilot_app`;
+          await tx.$executeRaw`GRANT SELECT, INSERT ON ai."AiDevTenantReservation" TO pilot_app`;
           await tx.$executeRaw`
           GRANT UPDATE ("completedAt", "inputTokens", "outputTokens", "providerRequestId", "providerResponseId")
           ON ai."AiDevPilotAttempt" TO pilot_app

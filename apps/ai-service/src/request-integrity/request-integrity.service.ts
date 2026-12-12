@@ -14,6 +14,7 @@ import { TrustedContextService } from '../auth/trusted-context.service';
 import { RequestNonceStore } from '../persistence/request-nonce.store';
 import { readCapturedRequest } from './raw-request';
 import { DevLivePilotPolicy, isDevPilotPrincipal } from '../config/runtime-env';
+import { DevTenantAccessService } from '../persistence/dev-tenant-access.service';
 import { RequestVerificationKeys } from './verification-keys';
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -79,6 +80,7 @@ export class RequestIntegrityService {
     private readonly authentication: TrustedContextService,
     private readonly nonces: RequestNonceStore,
     private readonly config: ConfigService,
+    private readonly tenantAccess: DevTenantAccessService,
   ) {}
 
   async authenticateAndConsume(request: Request): Promise<VerifiedAiRequest> {
@@ -248,15 +250,19 @@ export class RequestIntegrityService {
       throw new ServiceUnavailableException();
     const pilot = this.config.get<unknown>('AI_DEV_LIVE_PILOT_ENABLED') === true;
     if ((proof.livePilotIntent === true) !== pilot) throw new ServiceUnavailableException();
-    if (
-      pilot &&
-      !isDevPilotPrincipal(
-        this.config.get<DevLivePilotPolicy>('AI_DEV_LIVE_PILOT_POLICY'),
-        user.tenantId,
-        user.id,
-      )
-    )
-      throw new ForbiddenException();
+    if (pilot) {
+      const policy = this.config.get<DevLivePilotPolicy>('AI_DEV_LIVE_PILOT_POLICY');
+      if (!isDevPilotPrincipal(policy, user.tenantId, user.id)) throw new ForbiddenException();
+      if (policy?.tenantBeta) {
+        let enrolled: boolean;
+        try {
+          enrolled = await this.tenantAccess.isEnrolled(user.tenantId, proof.deadlineAtMs);
+        } catch {
+          throw new ServiceUnavailableException();
+        }
+        if (!enrolled) throw new ForbiddenException();
+      }
+    }
     const digest = createHash('sha256')
       .update(
         JSON.stringify([

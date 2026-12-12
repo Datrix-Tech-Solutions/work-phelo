@@ -27,6 +27,7 @@ import {
 export const DEV_LIVE_HTTP = Symbol('DEV_LIVE_HTTP');
 const outputTokens = DEV_LIVE_MAX_OUTPUT_TOKENS;
 const inputTokens = 2048;
+export const DEV_LIVE_HOLD_MICROS = inputTokens + DEV_LIVE_MAX_OUTPUT_TOKENS;
 const maxRequestBytes = 2048;
 const maxResponseBytes = 16_384;
 const persistenceWindowMs = 4000;

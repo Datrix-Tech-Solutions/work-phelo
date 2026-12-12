@@ -330,6 +330,8 @@ suite('Disposable PostgreSQL AI constraints and repository (not mocks)', () => {
     await db.$executeRawUnsafe(
       `GRANT SELECT,INSERT,UPDATE,DELETE ON ai."AiConversation",ai."AiConversationMessage",ai."AiSubmissionReceipt" TO "${role}"`,
     );
+    await db.$executeRawUnsafe(`GRANT SELECT ON ai."AiDevTenantEnrollment" TO "${role}"`);
+    await db.$executeRawUnsafe(`GRANT SELECT, INSERT ON ai."AiDevTenantReservation" TO "${role}"`);
     await db.$executeRawUnsafe('CREATE SCHEMA IF NOT EXISTS unrelated_domain');
     await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS unrelated_domain.marker (id integer)');
     const url = new URL(databaseUrl!);
@@ -338,6 +340,14 @@ suite('Disposable PostgreSQL AI constraints and repository (not mocks)', () => {
     const runtime = createAiClient(url.toString());
     try {
       expect(await runtime.aiConversation.count()).toBeGreaterThan(0);
+      expect(await runtime.aiDevTenantEnrollment.count()).toBeGreaterThanOrEqual(0);
+      await expect(
+        runtime.aiDevTenantEnrollment.updateMany({ data: { status: 'enabled' } }),
+      ).rejects.toThrow();
+      await expect(runtime.aiDevTenantReservation.deleteMany()).rejects.toThrow();
+      await expect(
+        runtime.aiDevTenantReservation.updateMany({ data: { tenantId: 'fixture' } }),
+      ).rejects.toThrow();
       await expect(
         runtime.$queryRawUnsafe('SELECT * FROM unrelated_domain.marker'),
       ).rejects.toThrow();

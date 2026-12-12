@@ -8,6 +8,8 @@ import {
   followUpTopic,
   resolveDevLiveGuidance,
 } from '../inference/dev-live-guidance';
+import type { DevLivePilotPolicy } from '../config/runtime-env';
+import { budgetAllows, lockDevBudget, readDevBudget, readDevEnrollment } from './dev-tenant-beta';
 import { DevLivePilotService } from '../inference/dev-live-pilot.service';
 import type { ConversationGrant } from '../security/conversation-authorization.service';
 import { createHash, randomUUID } from 'crypto';
@@ -364,6 +366,7 @@ export class ConversationOperationsService {
       return;
     if (!resolveDevLiveGuidance(content) && !matchGuidanceCandidate(content))
       throw new ConversationOperationError(400);
+    const tenantBeta = this.config?.get<DevLivePilotPolicy>('AI_DEV_LIVE_PILOT_POLICY')?.tenantBeta;
     let budgetDenied = false;
     const result = await this.livePilot.generate({
       grant,
@@ -377,19 +380,31 @@ export class ConversationOperationsService {
       reserve: (revision, costMicros, budgetMicros, until) =>
         this.database.transaction(async (tx) => {
           // Serialize across the dedicated pilot DB. Holds never reset by process or policy revision.
-          await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('workphelo.ai.dev-live-budget.v1', 0))::text`;
+          await lockDevBudget(tx);
           const { receipt, conversation } = await lockTurn(tx);
           if (receipt || (await tx.aiDevPilotAttempt.findUnique({ where: { operationId } })))
             return false;
           if (!(await this.guidanceContextValid(tx, context, conversation, content))) return false;
-          const [limits] = await tx.$queryRaw<
-            { held: bigint; inflight: boolean; revision: number }[]
-          >`
-            SELECT COALESCE(SUM("costMicros"), 0)::bigint AS held,
+          const enrollment = tenantBeta ? await readDevEnrollment(tx, owner.tenantId) : undefined;
+          if (tenantBeta && enrollment?.status !== 'enabled') return false;
+          const limits = enrollment
+            ? await readDevBudget(tx, owner.tenantId)
+            : (
+                await tx.$queryRaw<
+                  { held: bigint; tenantHeld: bigint; inflight: boolean; revision: number }[]
+                >`
+            SELECT COALESCE(SUM("costMicros"), 0)::bigint AS held, 0::bigint AS "tenantHeld",
               COALESCE(bool_or("completedAt" IS NULL AND "inFlightUntil" > clock_timestamp()), false) AS inflight,
-              COALESCE(MAX("policyRevision"), 0) AS revision FROM ai."AiDevPilotAttempt"`;
+              COALESCE(MAX("policyRevision"), 0) AS revision FROM ai."AiDevPilotAttempt"`
+              )[0];
           if (revision < limits.revision) return false;
-          if (limits.inflight || limits.held + BigInt(costMicros) > BigInt(budgetMicros)) {
+          const withinBudget = budgetAllows(
+            limits,
+            budgetMicros,
+            enrollment?.budgetMicros ?? budgetMicros,
+            costMicros,
+          );
+          if (limits.inflight || !withinBudget) {
             budgetDenied = true;
             return false;
           }
@@ -402,10 +417,29 @@ export class ConversationOperationsService {
               inFlightUntil: new Date(until),
             },
           });
+          if (enrollment)
+            await tx.aiDevTenantReservation.create({
+              data: {
+                operationId,
+                tenantId: owner.tenantId,
+                enrollmentRevision: enrollment.revision,
+              },
+            });
           return true;
         }, deadline),
       atSubmission: async (revision, start) => {
         const admitted = await this.database.transaction(async (tx) => {
+          if (tenantBeta) {
+            await lockDevBudget(tx);
+            const enrollment = await readDevEnrollment(tx, owner.tenantId);
+            const claim = await tx.aiDevTenantReservation.findUnique({ where: { operationId } });
+            if (
+              enrollment?.status !== 'enabled' ||
+              claim?.tenantId !== owner.tenantId ||
+              claim.enrollmentRevision !== enrollment.revision
+            )
+              return false;
+          }
           const { receipt, conversation } = await lockTurn(tx);
           if (receipt || !(await this.guidanceContextValid(tx, context, conversation, content)))
             return false;

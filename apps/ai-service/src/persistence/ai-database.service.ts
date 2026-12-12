@@ -45,6 +45,10 @@ export class AiDatabaseService implements OnModuleInit, OnModuleDestroy {
             _max: { policyRevision: true },
           });
           if ((ledger._max.policyRevision ?? 0) > policy.revision) throw new Error();
+          if (policy.tenantBeta) {
+            await this.client.aiDevTenantEnrollment.findFirst({ select: { revision: true } });
+            await this.client.aiDevTenantReservation.findFirst({ select: { operationId: true } });
+          }
         } else {
           await this.client.aiDevPilotAttempt.findFirst({ select: { operationId: true } });
         }

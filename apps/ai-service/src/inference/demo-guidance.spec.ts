@@ -10,6 +10,7 @@ import {
 import { MockInferenceProvider } from './mock.provider';
 import { parseRuntimeEnv } from '../config/runtime-env';
 import { ConfigService } from '@nestjs/config';
+import type { DevTenantAccessService } from '../persistence/dev-tenant-access.service';
 import { EligibilityController } from '../eligibility/eligibility.controller';
 
 const config = {
@@ -50,11 +51,12 @@ describe('Isolated scripted product demo', () => {
       expect(matchGuidanceCandidate(entry.question)).toBe(entry);
     }
   });
-  it('discovers the catalog without claiming real inference or dependency readiness', () => {
+  it('discovers the catalog without claiming real inference or dependency readiness', async () => {
     expect(
-      new EligibilityController(
+      await new EligibilityController(
         new ConfigService(config),
         new TrustedContextService(new ConfigService(config)),
+        {} as DevTenantAccessService,
       ).eligibility({} as Request),
     ).toMatchObject({
       eligible: true,
@@ -62,9 +64,10 @@ describe('Isolated scripted product demo', () => {
       demo: { configured: true, mode: 'scripted-demo', questions: Object.keys(DEMO_GUIDANCE) },
     });
     expect(
-      new EligibilityController(
+      await new EligibilityController(
         new ConfigService({}),
         new TrustedContextService(new ConfigService({})),
+        {} as DevTenantAccessService,
       ).eligibility({} as Request),
     ).toEqual({
       eligible: true,

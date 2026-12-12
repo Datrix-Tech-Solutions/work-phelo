@@ -182,6 +182,32 @@ model AiDevPilotAttempt {
   outputTokens  Int?
   providerRequestId String? @db.VarChar(128)
   providerResponseId String? @db.VarChar(128)
+  tenantReservation AiDevTenantReservation?
 
+  @@schema("ai")
+}
+
+model AiDevTenantEnrollment {
+  tenantId     String
+  revision     Int
+  status       String
+  budgetMicros Int
+  changeRef    String   @db.VarChar(128)
+  changedBy    String   @default(dbgenerated("CURRENT_USER"))
+  changedAt    DateTime @default(now()) @db.Timestamptz(3)
+  reservations AiDevTenantReservation[]
+
+  @@id([tenantId, revision])
+  @@schema("ai")
+}
+
+model AiDevTenantReservation {
+  operationId        String @id @db.VarChar(64)
+  tenantId           String
+  enrollmentRevision Int
+  attempt            AiDevPilotAttempt @relation(fields: [operationId], references: [operationId], onDelete: Restrict, onUpdate: Restrict, map: "AiDevTenantReservation_attempt_fkey")
+  enrollment         AiDevTenantEnrollment @relation(fields: [tenantId, enrollmentRevision], references: [tenantId, revision], onDelete: Restrict, onUpdate: Restrict, map: "AiDevTenantReservation_enrollment_fkey")
+
+  @@index([tenantId], map: "AiDevTenantReservation_tenant_idx")
   @@schema("ai")
 }

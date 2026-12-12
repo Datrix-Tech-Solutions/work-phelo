@@ -6,6 +6,7 @@ import { DevLivePilotPolicy, isDevPilotPrincipal } from '../config/runtime-env';
 import { guidanceTopics } from '../inference/dev-contextual-guidance';
 import { matchesDevPilotEnvelope } from '../inference/dev-live-pilot.service';
 import { followUpTopic, listDevLiveGuidance } from '../inference/dev-live-guidance';
+import { DevTenantAccessService } from '../persistence/dev-tenant-access.service';
 import { DEMO_DISCLAIMER, DEMO_GUIDANCE } from '../inference/demo-guidance';
 
 @Controller()
@@ -13,13 +14,19 @@ export class EligibilityController {
   constructor(
     private readonly config: ConfigService,
     private readonly trusted: TrustedContextService,
+    private readonly tenantAccess: DevTenantAccessService,
   ) {}
   // Authentication is enforced by the global exact-handler policy, not an optional decorator.
   @Get('eligibility')
-  eligibility(@Req() request: Request) {
+  async eligibility(@Req() request: Request) {
     const policy = this.config.get<DevLivePilotPolicy>('AI_DEV_LIVE_PILOT_POLICY');
     if (this.config.get<boolean>('AI_DEV_LIVE_PILOT_ENABLED') === true && policy) {
       const { tenantId, id } = this.trusted.verifyRequest(request);
+      const status = policy.tenantBeta
+        ? await this.tenantAccess.status(policy, tenantId, id)
+        : undefined;
+      if (status !== undefined && status !== 'available')
+        return { eligible: true, inferenceAvailable: false, livePilotStatus: status };
       if (isDevPilotPrincipal(policy, tenantId, id)) {
         const approved = listDevLiveGuidance().filter(({ input }) =>
           matchesDevPilotEnvelope(policy, input.question),
@@ -45,6 +52,7 @@ export class EligibilityController {
           return {
             eligible: true,
             inferenceAvailable: true,
+            ...(policy.tenantBeta ? { livePilotStatus: 'available' } : {}),
             livePilot: {
               questions,
               ...(topics.some(({ followUps }) => followUps.length) ? { topics } : {}),
