@@ -47,7 +47,15 @@ if [[ "$full_deploy" == false ]]; then
 fi
 
 # An armed rollout is AI-only. Shared services always follow the ordinary path.
-if [[ "$requested_ai_live" == true ]] && service_changed ai-service; then
+maintenance_off="${DEV_AI_MAINTENANCE_OFF:-false}"
+if [[ "$maintenance_off" == true ]]; then
+  [[ "$requested_ai_live" == false && "$recovery_skip_migrations_and_seeds" == true &&
+     "$full_deploy" == false && "${DEV_AI_EXPLICIT_ROLLOUT:-false}" == false &&
+     "$CHANGED_SERVICES" == '["ai-service","api-gateway"]' ]] ||
+    die "DEV AI maintenance requires inference off, recovery mode, and the exact AI/Gateway scope"
+  replace_ai=true
+  gateway_live=false
+elif [[ "$requested_ai_live" == true ]] && service_changed ai-service; then
   non_ai_change=false
   for service in auth-service hr-service notification-service subscription-service marketing-service reinsurance-service accounting-service inventory-service nextjs-web; do
     if service_changed "$service"; then non_ai_change=true; fi
@@ -551,6 +559,18 @@ if [[ "$ai_live" == true ]]; then
   wait_for_container_health ai-service
   docker_compose up -d --no-deps --no-build api-gateway ||
     die "DEV AI Gateway rollout failed"
+elif [[ "$maintenance_off" == true ]]; then
+  bash "${DEPLOY_PATH}/.github/scripts/dev-ai-egress-control.sh" stop "$BUILD_SHA" ||
+    die "DEV AI independent egress stop could not be confirmed"
+  docker_compose up -d --no-deps --no-build ai-service api-gateway
+  for service in ai-service api-gateway; do
+    wait_for_container_health "$service"
+    docker_compose_exec "$service" node -e '
+      if (process.env.DEPLOY_ENV !== "dev" || process.env.AI_DEV_LIVE_PILOT_ENABLED !== "false")
+        process.exit(1);
+    ' || die "DEV AI maintenance could not verify the running disabled service"
+  done
+  log "DEV AI maintenance verified healthy inference-off Gateway and AI"
 elif [[ "$full_deploy" == true ]]; then
   if ! docker_compose up -d --remove-orphans --no-build; then
     print_compose_failure_diagnostics
