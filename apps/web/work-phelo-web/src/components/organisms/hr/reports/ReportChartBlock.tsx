@@ -5,6 +5,7 @@ import { ScatterChart } from '@mui/x-charts/ScatterChart';
 import { Skeleton } from '@/components/atoms/Skeleton';
 import { PieBreakdown } from '@/components/molecules/hr/projects/PieBreakdown';
 import { ChartTooltip } from '@/components/molecules/shared/ChartTooltip';
+import { PeriodComboChart } from '@/components/molecules/shared/PeriodComboChart';
 import { PeriodBarChart } from '@/components/molecules/shared/PeriodBarChart';
 import { PeriodLineChart } from '@/components/molecules/shared/PeriodLineChart';
 import { useFilterCaption, useRunReportBlock } from '@/hooks/hr/useReports';
@@ -12,7 +13,7 @@ import { useElementSize } from '@/hooks/useElementSize';
 import { apiErrorMessage } from '@/lib/apiError';
 import { CHART_TYPE_LABELS } from '@/lib/hr/reportBuilder';
 import { cardClass } from '@/lib/utils';
-import { ChartResult, ChartType, ReportBlock, ReportPeriod } from '@/types/reports';
+import { ChartResult, ChartType, NumberFormat, ReportBlock, ReportPeriod } from '@/types/reports';
 
 const COLORS = [
   '#2a78d6',
@@ -34,7 +35,13 @@ const CARD_CHROME = 90;
 const GROUP_HEIGHT = 26;
 const COMPARED_GROUP_HEIGHT = 36;
 
-function chartHeight(chartType: ChartType | undefined, result: ChartResult | null) {
+function chartHeight(
+  chartType: ChartType | undefined,
+  result: ChartResult | null,
+  chosen?: number,
+) {
+  // A height chosen by hand always wins over the one the chart would pick.
+  if (chosen) return chosen;
   if (chartType !== 'BAR_HORIZONTAL' || !result) return CARD_HEIGHT;
   const perGroup = result.measures.length > 1 ? COMPARED_GROUP_HEIGHT : GROUP_HEIGHT;
   const wanted = CARD_CHROME + result.rows.length * perGroup;
@@ -44,8 +51,17 @@ function chartHeight(chartType: ChartType | undefined, result: ChartResult | nul
 const AXIS_TEXT = { fontSize: 11, fill: 'var(--color-gray-700)' };
 const EMPTY_TEXT = 'No data for this selection.';
 
-const formatNumber = (value: number | null) =>
+const formatFull = (value: number | null) =>
   value === null ? '—' : value.toLocaleString('en-GB', { maximumFractionDigits: 2 });
+const formatShort = (value: number | null) =>
+  value === null
+    ? '—'
+    : value.toLocaleString('en-GB', { notation: 'compact', maximumFractionDigits: 1 });
+
+/** A figure as the analysis is set to show it: in full, or shortened (12.3K). */
+const figureFormatter = (format: NumberFormat | undefined) =>
+  format === 'compact' ? formatShort : formatFull;
+const formatNumber = formatFull;
 
 /** Short axis ticks, so large totals fit beside the plot. */
 const formatTick = (value: number) =>
@@ -129,13 +145,14 @@ export function ReportChartBlock({ block, period, fallbackTitle }: ReportChartBl
     .filter(Boolean)
     .join(' · ');
 
+  const format = figureFormatter(block.display?.numberFormat);
   const rows = result?.rows ?? [];
   const buckets = rows.map((row) => ({ label: row.group, detail: row.group }));
   const series = (result?.measures ?? []).map((measure, i) => ({
     label: measure.label,
     color: COLORS[i % COLORS.length],
     data: rows.map((row) => row.values[i] ?? null),
-    valueFormatter: formatNumber,
+    valueFormatter: format,
   }));
   const errorText = isError ? apiErrorMessage(error, 'This chart could not be loaded.') : undefined;
 
@@ -159,8 +176,36 @@ export function ReportChartBlock({ block, period, fallbackTitle }: ReportChartBl
   };
 
   const frame = (chart: ReactNode) => (
-    <div style={{ height: chartHeight(chartType, result) }}>{chart}</div>
+    <div style={{ height: chartHeight(chartType, result, block.layout?.height) }}>{chart}</div>
   );
+
+  if (chartType === 'KPI') {
+    const value = result?.rows[0]?.values[0] ?? null;
+    return frame(
+      <div className={cardClass('relative flex h-full flex-col justify-between p-4', 'glass')}>
+        <div className="flex flex-col">
+          <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
+          <span className="text-xs text-gray-400">{subtitle}</span>
+        </div>
+        {isLoading ? (
+          <Skeleton className="h-12 w-40" />
+        ) : errorText ? (
+          <p className="text-sm text-gray-400">{errorText}</p>
+        ) : (
+          <p className="text-4xl font-bold tabular-nums text-gray-900">
+            {format(value)}
+            <span className="ml-2 text-sm font-normal text-gray-500">
+              {result?.measures[0]?.label}
+            </span>
+          </p>
+        )}
+      </div>,
+    );
+  }
+
+  if (chartType === 'COMBO') {
+    return frame(<PeriodComboChart {...shared} className="h-full" />);
+  }
 
   if (chartType === 'LINE' || chartType === 'AREA') {
     return frame(<PeriodLineChart {...shared} area={chartType === 'AREA'} />);
@@ -209,7 +254,7 @@ export function ReportChartBlock({ block, period, fallbackTitle }: ReportChartBl
           className="flex-1"
           slices={slices}
           valueLabel={result.measures[0]?.label}
-          formatValue={formatNumber}
+          formatValue={(value) => format(value)}
         />
       )}
     </div>,

@@ -25,6 +25,10 @@ const startOfMonth = (date: Date) =>
 
 const employeesDataset: ReportDataset = {
   key: 'employees',
+  shared: [
+    { dimension: 'department', field: 'department' },
+    { dimension: 'branch', field: 'branch' },
+  ],
   employeeField: 'name',
   label: 'Employees',
   description:
@@ -89,6 +93,7 @@ const employeesDataset: ReportDataset = {
 
 const leaveDataset: ReportDataset = {
   key: 'leave',
+  shared: [{ dimension: 'department', field: 'department' }],
   employeeField: 'employee',
   label: 'Leave',
   description: 'Leave requests and days taken by type, department and status.',
@@ -143,6 +148,7 @@ const leaveDataset: ReportDataset = {
 
 const attendanceDataset: ReportDataset = {
   key: 'attendance',
+  shared: [{ dimension: 'department', field: 'department' }],
   employeeField: 'employee',
   label: 'Attendance',
   description:
@@ -216,6 +222,7 @@ const payrollRunsIn = async (
 
 const payrollDataset: ReportDataset = {
   key: 'payroll',
+  shared: [{ dimension: 'department', field: 'department' }],
   employeeField: 'employee',
   label: 'Payroll',
   description: 'Payslip figures by department, month and run status.',
@@ -287,6 +294,7 @@ const payrollDataset: ReportDataset = {
 
 const leaveBalancesDataset: ReportDataset = {
   key: 'leaveBalances',
+  shared: [{ dimension: 'department', field: 'department' }],
   employeeField: 'employee',
   label: 'Leave balances',
   description:
@@ -351,6 +359,7 @@ const leaveBalancesDataset: ReportDataset = {
 // Contact details and expected salary are deliberately not read.
 const applicationsDataset: ReportDataset = {
   key: 'applications',
+  shared: [{ dimension: 'department', field: 'department' }],
   label: 'Job applications',
   description: 'Submitted applications by vacancy, stage and outcome.',
   requires: ['recruitment.candidates:VIEW'],
@@ -450,6 +459,10 @@ const exitRow = (
 
 const exitsDataset: ReportDataset = {
   key: 'exits',
+  shared: [
+    { dimension: 'department', field: 'department' },
+    { dimension: 'branch', field: 'branch' },
+  ],
   employeeField: 'employee',
   label: 'Exits',
   description:
@@ -520,6 +533,7 @@ const exitsDataset: ReportDataset = {
 
 const appraisalsDataset: ReportDataset = {
   key: 'appraisals',
+  shared: [{ dimension: 'department', field: 'department' }],
   employeeField: 'employee',
   label: 'Appraisals',
   description: 'Appraisal scores and progress by cycle and department.',
@@ -573,6 +587,10 @@ const appraisalsDataset: ReportDataset = {
 
 const assetsDataset: ReportDataset = {
   key: 'assets',
+  shared: [
+    { dimension: 'department', field: 'department' },
+    { dimension: 'branch', field: 'branch' },
+  ],
   employeeField: 'holder',
   label: 'Assets',
   description: 'Company assets by type, status, condition and holder.',
@@ -644,6 +662,7 @@ const assetsDataset: ReportDataset = {
 
 const payrollLinesDataset: ReportDataset = {
   key: 'payrollLines',
+  shared: [{ dimension: 'department', field: 'department' }],
   employeeField: 'employee',
   label: 'Payroll breakdown',
   description:
@@ -713,6 +732,7 @@ const payrollLinesDataset: ReportDataset = {
 // No cost or billing figures: those follow stricter rules in the time sheet's own reports.
 const timeEntriesDataset: ReportDataset = {
   key: 'timeEntries',
+  shared: [{ dimension: 'department', field: 'department' }],
   employeeField: 'employee',
   label: 'Time sheet',
   description: 'Approved hours by programme, client, activity and employee.',

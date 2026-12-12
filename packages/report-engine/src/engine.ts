@@ -1,5 +1,11 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { ReportDatasetSchema, ReportField, ReportRow, ReportValue } from './datasets';
+import {
+  ReportDatasetSchema,
+  ReportField,
+  ReportFieldKind,
+  ReportRow,
+  ReportValue,
+} from './datasets';
 
 /**
  * Validates a report block against the catalog and turns loaded rows into table rows or chart
@@ -18,11 +24,31 @@ export const CHART_TYPES = [
   'PIE',
   'DONUT',
   'SCATTER',
+  /** One figure, no grouping. */
+  'KPI',
+  /** The first measure as bars, the others as lines. */
+  'COMBO',
 ] as const;
 export type ChartType = (typeof CHART_TYPES)[number];
 
-export const AGGREGATIONS = ['count', 'sum', 'avg', 'min', 'max'] as const;
+import { FilterSpec, filterProblem, opOf, operatorsFor, passes } from './filters';
+
+export const AGGREGATIONS = ['count', 'sum', 'avg', 'min', 'max', 'distinct'] as const;
 export type Aggregation = (typeof AGGREGATIONS)[number];
+
+/**
+ * What can be worked out from a field of each kind. Numbers can be added up and compared;
+ * categories and text can only be counted once each ("how many different"). Counting records
+ * needs no field at all, and dates are for grouping and filtering, not measuring.
+ */
+export const AGGREGATIONS_BY_KIND: Record<ReportFieldKind, readonly Aggregation[]> = {
+  number: ['sum', 'avg', 'min', 'max'],
+  category: ['distinct'],
+  text: ['distinct'],
+  date: [],
+};
+
+export const aggregationsFor = (kind: ReportFieldKind) => AGGREGATIONS_BY_KIND[kind];
 
 export const GRANULARITIES = ['day', 'month', 'quarter', 'year'] as const;
 export type Granularity = (typeof GRANULARITIES)[number];
@@ -33,7 +59,9 @@ export const COUNT_FIELD = '__count';
 /** The filter key for picking particular employees. Its values are employee ids. */
 export const EMPLOYEE_FILTER = '__employee';
 
-export const MAX_CHART_MEASURES = 2;
+export const MAX_CHART_MEASURES = 4;
+/** Values in a summary table. With something across the top it can only have one. */
+export const MAX_PIVOT_VALUES = 4;
 export const MAX_BLOCKS_PER_REPORT = 12;
 export const MAX_PIVOT_ROWS = 500;
 export const MAX_PIVOT_COLUMNS = 50;
@@ -57,12 +85,49 @@ export interface ReportPivot {
   /** `EMPLOYEE_FILTER` here means one row for each employee. */
   rows: ReportGrouping;
   columns?: ReportGrouping;
-  value: ReportMeasureSpec;
+  /** One value. Kept so summaries saved with a single `value` still run. */
+  value?: ReportMeasureSpec;
+  /** Several values, which then sit side by side across the top (so there are no columns). */
+  values?: ReportMeasureSpec[];
+}
+
+/** A summary table's values, whichever way they were written. */
+export const pivotValues = (pivot: ReportPivot): ReportMeasureSpec[] =>
+  pivot.values ?? (pivot.value ? [pivot.value] : []);
+
+/** How wide an analysis sits on the report canvas, in places. Only how it is drawn, never what it shows. */
+export const LAYOUT_PLACES = [1, 1.5, 2] as const;
+export type LayoutPlaces = (typeof LAYOUT_PLACES)[number];
+
+/** How tall a chart is drawn, in pixels. */
+export const LAYOUT_HEIGHTS = [240, 360, 480] as const;
+export type LayoutHeight = (typeof LAYOUT_HEIGHTS)[number];
+
+export interface ReportBlockLayout {
+  /** Overrides the width the chart would otherwise get from its type and size. */
+  places?: LayoutPlaces;
+  /** Overrides the height the chart would otherwise get from its type and size. */
+  height?: LayoutHeight;
+}
+
+export const NUMBER_FORMATS = ['full', 'compact'] as const;
+export type NumberFormat = (typeof NUMBER_FORMATS)[number];
+
+/** How an analysis looks. Only ever how it is drawn, never what it shows. */
+export interface ReportBlockDisplay {
+  /** Figures in full (12,345) or shortened (12.3K). */
+  numberFormat?: NumberFormat;
 }
 
 export interface ReportBlock {
+  /** Names an analysis within its report, so it can be edited, moved and copied on its own. */
+  id?: string;
   dataset: string;
   title?: string;
+  /** Where and how large it is drawn. The engine ignores it. */
+  layout?: ReportBlockLayout;
+  /** How it looks. The engine ignores it. */
+  display?: ReportBlockDisplay;
   // Table blocks
   columns?: string[];
   sort?: { field: string; direction: 'asc' | 'desc' };
@@ -73,7 +138,7 @@ export interface ReportBlock {
   measures?: { field: string; aggregation: Aggregation }[];
   scatter?: { x: string; y: string; label?: string };
   // Any block
-  filters?: { field: string; values: string[] }[];
+  filters?: FilterSpec[];
 }
 
 export type CanUse = (rule: string) => boolean;
@@ -114,6 +179,10 @@ export interface PivotResult {
   rowLabel: string;
   columnLabel: string | null;
   valueLabel: string;
+  /** One for each value, in order. */
+  valueLabels: string[];
+  /** With several values they are the columns, so a row has no single total to show. */
+  valuesAreColumns: boolean;
   /** Empty when nothing is across the top; each row then only has its total. */
   columns: string[];
   rows: { label: string; values: (number | null)[]; total: number | null }[];
@@ -165,10 +234,21 @@ export function describeCatalog(datasets: readonly ReportDatasetSchema[], canUse
       description: dataset.description,
       dateField: dataset.dateField,
       byEmployee: !!dataset.employeeField,
+      /** The field holding the person's name. It can be listed, but counting names counts people wrongly. */
+      personField: dataset.employeeField,
       personLabel: dataset.personLabel,
       fields: dataset.fields
         .filter((field) => !field.requires || canUse(field.requires))
-        .map(({ key, label, kind }) => ({ key, label, kind })),
+        .map(({ key, label, kind }) => ({
+          key,
+          label,
+          kind,
+          // What a filter on this field can say, so a form never has to know.
+          operators: operatorsFor(kind),
+          // And what it can be worked out as, when it is made a value.
+          aggregations: aggregationsFor(kind),
+        })),
+      shared: dataset.shared ?? [],
     }));
 }
 
@@ -228,6 +308,7 @@ function checkGrouping(
 }
 
 function checkMeasure(
+  dataset: ReportDatasetSchema,
   fields: Map<string, ReportField>,
   measure: ReportMeasureSpec,
   canUse: CanUse,
@@ -238,12 +319,19 @@ function checkMeasure(
     }
     return;
   }
-  const field = requireField(fields, measure.field, 'a measure', canUse);
-  if (field.kind !== 'number') {
-    bad(`"${field.label}" is not a number, so it can't be measured.`);
+  if (measure.field === EMPLOYEE_FILTER) {
+    if (!dataset.employeeField) bad(`${dataset.label} has no people to count.`);
+    if (measure.aggregation !== 'distinct') {
+      bad('People can only be counted once each.');
+    }
+    return;
   }
+  const field = requireField(fields, measure.field, 'a measure', canUse);
   if (measure.aggregation === 'count') {
     bad(`Use "Count of records" instead of counting "${field.label}".`);
+  }
+  if (!aggregationsFor(field.kind).includes(measure.aggregation)) {
+    bad(`"${field.label}" can't be measured that way.`);
   }
 }
 
@@ -266,12 +354,12 @@ export function validateBlock<D extends ReportDatasetSchema>(
   for (const filter of block.filters ?? []) {
     if (filter.field === EMPLOYEE_FILTER) {
       employeeDataset(datasets, dataset.key, canUse);
+      if (!['in', 'notIn'].includes(opOf(filter))) bad('People can only be included or left out.');
       continue;
     }
     const field = requireField(fields, filter.field, 'a filter', canUse);
-    if (field.kind !== 'category') {
-      bad(`"${field.label}" can't be used as a filter.`);
-    }
+    const problem = filterProblem(filter, field.kind, field.label);
+    if (problem) bad(problem);
   }
 
   if (reportType === 'TABLE') {
@@ -279,7 +367,21 @@ export function validateBlock<D extends ReportDatasetSchema>(
       bad('A table report can only hold table blocks.');
     }
     if (block.pivot) {
-      const { rows, columns: across, value } = block.pivot;
+      const { rows, columns: across } = block.pivot;
+      const values = pivotValues(block.pivot);
+      if (block.pivot.value && block.pivot.values) {
+        bad('Give a summary its value or its values, not both.');
+      }
+      if (values.length === 0) bad('Pick what the summary adds up.');
+      if (values.length > MAX_PIVOT_VALUES) {
+        bad(`A summary can show at most ${MAX_PIVOT_VALUES} values.`);
+      }
+      if (across && values.length > 1) {
+        bad('With something across the top, a summary can only have one value.');
+      }
+      if (new Set(values.map((v) => `${v.field}:${v.aggregation}`)).size !== values.length) {
+        bad('Each value can only be added once.');
+      }
       if (block.columns || block.sort) {
         bad('A summary table has no column list or sort.');
       }
@@ -295,7 +397,7 @@ export function validateBlock<D extends ReportDatasetSchema>(
         }
         checkGrouping(fields, across, 'the columns', canUse);
       }
-      checkMeasure(fields, value, canUse);
+      for (const value of values) checkMeasure(dataset, fields, value, canUse);
       return dataset;
     }
     const columns = block.columns ?? [];
@@ -336,6 +438,14 @@ export function validateBlock<D extends ReportDatasetSchema>(
     return dataset;
   }
 
+  if (chartType === 'KPI') {
+    if (block.groupBy) bad('A single figure has nothing to group by.');
+    const kpi = block.measures ?? [];
+    if (kpi.length !== 1) bad('A single figure takes exactly one measure.');
+    checkMeasure(dataset, fields, kpi[0], canUse);
+    return dataset;
+  }
+
   if (!block.groupBy) return bad('Pick what to group the chart by.');
   const group = checkGrouping(fields, block.groupBy, 'the group-by', canUse);
   if ((chartType === 'LINE' || chartType === 'AREA') && group.kind !== 'date') {
@@ -347,10 +457,13 @@ export function validateBlock<D extends ReportDatasetSchema>(
   if (measures.length > MAX_CHART_MEASURES) {
     bad(`A chart can compare at most ${MAX_CHART_MEASURES} measures.`);
   }
+  if (chartType === 'COMBO' && measures.length < 2) {
+    bad('A combined chart needs at least two measures: bars and a line.');
+  }
   if ((chartType === 'PIE' || chartType === 'DONUT') && measures.length !== 1) {
     bad('Pie and donut charts take exactly one measure.');
   }
-  for (const measure of measures) checkMeasure(fields, measure, canUse);
+  for (const measure of measures) checkMeasure(dataset, fields, measure, canUse);
   return dataset;
 }
 
@@ -381,6 +494,16 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
 
 function aggregate(rows: ReportRow[], field: string, aggregation: Aggregation): number | null {
   if (aggregation === 'count') return rows.length;
+  if (aggregation === 'distinct') {
+    // People are counted by who they are, not by name; two of the same name are two people.
+    const key = field === EMPLOYEE_FILTER ? 'employeeId' : field;
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const value = cellText(row[key]);
+      if (value !== null && value !== '') seen.add(String(value));
+    }
+    return seen.size;
+  }
   const values = rows
     .map((row) => asNumber(row[field]))
     .filter((value): value is number => value !== null);
@@ -395,6 +518,8 @@ function aggregate(rows: ReportRow[], field: string, aggregation: Aggregation): 
       return Math.min(...values);
     case 'max':
       return Math.max(...values);
+    default:
+      return null;
   }
 }
 
@@ -403,9 +528,13 @@ const measureLabel = (
   measure: { field: string; aggregation: Aggregation },
 ) => {
   if (measure.field === COUNT_FIELD) return 'Number of records';
+  if (measure.field === EMPLOYEE_FILTER) {
+    return `Distinct ${(dataset.personLabel ?? 'Employee').toLowerCase()} count`;
+  }
   const field = dataset.fields.find((f) => f.key === measure.field);
   const name = field?.label ?? measure.field;
-  const verb: Record<Aggregation, string> = {
+  if (measure.aggregation === 'distinct') return `Distinct ${name.toLowerCase()} count`;
+  const verb: Record<Exclude<Aggregation, 'distinct'>, string> = {
     count: 'Count',
     sum: 'Total',
     avg: 'Average',
@@ -437,13 +566,20 @@ const compareForSort = (a: ReportValue, b: ReportValue, direction: 'asc' | 'desc
   return (direction === 'desc' ? -1 : 1) * compare(a, b);
 };
 
-function applyFilters(rows: ReportRow[], block: ReportBlock): ReportRow[] {
+function applyFilters(
+  rows: ReportRow[],
+  block: ReportBlock,
+  fields: Map<string, ReportField>,
+): ReportRow[] {
   const filters = (block.filters ?? []).filter((f) => f.values.length > 0);
   if (filters.length === 0) return rows;
   return rows.filter((row) =>
     filters.every((filter) => {
-      const key = filter.field === EMPLOYEE_FILTER ? 'employeeId' : filter.field;
-      return filter.values.includes(String(row[key] ?? ''));
+      if (filter.field === EMPLOYEE_FILTER) {
+        return passes(row.employeeId, filter, 'category');
+      }
+      // Validated before the rows are read, so the field is always there.
+      return passes(row[filter.field], filter, fields.get(filter.field)?.kind ?? 'category');
     }),
   );
 }
@@ -474,7 +610,10 @@ function runPivot(
   truncated: boolean,
 ): PivotResult {
   const fields = fieldMap(dataset);
-  const { rows: down, columns: across, value } = pivot;
+  const { rows: down, columns: across } = pivot;
+  const values = pivotValues(pivot);
+  // Several values sit side by side across the top; the one value of an ordinary summary doesn't.
+  const valuesAreColumns = values.length > 1;
   const byEmployee = down.field === EMPLOYEE_FILTER;
 
   const downGroups = new Map<string, ReportRow[]>();
@@ -491,7 +630,7 @@ function runPivot(
     if (across) addTo(acrossGroups, columnKey, row);
   }
 
-  const figure = (records: ReportRow[]) => {
+  const figure = (records: ReportRow[], value: ReportMeasureSpec = values[0]) => {
     if (records.length === 0) return null;
     return value.field === COUNT_FIELD
       ? records.length
@@ -522,6 +661,8 @@ function runPivot(
     MAX_PIVOT_COLUMNS,
   );
 
+  const valueLabels = values.map((value) => measureLabel(dataset, value));
+
   return {
     type: 'PIVOT',
     dataset: dataset.key,
@@ -529,19 +670,28 @@ function runPivot(
       ? (dataset.personLabel ?? 'Employee')
       : (fields.get(down.field)?.label ?? down.field),
     columnLabel: across ? (fields.get(across.field)?.label ?? across.field) : null,
-    valueLabel: measureLabel(dataset, value),
-    columns: shownColumns.map((column) => column.label),
+    valueLabel: valueLabels.join(', '),
+    valueLabels,
+    valuesAreColumns,
+    columns: valuesAreColumns ? valueLabels : shownColumns.map((column) => column.label),
     rows: shownRows.map(({ label, records }) => ({
       label,
-      values: shownColumns.map((column) =>
-        figure(
-          records.filter((record) => groupKey(record, across as ReportGrouping) === column.label),
-        ),
-      ),
-      total: figure(records),
+      values: valuesAreColumns
+        ? values.map((value) => figure(records, value))
+        : shownColumns.map((column) =>
+            figure(
+              records.filter(
+                (record) => groupKey(record, across as ReportGrouping) === column.label,
+              ),
+            ),
+          ),
+      // Different things added together mean nothing, so a row of several values has no total.
+      total: valuesAreColumns ? null : figure(records),
     })),
-    totals: shownColumns.map((column) => figure(column.records)),
-    total: figure(counted),
+    totals: valuesAreColumns
+      ? values.map((value) => figure(counted, value))
+      : shownColumns.map((column) => figure(column.records)),
+    total: valuesAreColumns ? null : figure(counted),
     cut: {
       rows: downGroups.size > shownRows.length,
       columns: acrossGroups.size > shownColumns.length,
@@ -556,8 +706,8 @@ export function runBlock(
   block: ReportBlock,
   options: { page?: number; pageSize?: number; truncated: boolean },
 ): ReportResult {
-  const rows = applyFilters(rawRows, block);
   const fields = fieldMap(dataset);
+  const rows = applyFilters(rawRows, block, fields);
 
   if (block.pivot) {
     return runPivot(dataset, rows, block.pivot, options.truncated);
@@ -615,6 +765,31 @@ export function runBlock(
       rows: [],
       points,
       truncated: options.truncated || rows.length > MAX_SCATTER_POINTS,
+    };
+  }
+
+  if (chartType === 'KPI') {
+    const measure = (block.measures ?? [])[0];
+    const figure =
+      measure.field === COUNT_FIELD
+        ? rows.length
+        : rows.length === 0
+          ? null
+          : aggregate(rows, measure.field, measure.aggregation);
+    return {
+      type: 'CHART',
+      dataset: dataset.key,
+      chartType,
+      groupBy: null,
+      measures: [
+        {
+          key:
+            measure.field === COUNT_FIELD ? COUNT_FIELD : `${measure.aggregation}:${measure.field}`,
+          label: measureLabel(dataset, measure),
+        },
+      ],
+      rows: [{ group: 'All', values: [figure] }],
+      truncated: options.truncated,
     };
   }
 

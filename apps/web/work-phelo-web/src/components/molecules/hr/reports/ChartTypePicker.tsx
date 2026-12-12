@@ -6,6 +6,8 @@ import {
   ChartLine,
   ChartPie,
   ChartScatter,
+  ChartNoAxesCombined,
+  Hash,
   Circle,
   LucideIcon,
 } from 'lucide-react';
@@ -22,6 +24,8 @@ const CHART_ICONS: Record<ChartType, LucideIcon> = {
   PIE: ChartPie,
   DONUT: Circle,
   SCATTER: ChartScatter,
+  KPI: Hash,
+  COMBO: ChartNoAxesCombined,
 };
 
 interface ChartTypePickerProps {

@@ -1,10 +1,18 @@
 import type { ReportCatalog, ReportModule } from '@/types/reports';
 
-export const MODULE_LABELS: Record<ReportModule, string> = { hr: 'HR', marketing: 'Marketing' };
+export const MODULE_LABELS: Record<ReportModule, string> = {
+  hr: 'HR',
+  marketing: 'Marketing',
+  accounting: 'Accounting',
+};
 
 /** Dataset keys say whose they are: anything unprefixed is HR's. */
 export const datasetModule = (datasetKey: string): ReportModule =>
-  datasetKey.startsWith('marketing.') ? 'marketing' : 'hr';
+  datasetKey.startsWith('marketing.')
+    ? 'marketing'
+    : datasetKey.startsWith('accounting.')
+      ? 'accounting'
+      : 'hr';
 
 export const reportsPath = (module: ReportModule) => `/${module}/reports`;
 

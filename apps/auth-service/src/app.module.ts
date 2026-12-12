@@ -10,6 +10,7 @@ import { TenantsModule } from './tenants/tenants.module';
 import { UsersModule } from './users/users.module';
 import { PermissionsModule } from './permissions/permissions.module';
 import { AuditModule } from './audit/audit.module';
+import { AnalyticsModule } from './analytics/analytics.module';
 import { RabbitMQSetupService } from './messaging/rabbitmq-setup.service';
 import { HealthModule } from './health/health.module';
 
@@ -26,6 +27,7 @@ import { HealthModule } from './health/health.module';
     UsersModule,
     PermissionsModule,
     AuditModule,
+    AnalyticsModule,
     HealthModule,
   ],
   providers: [

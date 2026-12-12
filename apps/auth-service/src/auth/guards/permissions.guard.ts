@@ -43,6 +43,10 @@ const PERMISSION_TO_RULES: Record<string, PermissionRule[]> = {
   [Permission.MANAGE_MODULES]: [
     { resource: 'tenants', actions: [PermissionAction.EDIT] },
   ],
+  // Analytics reports are the platform's own: the same access rule that opens Analytics.
+  [Permission.VIEW_HR_REPORTS]: [
+    { resource: 'hr.reports', actions: [PermissionAction.VIEW] },
+  ],
   [Permission.VIEW_AUDIT_LOGS]: [
     { resource: 'audit-logs', actions: [PermissionAction.VIEW] },
   ],

@@ -56,7 +56,7 @@ export function ReportTableBlock({ block, period }: ReportTableBlockProps) {
   return (
     <div className="flex flex-col gap-2">
       {block.title && <h3 className="text-sm font-semibold text-gray-900">{block.title}</h3>}
-      {filtered && <p className="text-xs text-gray-500">Filtered to {filtered}</p>}
+      {filtered && <p className="text-xs text-gray-500">Filtered: {filtered}</p>}
       <DataTable
         columns={columns}
         data={rows}
