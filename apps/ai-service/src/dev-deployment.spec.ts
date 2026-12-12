@@ -808,6 +808,27 @@ describe('DEV eligibility-only deployment contract', () => {
     }
   });
 
+  it('requires a matching DEV dispatch revision and an inference-off request for maintenance', () => {
+    const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
+    const validation = workflow
+      .split('      - name: Validate AI maintenance dispatch\n')[1]
+      .split('      - name: Checkout code')[0];
+    const gate = validation.split('        run: |\n')[1];
+    const revision = 'a'.repeat(40);
+    const check = (expected: string, live: string) =>
+      spawnSync('bash', ['-c', gate], {
+        env: { GITHUB_SHA: revision, EXPECTED_REVISION: expected, REQUESTED_LIVE: live },
+      }).status;
+
+    expect(check(revision, 'false')).toBe(0);
+    expect(check('b'.repeat(40), 'false')).toBe(1);
+    expect(check(revision, 'true')).toBe(1);
+    expect(workflow).toContain(
+      "github.event_name == 'workflow_dispatch' && inputs.ai_maintenance_revision == github.sha",
+    );
+    expect(workflow).not.toContain('DEV_AI_MAINTENANCE_REVISION');
+  });
+
   it('scopes guarded DEV AI replacements and preserves disarmed AI on ordinary deployments', () => {
     const gate = script.split('requested_ai_live=')[1].split('API_GATEWAY_IMAGE=')[0];
     const rollout = script

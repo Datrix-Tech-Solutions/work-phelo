@@ -8,6 +8,10 @@ on:
         type: boolean
         required: true
         default: false
+      ai_maintenance_revision:
+        description: Exact DEV SHA for an inference-off AI and Gateway rollout
+        type: string
+        required: false
   push:
     branches: [dev]
 
@@ -32,10 +36,21 @@ env:
 jobs:
   quality-gates:
     name: Quality Gates
-    if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || inputs.ai_live)
+    if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || inputs.ai_live || inputs.ai_maintenance_revision)
     runs-on: ubuntu-latest
 
     steps:
+      - name: Validate AI maintenance dispatch
+        if: github.event_name == 'workflow_dispatch' && inputs.ai_maintenance_revision != ''
+        env:
+          EXPECTED_REVISION: ${{ inputs.ai_maintenance_revision }}
+          REQUESTED_LIVE: ${{ inputs.ai_live }}
+        run: |
+          if [[ "$REQUESTED_LIVE" != false || "$EXPECTED_REVISION" != "$GITHUB_SHA" ]]; then
+            echo 'AI maintenance requires the exact DEV revision with ai_live=false.' >&2
+            exit 1
+          fi
+
       - name: Checkout code
         uses: actions/checkout@v6
         with:
@@ -67,13 +82,13 @@ jobs:
       contents: read
       actions: read
 
-    # An exact-revision maintenance replay selects only the two AI-facing services.
+    # An exact-revision maintenance dispatch selects only the two AI-facing services.
     # ── 6. Per-service boolean outputs ──────────────────────────────────────────
     # Each output is 'true'/'false' so the build matrix can skip unchanged services
     # without fragile inline jq parsing of a JSON array.
     outputs:
-      changed: ${{ (inputs.ai_live || (github.event_name == 'push' && vars.DEV_AI_MAINTENANCE_REVISION == github.sha)) && '["ai-service","api-gateway"]' || steps.filter.outputs.changes }}
-      api-gateway: ${{ (inputs.ai_live || (github.event_name == 'push' && vars.DEV_AI_MAINTENANCE_REVISION == github.sha)) && 'true' || steps.filter.outputs.api-gateway }}
+      changed: ${{ (inputs.ai_live || (github.event_name == 'workflow_dispatch' && inputs.ai_maintenance_revision == github.sha)) && '["ai-service","api-gateway"]' || steps.filter.outputs.changes }}
+      api-gateway: ${{ (inputs.ai_live || (github.event_name == 'workflow_dispatch' && inputs.ai_maintenance_revision == github.sha)) && 'true' || steps.filter.outputs.api-gateway }}
       auth-service: ${{ steps.filter.outputs.auth-service }}
       hr-service: ${{ steps.filter.outputs.hr-service }}
       notification-service: ${{ steps.filter.outputs.notification-service }}
@@ -82,7 +97,7 @@ jobs:
       reinsurance-service: ${{ steps.filter.outputs.reinsurance-service }}
       accounting-service: ${{ steps.filter.outputs.accounting-service }}
       inventory-service: ${{ steps.filter.outputs.inventory-service }}
-      ai-service: ${{ (inputs.ai_live || (github.event_name == 'push' && vars.DEV_AI_MAINTENANCE_REVISION == github.sha)) && 'true' || steps.filter.outputs.ai-service }}
+      ai-service: ${{ (inputs.ai_live || (github.event_name == 'workflow_dispatch' && inputs.ai_maintenance_revision == github.sha)) && 'true' || steps.filter.outputs.ai-service }}
       nextjs-web: ${{ steps.filter.outputs.nextjs-web }}
 
     steps:
@@ -428,7 +443,7 @@ jobs:
         uses: appleboy/ssh-action@v1.2.0
         env:
           DEV_AI_EXPLICIT_ROLLOUT: ${{ inputs.ai_live || false }}
-          DEV_AI_MAINTENANCE_OFF: ${{ github.event_name == 'push' && vars.DEV_AI_MAINTENANCE_REVISION == github.sha }}
+          DEV_AI_MAINTENANCE_OFF: ${{ github.event_name == 'workflow_dispatch' && inputs.ai_maintenance_revision == github.sha }}
           DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS: ${{ vars.DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS }}
           AI_DEV_LIVE_PILOT_ENABLED: ${{ vars.AI_DEV_LIVE_PILOT_ENABLED }}
           DEV_AI_ADMISSION_REDIS_IMAGE: ${{ vars.DEV_AI_ADMISSION_REDIS_IMAGE }}
