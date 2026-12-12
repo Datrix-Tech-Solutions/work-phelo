@@ -414,6 +414,27 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(migrator).toContain('SET TRANSACTION READ ONLY');
   });
 
+  it('allows the staged migrator to verify exactly five migrations without enabling bootstrap', () => {
+    const workflow = readFileSync(
+      join(root, '.github/workflows/dev-ai-database-bootstrap.yml'),
+      'utf8',
+    );
+    const host = readFileSync(join(root, '.github/scripts/dev-ai-database-bootstrap.sh'), 'utf8');
+    const migrator = readFileSync(join(root, '.github/scripts/dev-ai-db-migrator.cjs'), 'utf8');
+    expect(workflow).toContain(
+      'if [[ "$MODE" == check ]]; then touch "$directory/bundle/check-only"; fi',
+    );
+    expect(workflow).toContain('Migration URL requires exactly one schema=ai.');
+    const preflight = host
+      .split('# The check is strictly read-only')[1]
+      .split('# The runtime fixture')[0];
+    expect(preflight).toContain('dev-ai-db-migrator.cjs preflight');
+    expect(preflight).toContain('exit');
+    expect(preflight).not.toMatch(/migrate deploy|retire-migrator|migrator.cjs grant/);
+    expect(migrator).toContain("action === 'preflight' && applied !== 5");
+    expect(host).toContain('process.argv[2] === "true" ? true : undefined');
+  });
+
   it('requires a plausible staged DEV key without any comparison reference', () => {
     const { providerKeyStatus } = loadGateway(
       join(root, '.github/scripts/dev-ai-check-provider-key.cjs'),

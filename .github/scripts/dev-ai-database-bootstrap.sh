@@ -4,17 +4,18 @@ set -euo pipefail
 bundle="$1"
 project=workphelo-dev
 image_for() {
-  local service="$1" id
+  local service="$1" id require_off=true
+  if [[ -f "$bundle/check-only" ]]; then require_off=false; fi
   id="$(docker ps -q --filter "label=com.docker.compose.project=$project" \
     --filter "label=com.docker.compose.service=$service")"
   [[ "$id" =~ ^[a-f0-9]{12,64}$ ]] || return 1
   docker exec "$id" node -e '
     const env=process.env;
     if (env.DEPLOY_ENV!=="dev" ||
-        (process.argv[1]!=="auth-service" && env.AI_DEV_LIVE_PILOT_ENABLED!=="false")) {
+        (process.argv[2]==="true" && process.argv[1]!=="auth-service" && env.AI_DEV_LIVE_PILOT_ENABLED!=="false")) {
       process.exit(1);
     }
-  ' "$service" >/dev/null 2>&1 || return 1
+  ' "$service" "$require_off" >/dev/null 2>&1 || return 1
   docker inspect --format '{{if eq .State.Health.Status "healthy"}}{{.Image}}{{end}}' "$id"
 }
 
@@ -34,6 +35,13 @@ isolated_run() {
     -e CHECKPOINT_DISABLE=1 -e PRISMA_HIDE_UPDATE_MESSAGE=1 \
     --entrypoint /bin/sh "$image" "$@"
 }
+
+if [[ -f "$bundle/check-only" ]]; then
+  # The check is strictly read-only and may run with the existing pilot serving.
+  [[ ! -f "$bundle/inspect-only" && ! -f "$bundle/retirement.env" ]]
+  isolated_run migration "$auth_image" -c 'node /reviewed/dev-ai-db-migrator.cjs preflight'
+  exit
+fi
 
 # The runtime fixture has the newly merged preflight. Never assume a deploy has adopted it.
 isolated_run runtime "$ai_image" -c '
@@ -92,12 +100,17 @@ else
 '
 fi
 
+verify_beta=true
+if [[ -f "$bundle/inspect-only" ]]; then verify_beta=false; fi
 isolated_run runtime "$ai_image" -c '
-  node - <<'"'"'NODE'"'"'
+  node - "$1" <<'"'"'NODE'"'"'
 const { verifyDevSharedDatabase } = require("./dist/config/dev-shared-database-preflight");
 const { createAiClient } = require("./dist/persistence/ai-database.service");
 async function run() {
-  await verifyDevSharedDatabase(process.env.DATABASE_URL, process.env.DEV_AI_SHARED_DB_TARGET_SHA256);
+  await verifyDevSharedDatabase(
+    process.env.DATABASE_URL, process.env.DEV_AI_SHARED_DB_TARGET_SHA256,
+    process.argv[2] === "true" ? true : undefined,
+  );
   const db = createAiClient(process.env.DATABASE_URL);
   try {
     const [row] = await db.$transaction(async (tx) => {
@@ -117,7 +130,7 @@ run().catch(() => {
   process.exitCode = 1;
 });
 NODE
-'
+' verify-runtime "$verify_beta"
 
 if [[ ! -f "$bundle/inspect-only" && -f "$bundle/retirement.env" ]]; then
   isolated_run retirement "$auth_image" -c 'node /reviewed/dev-ai-retire-migrator.cjs'
