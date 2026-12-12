@@ -2210,6 +2210,9 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         await h.dispose();
         await db.aiDevTenantReservation.deleteMany();
         await db.aiDevPilotAttempt.deleteMany();
+        await db.aiDevTenantEnrollment.deleteMany({
+          where: { tenantId: { in: [a, b, suspended] } },
+        });
         await db.$disconnect();
       }
     }, 20_000);

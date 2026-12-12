@@ -1,3 +1,4 @@
+import { requireLegacyDevState } from './dev-tenant-beta';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
@@ -309,6 +310,27 @@ suite('Disposable PostgreSQL AI constraints and repository (not mocks)', () => {
     await expect(unavailable.onModuleInit()).rejects.toThrow('Persistence unavailable');
     await unavailable.onModuleDestroy();
   });
+  it('blocks legacy startup after the first enrollment revision', async () => {
+    const tenantId = randomUUID();
+    await db.$transaction(async (tx) => {
+      await tx.aiDevTenantEnrollment.create({
+        data: {
+          tenantId,
+          revision: 1,
+          status: 'suspended',
+          budgetMicros: 2176,
+          changeRef: 'fixture',
+        },
+      });
+      await expect(requireLegacyDevState(tx)).rejects.toThrow(
+        'DEV tenant enrollment requires beta policy mode',
+      );
+      await tx.aiDevTenantEnrollment.delete({
+        where: { tenantId_revision: { tenantId, revision: 1 } },
+      });
+    });
+  });
+
   it('uses the intended indexes and a restricted AI role cannot read another schema', async () => {
     const indexes = await db.$queryRaw<
       { indexname: string }[]

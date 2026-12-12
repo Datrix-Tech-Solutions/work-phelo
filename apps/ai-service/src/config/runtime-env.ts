@@ -98,6 +98,7 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
     return Object.freeze({ entryId: item.entryId, envelopeSha256: item.envelopeSha256 });
   });
   if (
+    (!beta && new Set(principals.map(({ tenantId }) => tenantId)).size > 1) ||
     new Set(principals.map(({ tenantId, userId }) => JSON.stringify([tenantId, userId]))).size !==
       principals.length ||
     new Set(entries.map(({ entryId }) => entryId)).size !== entries.length

@@ -567,6 +567,8 @@ users by itself. The existing policy `principals` list is the explicit baseline 
 entitlement and must list each exact tenant/user pair. Keep the reviewed entry pins
 and the existing hard global cap. Never derive an enrollment or an entitlement from
 a browser-supplied tenant selector. Do not enroll a real tenant as part of migration.
+Once any enrollment revision exists, a legacy policy cannot restart the live
+service. Disable inference or use a higher beta revision to roll back access.
 
 An authorized database operator can append a scoped enrollment revision with psql
 variables `tenant_id`, `status`, `budget_micros` and `change_ref`. Set the last variable

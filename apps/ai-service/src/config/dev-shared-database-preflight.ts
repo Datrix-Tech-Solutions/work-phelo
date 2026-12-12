@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { requireLegacyDevState } from '../persistence/dev-tenant-beta';
 import { createAiClient } from '../persistence/ai-database.service';
 
 const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
@@ -18,7 +19,7 @@ const options = new Set([
 export async function verifyDevSharedDatabase(
   databaseUrl: string,
   expectedTarget: string,
-  tenantBeta = false,
+  tenantBeta?: boolean,
 ) {
   const url = new URL(databaseUrl);
   const port = url.port || '5432';
@@ -102,6 +103,7 @@ export async function verifyDevSharedDatabase(
           has_column_privilege('ai."AiDevPilotAttempt"', 'providerResponseId', 'UPDATE') AS ready
       `;
       if (required.ready !== true) throw new Error('Missing AI ledger runtime grants');
+      if (tenantBeta === false) await requireLegacyDevState(tx);
       if (tenantBeta) {
         const [beta] = await tx.$queryRaw<{ safe: boolean }[]>`
           SELECT has_table_privilege('ai."AiDevTenantEnrollment"', 'SELECT')

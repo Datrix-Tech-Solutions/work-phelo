@@ -12,6 +12,7 @@ import { ConversationOperationError } from './conversation-operation.error';
 import { performance } from 'perf_hooks';
 import { executionContext } from './execution-context';
 import { ResourceError } from './resource-error';
+import { requireLegacyDevState } from './dev-tenant-beta';
 import type { DevLivePilotPolicy } from '../config/runtime-env';
 
 export const AI_CLIENT_FACTORY = Symbol('AI_CLIENT_FACTORY');
@@ -40,6 +41,7 @@ export class AiDatabaseService implements OnModuleInit, OnModuleDestroy {
       await this.client.$connect();
       if (this.config.get<boolean>('AI_DEV_LIVE_PILOT_ENABLED') === true) {
         const policy = this.config.get<DevLivePilotPolicy>('AI_DEV_LIVE_PILOT_POLICY');
+        if (!policy?.tenantBeta) await this.client.$transaction(requireLegacyDevState);
         if (policy?.mode === 'persistent') {
           const ledger = await this.client.aiDevPilotAttempt.aggregate({
             _max: { policyRevision: true },

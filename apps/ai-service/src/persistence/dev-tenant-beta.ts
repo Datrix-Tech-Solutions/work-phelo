@@ -55,3 +55,15 @@ export function budgetAllows(
 export async function lockDevBudget(tx: Prisma.TransactionClient) {
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended('workphelo.ai.dev-live-budget.v1', 0))::text`;
 }
+
+/** Once enrollment is administered, the legacy mode cannot bypass those decisions. */
+export async function requireLegacyDevState(tx: Prisma.TransactionClient) {
+  const [schema] = await tx.$queryRaw<{ exists: boolean }[]>`
+    SELECT to_regclass('ai."AiDevTenantEnrollment"') IS NOT NULL AS exists
+  `;
+  if (!schema.exists) return;
+  const [enrollment] = await tx.$queryRaw<{ exists: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM ai."AiDevTenantEnrollment") AS exists
+  `;
+  if (enrollment.exists) throw new Error('DEV tenant enrollment requires beta policy mode');
+}
