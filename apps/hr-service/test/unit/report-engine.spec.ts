@@ -150,15 +150,17 @@ describe('validateBlock', () => {
     ).toThrow(/no granularity/);
   });
 
-  it('limits measures: two at most, one for pie, numbers only', () => {
-    const three = [
+  it('limits measures: four at most, one for pie, numbers only', () => {
+    const five = [
       { field: COUNT_FIELD, aggregation: 'count' as const },
       { field: 'basicSalary', aggregation: 'sum' as const },
       { field: 'basicSalary', aggregation: 'avg' as const },
+      { field: 'basicSalary', aggregation: 'min' as const },
+      { field: 'basicSalary', aggregation: 'max' as const },
     ];
     expect(() =>
-      validateBlock(chart({ measures: three }), 'CHART', allowAll),
-    ).toThrow(/at most 2/);
+      validateBlock(chart({ measures: five }), 'CHART', allowAll),
+    ).toThrow(/at most 4/);
     expect(() =>
       validateBlock(
         chart({
@@ -178,7 +180,7 @@ describe('validateBlock', () => {
         'CHART',
         allowAll,
       ),
-    ).toThrow(/not a number/);
+    ).toThrow(/can't be measured that way/);
   });
 
   it('only allows scatter on two number fields', () => {
