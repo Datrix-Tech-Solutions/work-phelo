@@ -213,6 +213,19 @@ describe('standalone DEV live pilot deployment contract', () => {
         ...ai,
         AI_DEV_LIVE_PILOT_POLICY: JSON.stringify({ ...durable, budgetMicros }),
       }).AI_DEV_LIVE_PILOT_POLICY?.budgetMicros;
+    const multiple = {
+      ...durable,
+      principals: [...durable.principals, { tenantId: 'another-tenant', userId }],
+    };
+    expect(() =>
+      parseRuntimeEnv({ ...ai, AI_DEV_LIVE_PILOT_POLICY: JSON.stringify(multiple) }),
+    ).toThrow('AI_DEV_LIVE_PILOT_POLICY');
+    expect(
+      parseRuntimeEnv({
+        ...ai,
+        AI_DEV_LIVE_PILOT_POLICY: JSON.stringify({ ...multiple, tenantBeta: true }),
+      }).AI_DEV_LIVE_PILOT_POLICY?.tenantBeta,
+    ).toBe(true);
     expect(parseBudget(100_000)).toBe(100_000);
     expect(() => parseBudget(100_001)).toThrow('AI_DEV_LIVE_PILOT_POLICY');
     expect(
@@ -326,7 +339,7 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(workflow).toContain('node .github/scripts/dev-ai-shared-database-target.cjs');
     expect(script).not.toContain('workphelo_ai_dev_pilot');
     expect(script).toContain(
-      'verifyDevSharedDatabase(process.env.DATABASE_URL,process.env.DEV_AI_SHARED_DB_TARGET_SHA256)',
+      'verifyDevSharedDatabase(process.env.DATABASE_URL,process.env.DEV_AI_SHARED_DB_TARGET_SHA256,',
     );
     expect(preflight).toContain('SET TRANSACTION READ ONLY');
     expect(preflight).toContain('pg_auth_members');

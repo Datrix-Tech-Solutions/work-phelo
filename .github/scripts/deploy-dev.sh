@@ -513,7 +513,8 @@ if [[ "$ai_live" == true ]]; then
     const { checkDevEgress } = require("./dist/config/dev-egress-gate");
     if (typeof checkDevEgress !== "function" || process.env.AI_DEV_EGRESS_GATE_PATH !== "/run/workphelo-ai-egress/ready")
       process.exit(1);
-    verifyDevSharedDatabase(process.env.DATABASE_URL,process.env.DEV_AI_SHARED_DB_TARGET_SHA256)
+    verifyDevSharedDatabase(process.env.DATABASE_URL,process.env.DEV_AI_SHARED_DB_TARGET_SHA256,
+      JSON.parse(process.env.AI_DEV_LIVE_PILOT_POLICY).tenantBeta === true)
       .catch(()=>{process.exitCode=1;}).finally(()=>clearTimeout(timeout));
   ' || die "Shared DEV AI database target, schema, or permissions are not ready"
 fi

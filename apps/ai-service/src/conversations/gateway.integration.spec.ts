@@ -2078,5 +2078,143 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         await db.$disconnect();
       }
     }, 55_000);
+
+    it('isolates DEV beta enrollment, tenant reservations and the global cap', async () => {
+      const url = new URL(livePilotDatabase!);
+      if (
+        url.hostname !== '127.0.0.1' ||
+        !['/workphelo_ai_dev_live_test', '/workphelo_ai_2b1'].includes(url.pathname) ||
+        url.searchParams.get('schema') !== 'ai'
+      )
+        throw new Error('Disposable pilot database only');
+
+      const db = createAiClient(livePilotDatabase!);
+      await db.aiDevTenantReservation.deleteMany();
+      await db.aiDevPilotAttempt.deleteMany();
+      const legacy = await db.aiDevPilotAttempt.create({
+        data: {
+          operationId: 'f'.repeat(64),
+          policyRevision: 2,
+          costMicros: 2176,
+          inFlightUntil: new Date(Date.now() - 1000),
+        },
+      });
+      const [a, b, suspended, missing] = Array.from({ length: 4 }, () => randomUUID());
+      const principal = randomUUID();
+      const enrollment = { revision: 1, status: 'enabled', changeRef: 'disposable-test' };
+      await db.aiDevTenantEnrollment.createMany({
+        data: [
+          { ...enrollment, tenantId: a, budgetMicros: 2176 },
+          { ...enrollment, tenantId: b, budgetMicros: 4352 },
+          { ...enrollment, tenantId: suspended, budgetMicros: 2176, status: 'suspended' },
+        ],
+      });
+      const [starter] = listDevLiveGuidance();
+      const payload = { content: starter.input.question };
+      const answer = 'Choose an available module in your organization’s workspace.';
+      const transport = jest.fn(async (): Promise<Response> => {
+        await delay(70);
+        return Response.json({
+          object: 'response',
+          model: 'gpt-6-luna',
+          status: 'completed',
+          id: 'resp_beta_fixture',
+          usage: { input_tokens: 111, output_tokens: 12, total_tokens: 123 },
+          output: [
+            {
+              type: 'message',
+              role: 'assistant',
+              status: 'completed',
+              content: [{ type: 'output_text', text: JSON.stringify({ answer }), annotations: [] }],
+            },
+          ],
+        });
+      });
+      const h = await harness(livePilotDatabase, false, {
+        transport,
+        policy: {
+          mode: 'persistent',
+          tenantBeta: true,
+          revision: 3,
+          budgetMicros: 6528,
+          principals: [a, b, suspended, missing].map((tenantId) => ({
+            tenantId,
+            userId: principal,
+          })),
+          entries: [{ entryId: starter.binding.entryId, envelopeSha256: starter.envelopeSha256 }],
+        },
+      });
+      try {
+        const token = (tenant: string, user = principal) => h.token(user, tenant);
+        const status = async (credential: string, expected: string, available = false) => {
+          const response = await call(
+            h,
+            'GET',
+            '/api/v1/ai/eligibility',
+            undefined,
+            undefined,
+            credential,
+          ).set('Connection', 'close');
+          expect(response.status).toBe(200);
+          expect(response.body).toMatchObject({
+            inferenceAvailable: available,
+            livePilotStatus: expected,
+          });
+        };
+        await status(token(missing), 'not_enrolled');
+        await status(token(suspended), 'temporarily_disabled');
+        await status(token(a, randomUUID()), 'not_permitted');
+        await status(token(a), 'available', true);
+        await call(h, 'GET', external, undefined, undefined, token(missing)).expect(403);
+        await call(h, 'GET', external, undefined, undefined, token(suspended)).expect(403);
+        await call(h, 'GET', external, undefined, undefined, token(a, randomUUID())).expect(403);
+
+        const create = async (credential: string) => {
+          const response = await call(h, 'POST', external, {}, randomUUID(), credential).expect(
+            201,
+          );
+          return external + '/' + (response.body as { id: string }).id;
+        };
+        const aPath = await create(token(a));
+        const bPath = await create(token(b));
+        await call(h, 'GET', aPath, undefined, undefined, token(b)).expect(404);
+        const key = randomUUID();
+        const sendA = (operation: string) =>
+          call(h, 'POST', aPath + '/messages', payload, operation, token(a));
+        await sendA(key).expect(201);
+        await sendA(key).expect(201);
+        await sendA(randomUUID()).expect(429);
+        await status(token(a), 'budget_exhausted');
+        await status(token(b), 'available', true);
+        const sendB = () => call(h, 'POST', bPath + '/messages', payload, randomUUID(), token(b));
+        const race = await Promise.all([sendB(), sendB()]);
+        expect(race.map(({ status }) => status).sort()).toEqual([201, 429]);
+        await status(token(b), 'budget_exhausted');
+        expect(transport).toHaveBeenCalledTimes(2);
+        expect(await db.aiDevTenantReservation.count({ where: { tenantId: a } })).toBe(1);
+        expect(await db.aiDevTenantReservation.count({ where: { tenantId: b } })).toBe(1);
+        expect(
+          await db.aiDevPilotAttempt.findUnique({ where: { operationId: legacy.operationId } }),
+        ).toEqual(legacy);
+        expect(
+          await db.aiDevTenantReservation.findUnique({
+            where: { operationId: legacy.operationId },
+          }),
+        ).toBeNull();
+        await db.aiDevTenantEnrollment.create({
+          data: { ...enrollment, tenantId: a, revision: 2, status: 'disabled', budgetMicros: 2176 },
+        });
+        await status(token(a), 'temporarily_disabled');
+        await call(h, 'GET', aPath, undefined, undefined, token(a)).expect(403);
+      } finally {
+        await h.dispose();
+        await db.aiDevTenantReservation.deleteMany();
+        await db.aiDevPilotAttempt.deleteMany();
+        await db.aiDevTenantEnrollment.deleteMany({
+          where: { tenantId: { in: [a, b, suspended] } },
+        });
+        await db.$disconnect();
+      }
+    }, 20_000);
   },
 );

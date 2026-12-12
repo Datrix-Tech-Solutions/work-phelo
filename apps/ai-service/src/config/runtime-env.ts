@@ -11,8 +11,8 @@ export type DevLivePilotPolicy = Readonly<{
   entries: readonly Readonly<{ entryId: string; envelopeSha256: string }>[];
 }> &
   (
-    | Readonly<{ mode: 'persistent' }>
-    | Readonly<{ mode?: never; validFromMs: number; expiresAtMs: number }>
+    | Readonly<{ mode: 'persistent'; tenantBeta?: true }>
+    | Readonly<{ mode?: never; tenantBeta?: never; validFromMs: number; expiresAtMs: number }>
   );
 
 export function isDevPilotPrincipal(
@@ -51,7 +51,11 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
     throw invalid();
   }
   const fields = ['revision', 'budgetMicros', 'principals', 'entries'];
-  const persistent = exact(value, [...fields, 'mode']) && value.mode === 'persistent';
+  const beta =
+    exact(value, [...fields, 'mode', 'tenantBeta']) &&
+    value.mode === 'persistent' &&
+    value.tenantBeta === true;
+  const persistent = beta || (exact(value, [...fields, 'mode']) && value.mode === 'persistent');
   const timeBound =
     exact(value, [...fields, 'validFromMs', 'expiresAtMs']) &&
     positive(value.validFromMs) &&
@@ -60,7 +64,12 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
     value.expiresAtMs - value.validFromMs <= 8 * 3600_000;
   if (
     (!persistent && !timeBound) ||
-    !exact(value, persistent ? [...fields, 'mode'] : [...fields, 'validFromMs', 'expiresAtMs']) ||
+    !exact(
+      value,
+      persistent
+        ? [...fields, 'mode', ...(beta ? ['tenantBeta'] : [])]
+        : [...fields, 'validFromMs', 'expiresAtMs'],
+    ) ||
     !positive(value.revision) ||
     value.revision > 2_147_483_647 ||
     !positive(value.budgetMicros) ||
@@ -89,6 +98,7 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
     return Object.freeze({ entryId: item.entryId, envelopeSha256: item.envelopeSha256 });
   });
   if (
+    (!beta && new Set(principals.map(({ tenantId }) => tenantId)).size > 1) ||
     new Set(principals.map(({ tenantId, userId }) => JSON.stringify([tenantId, userId]))).size !==
       principals.length ||
     new Set(entries.map(({ entryId }) => entryId)).size !== entries.length
@@ -97,7 +107,7 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
   return Object.freeze({
     revision: value.revision,
     ...(persistent
-      ? { mode: 'persistent' as const }
+      ? { mode: 'persistent' as const, ...(beta ? { tenantBeta: true as const } : {}) }
       : { validFromMs: value.validFromMs as number, expiresAtMs: value.expiresAtMs as number }),
     budgetMicros: value.budgetMicros,
     principals: Object.freeze(principals),

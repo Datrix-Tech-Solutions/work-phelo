@@ -1,3 +1,4 @@
+import { requireLegacyDevState } from './dev-tenant-beta';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
@@ -309,6 +310,27 @@ suite('Disposable PostgreSQL AI constraints and repository (not mocks)', () => {
     await expect(unavailable.onModuleInit()).rejects.toThrow('Persistence unavailable');
     await unavailable.onModuleDestroy();
   });
+  it('blocks legacy startup after the first enrollment revision', async () => {
+    const tenantId = randomUUID();
+    await db.$transaction(async (tx) => {
+      await tx.aiDevTenantEnrollment.create({
+        data: {
+          tenantId,
+          revision: 1,
+          status: 'suspended',
+          budgetMicros: 2176,
+          changeRef: 'fixture',
+        },
+      });
+      await expect(requireLegacyDevState(tx)).rejects.toThrow(
+        'DEV tenant enrollment requires beta policy mode',
+      );
+      await tx.aiDevTenantEnrollment.delete({
+        where: { tenantId_revision: { tenantId, revision: 1 } },
+      });
+    });
+  });
+
   it('uses the intended indexes and a restricted AI role cannot read another schema', async () => {
     const indexes = await db.$queryRaw<
       { indexname: string }[]
@@ -330,6 +352,8 @@ suite('Disposable PostgreSQL AI constraints and repository (not mocks)', () => {
     await db.$executeRawUnsafe(
       `GRANT SELECT,INSERT,UPDATE,DELETE ON ai."AiConversation",ai."AiConversationMessage",ai."AiSubmissionReceipt" TO "${role}"`,
     );
+    await db.$executeRawUnsafe(`GRANT SELECT ON ai."AiDevTenantEnrollment" TO "${role}"`);
+    await db.$executeRawUnsafe(`GRANT SELECT, INSERT ON ai."AiDevTenantReservation" TO "${role}"`);
     await db.$executeRawUnsafe('CREATE SCHEMA IF NOT EXISTS unrelated_domain');
     await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS unrelated_domain.marker (id integer)');
     const url = new URL(databaseUrl!);
@@ -338,6 +362,14 @@ suite('Disposable PostgreSQL AI constraints and repository (not mocks)', () => {
     const runtime = createAiClient(url.toString());
     try {
       expect(await runtime.aiConversation.count()).toBeGreaterThan(0);
+      expect(await runtime.aiDevTenantEnrollment.count()).toBeGreaterThanOrEqual(0);
+      await expect(
+        runtime.aiDevTenantEnrollment.updateMany({ data: { status: 'enabled' } }),
+      ).rejects.toThrow();
+      await expect(runtime.aiDevTenantReservation.deleteMany()).rejects.toThrow();
+      await expect(
+        runtime.aiDevTenantReservation.updateMany({ data: { tenantId: 'fixture' } }),
+      ).rejects.toThrow();
       await expect(
         runtime.$queryRawUnsafe('SELECT * FROM unrelated_domain.marker'),
       ).rejects.toThrow();
