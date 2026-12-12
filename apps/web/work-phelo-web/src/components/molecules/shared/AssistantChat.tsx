@@ -155,8 +155,20 @@ function Composer({
       (previousQuestion !== undefined && followUps.includes(previousQuestion)),
   );
   const followUps = activeTopic?.followUps ?? [];
-  const suggestions = [...followUps, ...(pilot?.questions ?? eligibility?.demo?.questions ?? [])];
-  const unsupported = !!pilot && !!draft.trim() && !suggestions.includes(draft);
+  const suggestions = [
+    ...followUps.map((question) => ({
+      value: question,
+      label: question,
+      sublabel: activeTopic?.label,
+    })),
+    ...(pilot?.questions ?? eligibility?.demo?.questions ?? []).map((question) => ({
+      value: question,
+      label: question,
+      sublabel: pilot?.topics?.find((topic) => topic.question === question)?.label,
+    })),
+  ];
+  const unsupported =
+    !!pilot && !!draft.trim() && !suggestions.some(({ value }) => value === draft);
   const submit = () => {
     if (!unsupported && canSend) onSend();
   };
@@ -166,7 +178,7 @@ function Composer({
       <div className="shrink-0 border-t border-gray-100 px-2 pt-2">
         <SearchSelect
           placeholder={followUps.length ? 'Follow-up or switch topic' : 'Suggested questions'}
-          options={suggestions.map((question) => ({ value: question, label: question }))}
+          options={suggestions}
           // Picking one only fills the box below, so it can be read or edited before sending.
           value=""
           onChange={onDraftChange}
@@ -174,7 +186,7 @@ function Composer({
         {pilot && (
           <p className="px-1 pt-1 text-xs text-gray-600">
             {unsupported
-              ? 'Choose an exact suggested question for this topic, or select a topic starter.'
+              ? 'Choose a suggested product question or switch topics. Chat cannot look up tenant records.'
               : activeTopic
                 ? activeTopic.label + ' guidance · Switch topics with a starter question.'
                 : 'Choose a product guidance question. Chat cannot look up tenant records.'}

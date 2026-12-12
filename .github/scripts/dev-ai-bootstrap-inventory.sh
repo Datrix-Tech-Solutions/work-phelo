@@ -73,6 +73,29 @@ async function inventory() {
     'AI_DEV_LIVE_PILOT_POLICY',
   ]) report(name, configured(name) ? 'present' : 'unset');
   report('dev_live_enabled', process.env.AI_DEV_LIVE_PILOT_ENABLED === 'true');
+  try {
+    const { createHash } = require('node:crypto');
+    const { parseRuntimeEnv } = require('./dist/config/runtime-env');
+    const { listDevLiveGuidance } = require('./dist/inference/dev-live-guidance');
+    const { checkDevEgress } = require('./dist/config/dev-egress-gate');
+    const policy = parseRuntimeEnv(process.env).AI_DEV_LIVE_PILOT_POLICY;
+    if (policy?.mode === 'persistent' && !policy.tenantBeta &&
+        policy.principals.length === 1 && await checkDevEgress()) {
+      const pins = new Map(listDevLiveGuidance().map(({ binding, envelopeSha256 }) =>
+        [binding.entryId, envelopeSha256]));
+      if (policy.entries.every(({ entryId, envelopeSha256 }) => pins.get(entryId) === envelopeSha256)) {
+        const [{ tenantId, userId }] = policy.principals;
+        report('dev_legacy_policy_summary', JSON.stringify({
+          revision: policy.revision,
+          budgetMicros: policy.budgetMicros,
+          principalHash: createHash('sha256').update(JSON.stringify([tenantId, userId])).digest('hex'),
+          entries: policy.entries.map(({ entryId }) => entryId),
+        }));
+      }
+    }
+  } catch {
+    // The optional policy summary never exposes configuration or driver errors.
+  }
   if (!aiTarget()) {
     report('ai_runtime_database', 'not-configured-in-ai-runtime');
   } else {
