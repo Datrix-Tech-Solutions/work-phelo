@@ -28,7 +28,9 @@ function historyIsExpected(rows) {
   );
 }
 
+let phase = 'configuration';
 async function inspect(tx, requireComplete, url) {
+  phase = 'database or migration role identity';
   const [identity] = await tx.$queryRaw`
     SELECT current_database() AS db, current_user AS role, current_schema() AS connection_schema
   `;
@@ -38,6 +40,7 @@ async function inspect(tx, requireComplete, url) {
     decodeURIComponent(url.pathname.slice(1)) !== identity.db
   )
     throw new Error();
+  phase = 'role restrictions';
   const [safe] = await tx.$queryRaw`
     SELECT NOT (
       (SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
@@ -69,6 +72,7 @@ async function inspect(tx, requireComplete, url) {
                       WHERE r.rolname = 'pilot_app') AS exists
   `;
   if (runtime.exists !== true) throw new Error();
+  phase = 'schema ownership';
   const [state] = await tx.$queryRaw`
     SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname = 'ai') AS ai_exists,
       EXISTS (SELECT FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner
@@ -86,6 +90,7 @@ async function inspect(tx, requireComplete, url) {
     if (requireComplete || !state.ai_empty) throw new Error();
     return 0;
   }
+  phase = 'migration history or checksums';
   const rows = await tx.$queryRaw`
     SELECT migration_name, checksum, finished_at, rolled_back_at FROM ai."_prisma_migrations"
     ORDER BY migration_name
@@ -118,13 +123,15 @@ async function main() {
     throw new Error();
 
   const action = process.argv[2];
-  if (!['check', 'grant', 'verify'].includes(action)) throw new Error();
+  if (!['check', 'grant', 'verify', 'preflight'].includes(action)) throw new Error();
   const db = new PrismaClient({ log: [], errorFormat: 'minimal' });
   try {
+    phase = 'authenticated connection';
     const count = await db.$transaction(
       async (tx) => {
         if (action !== 'grant') await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-        const applied = await inspect(tx, action !== 'check', url);
+        const applied = await inspect(tx, ['grant', 'verify'].includes(action), url);
+        if (action === 'preflight' && applied !== 5) throw new Error();
         if (action === 'grant') {
           await tx.$executeRaw`GRANT USAGE ON SCHEMA ai TO pilot_app`;
           await tx.$executeRaw`
@@ -151,7 +158,25 @@ async function main() {
   }
 }
 
-main().catch(() => {
-  console.error('Dedicated AI migration role, target, history or grants failed verification.');
+main().catch((error) => {
+  const safeCodes = new Set([
+    'P1000',
+    'P1001',
+    'P1002',
+    'P1003',
+    'P1010',
+    'P1011',
+    'P1013',
+    'P1017',
+    '28000',
+    '28P01',
+    '42501',
+  ]);
+  const code = [error?.meta?.code, error?.errorCode, error?.code].find((value) =>
+    safeCodes.has(value),
+  );
+  console.error(
+    'Dedicated AI migration check failed at ' + phase + (code ? ' (' + code + ').' : '.'),
+  );
   process.exitCode = 1;
 });

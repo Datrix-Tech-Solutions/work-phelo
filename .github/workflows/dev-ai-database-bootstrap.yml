@@ -40,6 +40,9 @@ jobs:
         run: |
           mode="${MODE:-migrate}"
           case "$mode" in
+            check)
+              [[ "$BOOTSTRAP" == false ]] || exit 1
+              ;;
             inspect)
               [[ "$BOOTSTRAP" == false && "$LIVE" == false ]] || exit 1
               ;;
@@ -64,6 +67,29 @@ jobs:
           MODE: ${{ steps.operation.outputs.mode }}
         run: |
           if [[ "$MODE" == inspect ]]; then unset DEV_AI_MIGRATION_DATABASE_URL; fi
+          if [[ "$MODE" == check ]]; then
+            node -e '
+              try {
+                const u = new URL(process.env.DEV_AI_MIGRATION_DATABASE_URL);
+                if (u.searchParams.getAll("schema").length !== 1 || u.searchParams.get("schema") !== "ai")
+                  throw Error("Migration URL requires exactly one schema=ai.");
+                const { bindAiConnection } = require("./.github/scripts/dev-ai-shared-database-target.cjs");
+                bindAiConnection(process.env.DATABASE_URL, u.toString(), "ai_dev_migrator");
+                if ([...u.searchParams.keys()].some(k =>
+                  !["schema", "sslmode", "sslcert", "sslaccept", "connect_timeout", "pool_timeout"].includes(k)))
+                  throw Error("Migration URL includes unsupported connection options.");
+              } catch (error) {
+                const safe = new Set([
+                  "Migration URL requires exactly one schema=ai.",
+                  "Migration URL includes unsupported connection options.",
+                  "Restricted AI database does not match shared DEV",
+                  "Restricted AI TLS settings do not match shared DEV",
+                  "Invalid restricted AI connection"
+                ]);
+                console.error(safe.has(error.message) ? error.message : "Invalid migration URL format.");
+                process.exit(1);
+              }' || exit 1
+          fi
           node .github/scripts/dev-ai-shared-database-target.cjs
       - name: Migrate with the dedicated identity and verify the restricted runtime
         env:
@@ -115,6 +141,7 @@ jobs:
             printf 'DATABASE_URL=%s\nDEV_AI_SHARED_DB_TARGET_SHA256=%s\n' \
               "$MIGRATION_DATABASE_URL" "$SHARED_TARGET" > "$directory/bundle/migration.env"
           fi
+          if [[ "$MODE" == check ]]; then touch "$directory/bundle/check-only"; fi
           printf 'DATABASE_URL=%s\nDEV_AI_SHARED_DB_TARGET_SHA256=%s\n' \
             "$RUNTIME_DATABASE_URL" "$SHARED_TARGET" > "$directory/bundle/runtime.env"
           if [[ "$MODE" == retire ]]; then
