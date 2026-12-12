@@ -369,7 +369,7 @@ function ConversationView({
 
       {readOnly ? (
         <p role="status" className="p-3 text-sm text-gray-600">
-          This workspace has used its available AI budget. Saved chats are still available.
+          No AI budget is currently available for this workspace. Saved chats are still available.
         </p>
       ) : (
         <Composer
@@ -491,7 +491,7 @@ export function AssistantChat({
       >
         {budgetExhausted && !conversationId && (
           <p role="status" className="px-4 pt-3 text-sm text-gray-600">
-            This workspace has used its available AI budget.
+            No AI budget is currently available for this workspace.
           </p>
         )}
         <ConversationList
@@ -523,8 +523,8 @@ export function AssistantChat({
           />
         ) : budgetExhausted ? (
           <p role="status" className="p-3 text-sm text-gray-600">
-            This workspace has used its available AI budget. Open an existing conversation to read
-            it.
+            No AI budget is currently available for this workspace. Open an existing conversation to
+            read it.
           </p>
         ) : (
           <NewConversation
