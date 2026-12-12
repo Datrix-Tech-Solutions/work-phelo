@@ -599,7 +599,9 @@ export class ProxyController {
       headers: forwardHeaders,
       // Eligibility requests can arrive back-to-back during a tenant switch.
       // An incoming Connection: close must never leave a reusable upstream socket.
-      ...(service === 'ai' && downstreamPath === '/eligibility' ? { agent: false } : {}),
+      ...(service === 'ai' && downstreamPath === '/eligibility'
+        ? { agent: false }
+        : {}),
     };
 
     const proxyTimeoutMs = this.proxyTimeoutMs();
