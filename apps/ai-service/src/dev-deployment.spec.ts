@@ -813,7 +813,14 @@ describe('DEV eligibility-only deployment contract', () => {
     const rollout = script
       .split('section "Deploy"\n')[1]
       .split('log "✓ Compose rollout finished"')[0];
-    const run = (changed: string, armed = false, explicit = false, recovery = true) =>
+    const run = (
+      changed: string,
+      armed = false,
+      explicit = false,
+      recovery = true,
+      maintenance = false,
+      requestedLive = true,
+    ) =>
       execFileSync(
         'bash',
         [
@@ -823,7 +830,8 @@ describe('DEV eligibility-only deployment contract', () => {
             'log() { printf "%s\\n" "$*"; }',
             String.raw`service_changed() { [[ "$CHANGED_SERVICES" == *\""$1"\"* ]]; }`,
             'read_env_value() { printf true; }',
-            'bash() { printf "%s\\n" "$2"; [[ "$ARMED" == true ]]; }',
+            'bash() { printf "%s\\n" "$2"; [[ "$2" == stop || "$ARMED" == true ]]; }',
+            'docker_compose_exec() { printf "verified %s\\n" "$1"; }',
             'docker_compose() { if [[ "$1" == ps ]]; then printf preserved; else printf "%s\\n" "$*"; fi; }',
             'wait_for_container_health() { printf "healthy %s\\n" "$1"; }',
             'requested_ai_live=' + gate,
@@ -834,7 +842,8 @@ describe('DEV eligibility-only deployment contract', () => {
           encoding: 'utf8',
           env: {
             ...process.env,
-            AI_DEV_LIVE_PILOT_ENABLED: 'true',
+            AI_DEV_LIVE_PILOT_ENABLED: String(requestedLive),
+            DEV_AI_MAINTENANCE_OFF: String(maintenance),
             DEV_AI_EXPLICIT_ROLLOUT: String(explicit),
             DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS: String(recovery),
             CHANGED_SERVICES: changed,
@@ -857,6 +866,17 @@ describe('DEV eligibility-only deployment contract', () => {
     }
     expect(run('["ai-service"]')).toContain('DEV AI image deferred');
     expect(run('["ai-service","hr-service"]', true)).not.toContain('require-armed');
+    const off = run('["ai-service","api-gateway"]', false, false, true, true, false);
+    expect(off).toContain('stop\nup -d --no-deps --no-build ai-service api-gateway');
+    expect(off).toContain('verified ai-service');
+    expect(off).toContain('verified api-gateway');
+    expect(off).not.toMatch(/require-armed|apply/);
+    expect(run('["ai-service","api-gateway"]', false, false, true, true)).toContain(
+      'DEV AI maintenance requires inference off',
+    );
+    expect(
+      run('["ai-service","api-gateway","nextjs-web"]', false, false, true, true, false),
+    ).not.toContain('up -d');
     const live = run('["ai-service","api-gateway"]', true, true);
     expect(live).toContain('require-armed');
     expect(live).toContain('up -d --no-deps --no-build ai-service\napply');
