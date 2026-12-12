@@ -111,7 +111,10 @@ export function useSendAiQuestion(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (content: string) =>
-      withIdempotencyKey(`send:${id}:${content}`, (key) => aiConversations.send(id, content, key)),
+      withIdempotencyKey(`send:${owner}:${id}:${content}`, (key) =>
+        aiConversations.send(id, content, key),
+      ),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.eligibility(owner) }),
     // Returned so the question stays on screen until the saved messages have arrived.
     onSuccess: () =>
       Promise.all([

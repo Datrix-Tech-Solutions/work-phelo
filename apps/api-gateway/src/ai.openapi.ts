@@ -103,6 +103,18 @@ const schemas: Record<string, SchemaObject> = {
     {
       eligible: { type: 'boolean', enum: [true] },
       inferenceAvailable: { type: 'boolean' },
+      livePilotStatus: {
+        type: 'string',
+        enum: [
+          'not_enrolled',
+          'not_permitted',
+          'temporarily_disabled',
+          'budget_exhausted',
+          'available',
+        ],
+        description:
+          'Optional DEV beta status for the authenticated workspace.',
+      },
       livePilot: object(
         {
           questions: { type: 'array', maxItems: 4, items: { type: 'string' } },

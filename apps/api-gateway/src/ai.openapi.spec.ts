@@ -367,6 +367,16 @@ describe('Generated Gateway AI OpenAPI contract', () => {
     expect(schema('AiEligibility').properties!.inferenceAvailable).toEqual({
       type: 'boolean',
     });
+    expect(schema('AiEligibility').properties!.livePilotStatus).toMatchObject({
+      type: 'string',
+      enum: [
+        'not_enrolled',
+        'not_permitted',
+        'temporarily_disabled',
+        'budget_exhausted',
+        'available',
+      ],
+    });
     expect(schema('AiEligibility').properties!.livePilot).toMatchObject({
       required: ['questions'],
       properties: {
