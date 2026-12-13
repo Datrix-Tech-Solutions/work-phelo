@@ -4,6 +4,7 @@ import type { AuthorizedGuidance } from './approved-guidance-input';
 import {
   CONTEXTUAL_GUIDANCE_VERSION,
   contextualFollowUps,
+  contextualStarters,
   guidanceTopics,
 } from './dev-contextual-guidance';
 import { PRODUCT_GUIDANCE_CATALOG } from './demo-guidance';
@@ -102,6 +103,14 @@ export function listDevLiveGuidance(): readonly ResolvedGuidance[] {
       question: published.source.question,
       answer: published.answer,
     });
+    if (guidance) candidates.push(guidance);
+  }
+  for (const entry of contextualStarters) {
+    if (entry.status !== 'reviewed' || !entry.catalogVersion) continue;
+    const guidance = bindGuidance(
+      { ...entry, entryId: entry.id, catalogVersion: entry.catalogVersion },
+      entry,
+    );
     if (guidance) candidates.push(guidance);
   }
   for (const entry of contextualFollowUps) {

@@ -889,6 +889,49 @@ describe('DEV eligibility-only deployment contract', () => {
     );
   });
 
+  it('uses only the verified running image for guarded ERP status checks', () => {
+    const helper = script
+      .split('running_guarded_image() {')[1]
+      .split('\nif [[ "$ai_live" == true ]]; then')[0];
+    const run = (fixture: Record<string, string> = {}) =>
+      spawnSync(
+        'bash',
+        [
+          '-c',
+          [
+            'docker_compose() { printf "%s" "aaaaaaaaaaaa"; }',
+            `docker() {
+          if [[ "$1" == inspect ]]; then
+            printf '%s %s %s' "$HEALTH" "$RUNNING_REF" "$RUNNING_DIGEST"
+          else
+            printf '%s' "$LOCAL_DIGEST"
+          fi
+        }`,
+            'is_sha_tagged_workphelo_ref() { [[ "${1##*:}" =~ ^[a-f0-9]{40}$ ]]; }',
+            'running_guarded_image() {' + helper,
+            'running_guarded_image auth-service auth-service',
+          ].join('\n'),
+        ],
+        {
+          env: {
+            IMAGE_PREFIX: 'ghcr.io/example/workphelo',
+            HEALTH: 'healthy',
+            RUNNING_REF: 'ghcr.io/example/workphelo/auth-service:' + 'a'.repeat(40),
+            RUNNING_DIGEST: 'sha256:' + 'b'.repeat(64),
+            LOCAL_DIGEST: 'sha256:' + 'b'.repeat(64),
+            ...fixture,
+          },
+          encoding: 'utf8',
+        },
+      );
+    expect(run().stdout.trim()).toBe('ghcr.io/example/workphelo/auth-service:' + 'a'.repeat(40));
+    expect(run({ HEALTH: 'unhealthy' }).status).toBe(1);
+    expect(
+      run({ RUNNING_REF: 'ghcr.io/example/workphelo/hr-service:' + 'a'.repeat(40) }).status,
+    ).toBe(1);
+    expect(run({ LOCAL_DIGEST: 'sha256:' + 'c'.repeat(64) }).status).toBe(1);
+  });
+
   it('classifies rejected live deployment preflights without logging input values', () => {
     const preflight = script
       .split('node -e \'\n    let check = "runtime modules";')[2]
@@ -982,7 +1025,7 @@ describe('DEV eligibility-only deployment contract', () => {
       entryId: binding.entryId,
       envelopeSha256,
     }));
-    expect(entries).toHaveLength(15);
+    expect(entries).toHaveLength(23);
     expect(
       spawnSync(process.execPath, ['-e', program, JSON.stringify({ approved, entries })]).status,
     ).toBe(0);
