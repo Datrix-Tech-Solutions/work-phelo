@@ -1,5 +1,6 @@
 /** Reviewed generic product behavior. Never populate this catalog from a tenant or a conversation. */
 export const CONTEXTUAL_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v1';
+export const HR_TIME_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v3';
 export const HR_LEAVE_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v2';
 
 export const guidanceTopics = [
@@ -11,13 +12,15 @@ export const guidanceTopics = [
     module: 'HR and Auth',
   },
   { id: 'hr-request-leave', label: 'HR · Leave', module: 'HR' },
+  { id: 'hr-log-own-timesheet', label: 'HR · Time Sheet', module: 'HR' },
+  { id: 'hr-clock-in-and-out', label: 'HR · Time Clock', module: 'HR' },
 ] as const;
 
 type TopicId = (typeof guidanceTopics)[number]['id'];
 type FollowUp = Readonly<{
   id: string;
   topic: TopicId;
-  catalogVersion?: typeof HR_LEAVE_GUIDANCE_VERSION;
+  catalogVersion?: typeof HR_LEAVE_GUIDANCE_VERSION | typeof HR_TIME_GUIDANCE_VERSION;
   question: string;
   answer: string;
   sources: readonly string[];
@@ -196,5 +199,147 @@ export const contextualFollowUps: readonly FollowUp[] = [
     status: 'reviewed',
     contentSha256: '5a743c8b096e242bf257f484d723744aa06d66612970380f7a8e98fe8f233ef4',
     envelopeSha256: 'e49377eb1c83fb35bd378aa72a12aeb7348f76c513d6e3fcd77032892c4feedc',
+  },
+  {
+    id: 'hr-view-own-time-entries',
+    topic: 'hr-log-own-timesheet',
+    catalogVersion: HR_TIME_GUIDANCE_VERSION,
+    question: 'Where can I view my time entries?',
+    answer:
+      'In Time Sheet, open “Timesheets” and select the period you want to view. Open a day to see its entries. Your own time is shown by default when your account is linked to an employee profile.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/hr/timesheet/TimesheetContent.tsx',
+      'apps/hr-service/src/timesheet/time-entries.service.ts',
+    ],
+    applicability:
+      'Own entries are employee-scoped. Viewing other employees’ entries requires broader Time Sheet access.',
+    status: 'reviewed',
+    contentSha256: '3d0fbd277249c53163f79758f47a4d72d0a1853bc2bb1969e68c6e158e452817',
+    envelopeSha256: 'f9552c313613a0c0e1b173861cebd8f03c8d0645fcfb141ab70dd5e53b1ece5e',
+  },
+  {
+    id: 'hr-edit-submitted-time',
+    topic: 'hr-log-own-timesheet',
+    catalogVersion: HR_TIME_GUIDANCE_VERSION,
+    question: 'Can I edit a submitted time entry?',
+    answer:
+      'Time waiting for approval or already approved cannot be edited. If a submission is rejected, its entries can be edited and submitted again unless the day is locked.',
+    sources: [
+      'apps/hr-service/src/timesheet/time-entries.service.ts',
+      'apps/hr-service/src/timesheet/time-approvals.service.ts',
+      'apps/web/work-phelo-web/src/components/organisms/hr/timesheet/TimesheetContent.tsx',
+    ],
+    applicability:
+      'Applies to your own entries. Only users with time-lock permissions can manage locked days.',
+    status: 'reviewed',
+    contentSha256: 'ae7ef52520c30510599afcdc9bbb1058d7d777e5010f79594b41cc3a0e2d03d5',
+    envelopeSha256: 'c8742ca219a27e5cadbfa045ccc221f4b01488fb702a46786d85860128b6827e',
+  },
+  {
+    id: 'hr-submit-timesheet-approval',
+    topic: 'hr-log-own-timesheet',
+    catalogVersion: HR_TIME_GUIDANCE_VERSION,
+    question: 'Does someone need to approve my timesheet?',
+    answer:
+      'On your own Timesheets page, select “Submit Timesheet” to send saved time for review. WorkPhelo groups submissions by your workspace’s approval frequency. An authorized approver can approve or reject them in “Approvals”.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/hr/timesheet/SubmitTimesheetButton.tsx',
+      'apps/hr-service/src/timesheet/time-approvals.service.ts',
+      'apps/hr-service/src/timesheet/time-access.ts',
+    ],
+    applicability:
+      'Submitting requires a linked employee. Reviewing requires administrator or timesheet approval edit access.',
+    status: 'reviewed',
+    contentSha256: '2e065a698094e6d6d61d6394c2036bd5bcb1c06fd83ef52934908694ee23c4af',
+    envelopeSha256: '15e08ad24c2ffb4794e9921949729a92883b20511d39b7f3e8b459c04bdc1f9a',
+  },
+  {
+    id: 'hr-view-own-attendance-history',
+    topic: 'hr-clock-in-and-out',
+    catalogVersion: HR_TIME_GUIDANCE_VERSION,
+    question: 'Where can I view my attendance history?',
+    answer:
+      'Open HR → Time Clock → My Time and look for “Attendance History”. It shows your own attendance records. The separate “Records” tab is for people with attendance viewing access.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/hr/time-clock/MyTimeSection.tsx',
+      'apps/hr-service/src/time/time.controller.ts',
+    ],
+    applicability:
+      'Own history requires clock-in and clock-out access. Attendance Records uses separate read attendance permission and server scope.',
+    status: 'reviewed',
+    contentSha256: '202921498696d8499099820cac46c4fa1dff0122782d2f9eee8a72984430b763',
+    envelopeSha256: 'e782fdd96c161a9aa15fbd405540af394754485631b233f1d366eb21162b33ff',
+  },
+  {
+    id: 'hr-report-missed-clock-out',
+    topic: 'hr-clock-in-and-out',
+    catalogVersion: HR_TIME_GUIDANCE_VERSION,
+    question: 'What happens if I forget to clock out?',
+    answer:
+      'In Time Clock → My Time, select “Report Missed Entry”. Enter the date, the expected clock-out time and the reason, then submit the correction request. The attendance record is corrected only if the request is approved.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/hr/time-clock/MyTimeSection.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/hr/time-clock/CorrectionRequestModal.tsx',
+      'apps/hr-service/src/time/time.service.ts',
+    ],
+    applicability:
+      'Requires permission to clock in and out and a linked employee record. Contact HR if you cannot submit the correction.',
+    status: 'reviewed',
+    contentSha256: 'f1dd507b6698a1a185a75a649124aa749b94fc5490c18ae8f14ff85c9b40b2ad',
+    envelopeSha256: 'e44566816078ff54a4e196efac84de07047197ae48fd843b572858170ea3f155',
+  },
+  {
+    id: 'hr-attendance-correction-review',
+    topic: 'hr-clock-in-and-out',
+    catalogVersion: HR_TIME_GUIDANCE_VERSION,
+    question: 'Who can correct an attendance record?',
+    answer:
+      'Employees can use “Report Missed Entry” to request a correction. An authorized reviewer can approve or reject the request in Time Clock → Corrections. Approval updates the attendance record.',
+    sources: [
+      'apps/web/work-phelo-web/src/app/[tenantSlug]/hr/time-clock/page.tsx',
+      'apps/hr-service/src/time/time.controller.ts',
+      'apps/hr-service/src/time/time.service.ts',
+    ],
+    applicability:
+      'Corrections listing requires attendance read access and decisions require time correction approval access. Ask HR who holds those permissions.',
+    status: 'reviewed',
+    contentSha256: '010686659c4305244f6586de9f920e4795d362134f06e49a5c91ecef312a823a',
+    envelopeSha256: '2fb9738dce2213c9afe252bd84d808eaead8e8bd10f9e392d4f87fdf5577ca14',
+  },
+];
+
+export const contextualStarters: readonly Omit<FollowUp, 'topic'>[] = [
+  {
+    id: 'hr-log-own-timesheet',
+    catalogVersion: HR_TIME_GUIDANCE_VERSION,
+    question: 'How do I log my time in Time Sheet?',
+    answer:
+      'In HR, open Time Sheet → Dashboard and select “Add Time”. Pick the date, project and activity, enter your time, then select “Save Time”. You need a linked employee profile and a project and activity available to you.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/hr/timesheet/AddTimePanel.tsx',
+      'apps/hr-service/src/timesheet/time-entries.service.ts',
+    ],
+    applicability:
+      'Requires HR Time Sheet access, a linked employee and an eligible project assignment. Ask your administrator if no project is available.',
+    status: 'reviewed',
+    contentSha256: 'a46d8682f49b68827cc0fa53c64163fee6f55daf54dc7894712fe43f82ffcf2d',
+    envelopeSha256: '4fdee61cb8c2e7898aec42ccf7273ec705bbc6edb9255d1157c3f70857a0b032',
+  },
+  {
+    id: 'hr-clock-in-and-out',
+    catalogVersion: HR_TIME_GUIDANCE_VERSION,
+    question: 'How do I clock in and clock out?',
+    answer:
+      'In HR, open “Time Clock” and select “My Time”. Choose “Clock In” to start an attendance session and confirm. When you finish, choose “Clock Out” and confirm.',
+    sources: [
+      'apps/web/work-phelo-web/src/app/[tenantSlug]/hr/time-clock/page.tsx',
+      'apps/web/work-phelo-web/src/components/molecules/hr/time-clock/ClockBanner.tsx',
+      'apps/hr-service/src/time/time.controller.ts',
+    ],
+    applicability:
+      'Requires the HR time feature, a linked employee and permission to clock in and out. Ask HR if the action is blocked.',
+    status: 'reviewed',
+    contentSha256: '4e54caf671f660c88855297d5a7118ae77925a9a8d20b50d0a45f062a1096507',
+    envelopeSha256: '2f8ea7ec5d0a39ac4f5b677f91f43142e490a1c8ca34bc3fd373a9a1aeb546ee',
   },
 ];

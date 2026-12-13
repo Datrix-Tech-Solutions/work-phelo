@@ -107,6 +107,37 @@ AI_SERVICE_IMAGE="$(resolve_image_ref "$COMPOSE_ENV_FILE" "AI_SERVICE_IMAGE" "ai
 is_sha_tagged_workphelo_ref "$AI_SERVICE_IMAGE" || die "AI requires a SHA-tagged image; build ai-service before adoption"
 NEXTJS_IMAGE="$(resolve_image_ref "$COMPOSE_ENV_FILE" "NEXTJS_IMAGE" "nextjs-web" "nextjs-web" "dev")"
 
+# A failed ERP rollout can leave candidate image references on disk. Guarded
+# AI releases keep the healthy running ERP images and verify their migrations.
+running_guarded_image() {
+  local service="$1" repository="$2" container state health ref digest local_digest
+  container="$(docker_compose ps -q "$service")" || return 1
+  [[ "$container" =~ ^[a-f0-9]{12,64}$ ]] || return 1
+  state="$(docker inspect --format '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}} {{.Config.Image}} {{.Image}}{{end}}' "$container")" || return 1
+  read -r health ref digest <<< "$state"
+  [[ "$health" == healthy && "$ref" == "$IMAGE_PREFIX/$repository:"* && "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+  is_sha_tagged_workphelo_ref "$ref" || return 1
+  local_digest="$(docker image inspect --format '{{.Id}}' "$ref")" || return 1
+  [[ "$local_digest" == "$digest" ]] || return 1
+  printf '%s\n' "$ref"
+}
+
+if [[ "$ai_live" == true ]]; then
+  for target in AUTH_SERVICE:auth-service HR_SERVICE:hr-service \
+    NOTIFICATION_SERVICE:notification-service SUBSCRIPTION_SERVICE:subscription-service \
+    MARKETING_SERVICE:marketing-service REINSURANCE_SERVICE:reinsurance-service \
+    ACCOUNTING_SERVICE:accounting-service INVENTORY_SERVICE:inventory-service NEXTJS:nextjs-web; do
+    key="${target%%:*}_IMAGE"
+    repository="${target#*:}"
+    service="$repository"
+    if [[ "$repository" == nextjs-web ]]; then service=nextjs; fi
+    live_ref="$(running_guarded_image "$service" "$repository")" ||
+      die "Guarded DEV AI rollout cannot verify running $service image"
+    printf -v "$key" '%s' "$live_ref"
+  done
+  log "DEV AI guarded rollout retained verified running ERP and web images"
+fi
+
 section "Compose Env"
 write_env_file "$COMPOSE_ENV_FILE" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \

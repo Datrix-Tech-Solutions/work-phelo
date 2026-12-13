@@ -138,3 +138,22 @@ existing fixed request envelope. It has no access to actual employee records,
 leave balances, supporting files or prior message text for provider input.
 Unsupported questions stay local or receive the existing safe rejection.
 The actual eligibility, approval authority and outcomes remain in the HR module.
+
+## DEV Time Sheet and Attendance chat guidance
+
+The two starters and six contextual follow-ups use
+`workphelo-dev-contextual-guidance-v3`. The reviewed DEV catalog records each
+exact question, reference facts, source, permission boundary and envelope digest.
+The public in-app publication and the 15 prior DEV pins retain their exact bytes.
+
+| Workflow | Verified application behavior |
+| --- | --- |
+| Manual time logging | HR → Time Sheet → Dashboard → **Add Time** saves time for a project and activity available to the linked employee. **Timesheets** opens by default in the employee's own view. Other employees' entries require broader access. |
+| Submission and editing | **Submit Timesheet** sends saved time for review using the workspace's approval frequency. Pending and approved entries are protected from edits. Rejection releases those entries for editing and resubmission, subject to day locks. Authorized reviewers act in **Approvals**. |
+| Attendance | HR → **Time Clock** opens the Time Management screen. The employee **My Time** tab has **Clock In**, **Clock Out**, and **Attendance History**. The separate **Records** view requires attendance read access and remains server-scoped. |
+| Missed clock-out and correction | Employees can use **Report Missed Entry**. An authorized reviewer decides in **Corrections** and an approval updates the attendance record. The repository has a stale-session closing method without a verified scheduler, so guidance makes no automatic clock-out promise. |
+
+Only exact, pinned questions are sent with their matching generic reference facts.
+Follow-ups stay in their own topic and require a completed turn there. No personal
+hours, attendance timestamps, absences, employee identity, payroll or prior
+message text is sent. Use HR to see or correct actual records.

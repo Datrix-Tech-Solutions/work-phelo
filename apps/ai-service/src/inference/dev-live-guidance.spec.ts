@@ -7,7 +7,12 @@ import {
   resolveDevLiveGuidance,
 } from './dev-live-guidance';
 import * as publication from '../guidance/guidance-lookup';
-import { contextualFollowUps, CONTEXTUAL_GUIDANCE_VERSION } from './dev-contextual-guidance';
+import {
+  contextualFollowUps,
+  contextualStarters,
+  CONTEXTUAL_GUIDANCE_VERSION,
+  HR_TIME_GUIDANCE_VERSION,
+} from './dev-contextual-guidance';
 import { serializeOpenAiResponsesBody } from './openai-responses.adapter';
 
 describe('DEV live guidance allowlist', () => {
@@ -88,12 +93,19 @@ describe('DEV live guidance allowlist', () => {
       listDevLiveGuidance()
         .filter(({ binding }) => !followUpTopic(binding.entryId))
         .map(({ input }) => input.question),
-    ).toEqual([question, ...added.map((entry) => entry.question)]);
+    ).toEqual([
+      question,
+      ...added.map((entry) => entry.question),
+      ...contextualStarters.map((entry) => entry.question),
+    ]);
     for (const input of [
       question + ' ',
       'How many leave days do I have left?',
       'Approve leave for employee Jane Doe',
       'Can I cancel my approved leave?',
+      'How many hours did I work this week?',
+      'What time did I clock in yesterday?',
+      'Who was absent today?',
       'What can this demo do?',
       'Tell me about my tenant',
       'Reset my password with a secret value',
@@ -156,6 +168,54 @@ describe('DEV live guidance allowlist', () => {
       ).toBe(true);
     },
   );
+
+  it.each([
+    [
+      contextualStarters[0],
+      851,
+      '4fdee61cb8c2e7898aec42ccf7273ec705bbc6edb9255d1157c3f70857a0b032',
+    ],
+    [
+      contextualStarters[1],
+      795,
+      '2f8ea7ec5d0a39ac4f5b677f91f43142e490a1c8ca34bc3fd373a9a1aeb546ee',
+    ],
+  ] as const)('pins a versioned Time starter to its exact provider bytes', (entry, bytes, pin) => {
+    const resolved = resolveDevLiveGuidance(entry.question)!;
+    expect(resolved.binding.catalogVersion).toBe(HR_TIME_GUIDANCE_VERSION);
+    expect(resolved.input).toEqual({ question: entry.question, answer: entry.answer });
+    const body = serializeOpenAiResponsesBody(resolved.input, 128, true);
+    expect(Buffer.byteLength(body)).toBe(bytes);
+    expect(createHash('sha256').update(body).digest('hex')).toBe(pin);
+    expect(allowsDevGuidanceTransition(entry.id)).toBe(true);
+    expect(resolveDevLiveGuidance(entry.question + ' ')).toBeUndefined();
+  });
+
+  it('keeps Time Sheet follow-ups separate from Attendance and unrelated topics', () => {
+    const [timesheet, attendance] = contextualStarters;
+    const expanded = contextualFollowUps.filter(
+      ({ catalogVersion }) => catalogVersion === HR_TIME_GUIDANCE_VERSION,
+    );
+    expect(expanded).toHaveLength(6);
+    for (const entry of expanded) {
+      const [allowed, denied] =
+        entry.topic === timesheet.id ? [timesheet, attendance] : [attendance, timesheet];
+      expect(allowsDevGuidanceTransition(entry.id, allowed.question)).toBe(true);
+      expect(allowsDevGuidanceTransition(entry.id, denied.question)).toBe(false);
+      expect(allowsDevGuidanceTransition(entry.id, question)).toBe(false);
+      const body = serializeOpenAiResponsesBody(
+        resolveDevLiveGuidance(entry.question)!.input,
+        128,
+        true,
+      );
+      expect(Buffer.byteLength(body)).toBeLessThan(2048);
+      const { input } = JSON.parse(body) as { input: string };
+      expect(JSON.parse(input)).toEqual({
+        question: entry.question,
+        reference: entry.answer,
+      });
+    }
+  });
 
   it('requires configured allowlist membership and the exact digest', () => {
     const policy = {

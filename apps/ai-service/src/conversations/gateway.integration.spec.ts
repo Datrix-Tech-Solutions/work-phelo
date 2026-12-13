@@ -1680,7 +1680,13 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       // Only the disposable, pilot-specific database is allowed above.
       await db.aiDevPilotAttempt.deleteMany();
       const compiled = listDevLiveGuidance();
-      const entries = compiled.filter(({ binding }) => !followUpTopic(binding.entryId));
+      const entries = compiled.filter(({ binding }) => !followUpTopic(binding.entryId)).slice(0, 4);
+      const clockStarter = compiled.find(
+        ({ binding }) => binding.entryId === 'hr-clock-in-and-out',
+      )!;
+      const correction = compiled.find(
+        ({ binding }) => binding.entryId === 'hr-report-missed-clock-out',
+      )!;
       const [{ input }, employee, password, leave] = entries;
       const followUp = compiled.find(
         ({ binding }) => binding.entryId === 'employee-without-access',
@@ -1688,7 +1694,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       const leaveBalance = compiled.find(
         ({ binding }) => binding.entryId === 'hr-check-own-leave-balance',
       )!;
-      const policyEntries = [...entries, followUp, leaveBalance];
+      const policyEntries = [...entries, followUp, leaveBalance, clockStarter, correction];
       const tenantId = randomUUID();
       const userId = randomUUID();
       const otherUserId = randomUUID();
@@ -1701,6 +1707,8 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         [followUp.input.question, 'Leave system access off when adding the employee.'],
         [leave.input.question, 'Open Request Leave from your HR dashboard.'],
         [leaveBalance.input.question, 'Your HR Profile has a Leave Balances section.'],
+        [clockStarter.input.question, 'Choose Clock In or Clock Out in My Time.'],
+        [correction.input.question, 'Use Report Missed Entry to request a correction.'],
       ]);
       const verifiedCalls: string[] = [];
       const observations = jest
@@ -1751,7 +1759,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           policy: {
             revision: 2,
             mode: 'persistent' as const,
-            budgetMicros: 15232,
+            budgetMicros: 19584,
             principals: [
               { tenantId, userId },
               { tenantId, userId: otherUserId },
@@ -1778,7 +1786,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           eligible: true,
           inferenceAvailable: true,
           livePilot: {
-            questions: entries.map(({ input }) => input.question),
+            questions: [...entries, clockStarter].map(({ input }) => input.question),
             topics: [
               {
                 id: 'getting-started',
@@ -1803,6 +1811,12 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
                 label: 'HR · Leave',
                 question: leave.input.question,
                 followUps: [leaveBalance.input.question],
+              },
+              {
+                id: 'hr-clock-in-and-out',
+                label: 'HR · Time Clock',
+                question: clockStarter.input.question,
+                followUps: [correction.input.question],
               },
             ],
           },
@@ -1870,6 +1884,15 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           randomUUID(),
           token,
         ).expect(503);
+        expect(verifiedCalls).toHaveLength(0);
+        await call(
+          h,
+          'POST',
+          target + '/messages',
+          { content: correction.input.question },
+          randomUUID(),
+          token,
+        ).expect(400);
         expect(verifiedCalls).toHaveLength(0);
         const turnKey = randomUUID();
         const append = () =>
@@ -2073,6 +2096,30 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           },
         });
 
+        await sendLeave(correction.input.question).expect(400);
+        expect(verifiedCalls).toHaveLength(6);
+        expectedInput = clockStarter.input;
+        await sendLeave(clockStarter.input.question).expect(201);
+        expectedInput = correction.input;
+        const correctionKey = randomUUID();
+        const correctionReceipt = await sendLeave(correction.input.question, correctionKey).expect(
+          201,
+        );
+        await sendLeave(correction.input.question, correctionKey).expect(
+          201,
+          correctionReceipt.body,
+        );
+        expect(verifiedCalls).toHaveLength(8);
+        const savedCorrection = await db.aiConversationMessage.findMany({
+          where: { conversationId: (fresh.body as { id: string }).id },
+          orderBy: { sequence: 'desc' },
+          take: 2,
+        });
+        expect(savedCorrection.map(({ role }) => role)).toEqual(['ASSISTANT', 'USER']);
+        expect(JSON.stringify(savedCorrection)).not.toContain(
+          answers.get(correction.input.question),
+        );
+
         expectedInput = input;
         providerDelayMs = 15500;
         const uncertainKey = randomUUID();
@@ -2088,7 +2135,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           randomUUID(),
           token,
         ).expect(429);
-        expect(verifiedCalls).toHaveLength(7);
+        expect(verifiedCalls).toHaveLength(9);
         expect(aborted).toBe(1);
         expect(
           await db.aiDevPilotAttempt.findFirst({ where: { completedAt: null } }),
@@ -2099,7 +2146,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           providerRequestId: null,
           providerResponseId: null,
         });
-        expect(await db.aiDevPilotAttempt.count()).toBe(7);
+        expect(await db.aiDevPilotAttempt.count()).toBe(9);
         await call(h, 'GET', target, undefined, undefined, token).expect(200, afterSlow.body);
 
         await h.dispose();
@@ -2107,7 +2154,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         h = await harness(livePilotDatabase, false, pilotHarness);
         await uncertain().expect(503);
         await call(h, 'GET', target, undefined, undefined, h.token(userId, tenantId)).expect(200);
-        expect(verifiedCalls).toHaveLength(7);
+        expect(verifiedCalls).toHaveLength(9);
       } finally {
         observations.mockRestore();
         await h?.dispose();

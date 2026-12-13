@@ -117,10 +117,10 @@ const schemas: Record<string, SchemaObject> = {
       },
       livePilot: object(
         {
-          questions: { type: 'array', maxItems: 4, items: { type: 'string' } },
+          questions: { type: 'array', maxItems: 6, items: { type: 'string' } },
           topics: {
             type: 'array',
-            maxItems: 4,
+            maxItems: 6,
             items: object({
               id: { type: 'string' },
               label: { type: 'string' },
