@@ -94,7 +94,9 @@ fixtureSuite('own leave PostgreSQL read barrier', () => {
       OWN_LEAVE_PROTOTYPE_TENANT_ID: tenantId,
       OWN_LEAVE_PROTOTYPE_ANNUAL_TYPE_ID: annualType,
     });
-    service = new OwnLeaveAssistanceService(db);
+    service = new OwnLeaveAssistanceService(db, {
+      claim: async () => true,
+    });
   });
 
   afterAll(async () => {
