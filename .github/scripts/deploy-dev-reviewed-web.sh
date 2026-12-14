@@ -2,10 +2,10 @@
 set -euo pipefail
 umask 077
 
-# PR #903's successful DEV web build, already pulled by the ordinary deployment.
+# PR #905's successful DEV web build, already pulled by the ordinary deployment.
 repository=ghcr.io/datrix-tech-solutions/work-phelo/nextjs-web
-revision=35552d29e4f3ea18f43869951ce2c5a9db5dedf4
-target="$repository@sha256:f055f32143a94ca0ab17ad16d73570716a957399dd93dae257edd2a597c68124"
+revision=38acd1bc6bb9c6d33946f135dcf39d9f17ffc9ed
+target="$repository@sha256:febac98a8b24f85a8f0afcf5809ab5ddcebe418c145b180cb47990fa5bf86b24"
 compose_sha=ff7e47f76edcfafdbb484cf90e92791838eed4d6abb50636b8a94646818c3b99
 deploy_path=/var/www/apps/dev.workphelo.datrixtechsolutions.com/work-phelo
 compose_file="$deploy_path/infrastructure/docker-compose.dev.yml"
@@ -98,12 +98,12 @@ render_env "$target" "$staging/candidate"
 changed=true
 switch_web "$staging/candidate"
 await_web "$target $candidate_id" || die 'reviewed image did not become healthy'
-asset="$(docker exec "$(web_container)" sh -c 'grep -rFl "Matches approved guidance:" /app/.next/static/chunks | head -n 1')"
+asset="$(docker exec "$(web_container)" sh -c 'grep -rFl "That follow-up needs its own topic." /app/.next/static/chunks | head -n 1')"
 [[ "$asset" =~ ^/app/\.next/static/chunks/[A-Za-z0-9_.~-]+\.js$ ]] ||
   die 'installed browser assets do not contain the reviewed Chat feedback'
 asset="/_next/${asset#/app/.next/}"
 curl -fsS --max-time 10 "http://127.0.0.1:3000$asset" |
-  grep -F 'Matches approved guidance:' >/dev/null ||
+  grep -F 'That follow-up needs its own topic.' >/dev/null ||
   die 'web server did not serve the reviewed Chat asset'
 [[ "$(other_containers)" == "$before" ]] || die 'unrelated DEV container inventory changed'
 mv -f -- "$staging/candidate" "$env_file"

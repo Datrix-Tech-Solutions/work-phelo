@@ -1070,7 +1070,7 @@ describe('DEV eligibility-only deployment contract', () => {
     const prior = 'ghcr.io/datrix-tech-solutions/work-phelo/nextjs-web:' + 'a'.repeat(40);
     const staged =
       'ghcr.io/datrix-tech-solutions/work-phelo/nextjs-web@sha256:' +
-      'f055f32143a94ca0ab17ad16d73570716a957399dd93dae257edd2a597c68124';
+      'febac98a8b24f85a8f0afcf5809ab5ddcebe418c145b180cb47990fa5bf86b24';
 
     function run(scenario: string, recovery = 'true') {
       const fixture = mkdtempSync(join(tmpdir(), 'dev-web-rollout-'));
@@ -1088,7 +1088,7 @@ describe('DEV eligibility-only deployment contract', () => {
         }
         curl() {
           if [[ "\${*: -1}" == */health ]]; then return 0; fi
-          printf 'Matches approved guidance:\n'
+          printf 'That follow-up needs its own topic.\n'
         }
         docker() {
           case "$1:\${2:-}" in
@@ -1172,7 +1172,7 @@ describe('DEV eligibility-only deployment contract', () => {
       expect(workflow).toContain("steps.reviewed-web-setup.outputs.only != 'true'");
       expect(workflow).toContain('.name == "Deploy to Dev" and .conclusion == "success"');
       expect(workflow).toContain(
-        '! git cat-file -e "$PREVIOUS_PUSH:.github/scripts/deploy-dev-reviewed-web.sh"',
+        'git cat-file -e "$PREVIOUS_PUSH:.github/scripts/deploy-dev-reviewed-web.sh"',
       );
 
       expect(webJob).toContain('StrictHostKeyChecking=yes');
