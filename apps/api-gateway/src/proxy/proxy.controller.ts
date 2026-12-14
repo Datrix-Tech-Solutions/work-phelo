@@ -13,8 +13,17 @@ import { Request, Response } from 'express';
 import * as http from 'http';
 import * as https from 'https';
 import * as jwt from 'jsonwebtoken';
-import { createHash, createHmac } from 'crypto';
-import { isSwaggerEnabled } from '@work-phelo/config';
+import { createHash, createHmac, randomUUID } from 'crypto';
+import {
+  isOwnLeaveBalance,
+  isSwaggerEnabled,
+  OWN_LEAVE_HR_PATH,
+  OWN_LEAVE_OPERATION,
+  OWN_LEAVE_PERMISSION,
+  OWN_LEAVE_PROOF_SECONDS,
+  OWN_LEAVE_PUBLIC_PATH,
+  ownLeavePrototypeEnabled,
+} from '@work-phelo/config';
 import { JwtPayload, RequestUser } from '@work-phelo/types';
 import {
   GatewayServiceName,
@@ -312,8 +321,145 @@ export class ProxyController {
     );
   }
 
+  private async ownLeaveBalance(req: Request, res: Response) {
+    res.setHeader('Cache-Control', 'no-store, private');
+    const unavailable = (statusCode: number) =>
+      res.status(statusCode).json({ status: 'unavailable' });
+    if (!ownLeavePrototypeEnabled(process.env)) return unavailable(404);
+    if (
+      req.method !== 'GET' ||
+      req.originalUrl !== OWN_LEAVE_PUBLIC_PATH ||
+      req.headers['transfer-encoding'] !== undefined ||
+      ![undefined, '0'].includes(req.headers['content-length']) ||
+      (req.headers['sec-fetch-site'] !== undefined &&
+        req.headers['sec-fetch-site'] !== 'same-origin')
+    )
+      return unavailable(400);
+
+    let token: string;
+    let payload: JwtPayload;
+    try {
+      token = selectAiAccessCredential(req);
+      const verified = jwt.verify(token, process.env.JWT_SECRET!, {
+        algorithms: ['HS256'],
+      });
+      if (
+        typeof verified === 'string' ||
+        typeof verified.sub !== 'string' ||
+        typeof verified.tenantId !== 'string' ||
+        verified.scope !== undefined ||
+        !Number.isSafeInteger(verified.exp)
+      )
+        return unavailable(401);
+      payload = verified as JwtPayload;
+    } catch {
+      return unavailable(401);
+    }
+
+    const authUrl = getGatewayServiceUrl('auth');
+    const hrUrl = getGatewayServiceUrl('hr');
+    if (!authUrl || !hrUrl) return unavailable(503);
+    const entitled = (user: RequestUser) =>
+      user.tenantId === process.env.OWN_LEAVE_PROTOTYPE_TENANT_ID &&
+      user.moduleConfig?.hr === true &&
+      user.featureConfig?.hr?.leave === true &&
+      user.permissions?.includes(OWN_LEAVE_PERMISSION) === true;
+    const deadline = Date.now() + 6_000;
+    try {
+      const user = this.currentUser(
+        await this.fetchCurrentState(authUrl, token, 1_500),
+        payload,
+      );
+      if (!entitled(user)) return unavailable(403);
+      const { permissions, ...identity } = user;
+      const serialized = JSON.stringify(permissions);
+      const assertion = jwt.sign(
+        {
+          user: identity,
+          permissionsHash: createHash('sha256')
+            .update(serialized)
+            .digest('hex'),
+          tokenHash: createHash('sha256').update(token).digest('hex'),
+          operation: OWN_LEAVE_OPERATION,
+          method: 'GET',
+          path: OWN_LEAVE_HR_PATH,
+        },
+        process.env.JWT_SECRET!,
+        {
+          algorithm: 'HS256',
+          issuer: 'workphelo-gateway',
+          audience: 'hr',
+          expiresIn: OWN_LEAVE_PROOF_SECONDS,
+          jwtid: randomUUID(),
+        },
+      );
+      const remaining = deadline - Date.now() - 1_500;
+      if (remaining <= 0) return unavailable(503);
+      const upstream = await fetch(new URL(OWN_LEAVE_HR_PATH, hrUrl), {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(remaining),
+        headers: {
+          authorization: `Bearer ${token}`,
+          'cache-control': 'no-store',
+          'x-user-permissions': serialized,
+          'x-gateway-auth-context': assertion,
+        },
+      });
+      if (!upstream.ok || !upstream.body) {
+        await upstream.body?.cancel();
+        return unavailable(
+          upstream.status === 403 ? 403 : upstream.status === 404 ? 404 : 503,
+        );
+      }
+      const reader = upstream.body.getReader();
+      let length = 0;
+      const chunks: Uint8Array[] = [];
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > 512) {
+          await reader.cancel();
+          return unavailable(503);
+        }
+        chunks.push(value);
+      }
+      const balance: unknown = JSON.parse(
+        Buffer.concat(chunks).toString('utf8'),
+      );
+      if (!isOwnLeaveBalance(balance)) return unavailable(503);
+      const recheckBudget = Math.min(deadline - Date.now(), 1_500);
+      if (recheckBudget <= 0) return unavailable(503);
+      const current = this.currentUser(
+        await this.fetchCurrentState(authUrl, token, recheckBudget),
+        payload,
+      );
+      if (!entitled(current)) return unavailable(403);
+      if (Date.now() >= deadline || payload.exp! * 1000 <= Date.now())
+        return unavailable(503);
+      return res.status(200).json(balance);
+    } catch (error) {
+      const statusCode =
+        error instanceof HttpException ? error.getStatus() : 503;
+      return unavailable(
+        statusCode === 401 || statusCode === 403 ? statusCode : 503,
+      );
+    }
+  }
+
   @All('api/v1/*')
   async proxy(@Req() req: Request, @Res() res: Response) {
+    // Reserve the entire assistance namespace, including request aliases, before generic logging/proxying.
+    let decodedPath = req.path;
+    try {
+      decodedPath = decodeURIComponent(decodedPath);
+    } catch {
+      /* A malformed path cannot receive the fixed operation proof. */
+    }
+    if (/^\/api\/+v1\/+hr\/+leave\/+assistance(?:\/|$)/i.test(decodedPath)) {
+      return this.ownLeaveBalance(req, res);
+    }
     // pathParts: ['api', 'v1', 'auth', 'login', ...]
     const pathParts = req.path.split('/').filter(Boolean);
     const { service, consumedPathParts } = this.resolveDownstream(pathParts);
