@@ -157,3 +157,25 @@ Only exact, pinned questions are sent with their matching generic reference fact
 Follow-ups stay in their own topic and require a completed turn there. No personal
 hours, attendance timestamps, absences, employee identity, payroll or prior
 message text is sent. Use HR to see or correct actual records.
+
+## DEV Accounting chat guidance
+
+The Accounting Setup, Journals, and Financial Reports topics add three starters
+and five contextual follow-ups under `workphelo-dev-contextual-guidance-v4`.
+The catalog records exact questions, generic reference facts, source files,
+permissions, and the content and provider envelope digests. The public in-app
+publication and the 23 prior DEV pins keep their exact bytes.
+
+| Workflow | Verified application behavior and limits |
+| --- | --- |
+| Chart of Accounts | **Templates** previews a system chart and links to custom import. **Create Account** requires account create access. Account types are Asset, Liability, Equity, Revenue, and Expense. Classifications and groups organize the chart. Account cash-flow overrides take precedence over the group, classification, and default treatment. Edit access is required. |
+| Entities and transaction rules | **Entities** and **Settings → Transaction Types** are implemented with separate create/edit permissions. Transaction rules and account scopes depend on the selected type. The **Transactions** list consolidates multiple source workflows. Guidance for configuring rules, recording source transactions, or handling source-specific rejections is deferred. |
+| Manual journals and opening balances | **Journal Entries → New Entry** supports **Standard** and **Opening Balance Entry** among other types. The opening-entry form restricts account choices to balance sheet classes. **Submit for Review** creates a balanced draft. Posting requires permission and an open fiscal period. Eligible posted manual journals can be edited or reversed with the appropriate permission. Source-generated transactions follow their own workflows. |
+| Reports | **Financial Reports → Trial Balance** requires an as-at date and supports an include-zero-balances option, **Generate**, and PDF or CSV. **Chart of Accounts → Ledger Activity** shows one account’s posted activity. The backend also implements general ledger, income statement, balance sheet and cash-flow reports under ledger read access. |
+
+Follow-ups require a completed turn in the same topic. The authorized DEV
+provider body receives only the exact catalog question and its reviewed generic
+reference, plus the fixed provider configuration. Balances, journal lines,
+invoices, bank details, tenant IDs, and prior turns stay inside WorkPhelo.
+For actual figures, tax treatment, posting decisions or approval status, use
+the Accounting module with the appropriate access or contact the accountant.

@@ -1,5 +1,6 @@
 /** Reviewed generic product behavior. Never populate this catalog from a tenant or a conversation. */
 export const CONTEXTUAL_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v1';
+export const ACCOUNTING_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v4';
 export const HR_TIME_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v3';
 export const HR_LEAVE_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v2';
 
@@ -14,13 +15,23 @@ export const guidanceTopics = [
   { id: 'hr-request-leave', label: 'HR · Leave', module: 'HR' },
   { id: 'hr-log-own-timesheet', label: 'HR · Time Sheet', module: 'HR' },
   { id: 'hr-clock-in-and-out', label: 'HR · Time Clock', module: 'HR' },
+  { id: 'accounting-set-up-chart', label: 'Accounting · Setup', module: 'Accounting' },
+  { id: 'accounting-save-journal-draft', label: 'Accounting · Journals', module: 'Accounting' },
+  {
+    id: 'accounting-view-trial-balance',
+    label: 'Accounting · Financial Reports',
+    module: 'Accounting',
+  },
 ] as const;
 
 type TopicId = (typeof guidanceTopics)[number]['id'];
 type FollowUp = Readonly<{
   id: string;
   topic: TopicId;
-  catalogVersion?: typeof HR_LEAVE_GUIDANCE_VERSION | typeof HR_TIME_GUIDANCE_VERSION;
+  catalogVersion?:
+    | typeof HR_LEAVE_GUIDANCE_VERSION
+    | typeof HR_TIME_GUIDANCE_VERSION
+    | typeof ACCOUNTING_GUIDANCE_VERSION;
   question: string;
   answer: string;
   sources: readonly string[];
@@ -306,6 +317,97 @@ export const contextualFollowUps: readonly FollowUp[] = [
     contentSha256: '010686659c4305244f6586de9f920e4795d362134f06e49a5c91ecef312a823a',
     envelopeSha256: '2fb9738dce2213c9afe252bd84d808eaead8e8bd10f9e392d4f87fdf5577ca14',
   },
+  {
+    id: 'accounting-account-types',
+    topic: 'accounting-set-up-chart',
+    catalogVersion: ACCOUNTING_GUIDANCE_VERSION,
+    question: 'What account types does WorkPhelo support?',
+    answer:
+      'In Chart of Accounts, the five account types are Asset, Liability, Equity, Revenue, and Expense. Classifications sit under an account type and can contain groups. When creating an account, choose a classification available under its type.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/accounting/panels/AddLeafAccountPanel.tsx',
+      'apps/accounting-service/prisma/schema.prisma',
+      'apps/accounting-service/src/ledger/accounting-master-data.service.ts',
+    ],
+    applicability:
+      'Viewing the chart and creating or editing classifications and groups use separate Accounting permissions. Use your organization’s approved classification choices.',
+    status: 'reviewed',
+    contentSha256: '6b0b07fefd4fd7bbd9e6f39899f166c8fca445b05a0cdb8e1359068cb5fb4b6c',
+    envelopeSha256: '3cabeadd426de23df1465797fe004c73bd108ed4a6eb9a44953bd68ce21faf51',
+  },
+  {
+    id: 'accounting-cash-flow-categories',
+    topic: 'accounting-set-up-chart',
+    catalogVersion: ACCOUNTING_GUIDANCE_VERSION,
+    question: 'How do I assign cash-flow categories?',
+    answer:
+      'Open an account in Chart of Accounts and choose “Edit” if available. Set “Cash Flow Category (optional)” and save. An account setting overrides the group or classification default. If none applies, WorkPhelo uses a default based on the account type.',
+    sources: [
+      'apps/web/work-phelo-web/src/app/[tenantSlug]/accounting/chartsofaccounts/page.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/accounting/panels/EditLeafAccountPanel.tsx',
+      'apps/accounting-service/src/ledger/reports.service.ts',
+      'apps/accounting-service/src/ledger/accounts.controller.ts',
+    ],
+    applicability:
+      'Requires account edit access. The organization’s accountant should determine the category.',
+    status: 'reviewed',
+    contentSha256: 'c6543a58bad071cf6cd74d2aa896a1bbc5a82b191d5eed09e468ab4a096a30a7',
+    envelopeSha256: '91dfc32423eae176e7313c2a72e92e06074fab00dea09e0613ae050ca6b20551',
+  },
+  {
+    id: 'accounting-opening-balances',
+    topic: 'accounting-save-journal-draft',
+    catalogVersion: ACCOUNTING_GUIDANCE_VERSION,
+    question: 'How do I set opening balances?',
+    answer:
+      'In Journal Entries, select “New Entry” and choose “Opening Balance Entry”. The form limits line selection to balance sheet accounts. Enter a balanced journal and submit it for review. An authorized user posts the draft in an open fiscal period.',
+    sources: [
+      'apps/web/work-phelo-web/src/app/[tenantSlug]/accounting/journalentry/new/page.tsx',
+      'apps/accounting-service/prisma/schema.prisma',
+      'apps/accounting-service/src/ledger/journals.controller.ts',
+    ],
+    applicability:
+      'Use only figures supplied and reviewed by the accountant. Journal creation and posting have separate permissions.',
+    status: 'reviewed',
+    contentSha256: '5ef4f6538de45ed1ff4047aece79aff6b246dc2043305d31c8cbb5f14bfa1314',
+    envelopeSha256: '3dc795b1a9b8a19d7ef71cdaffa368a9203e034599caeb21600e07a92d91c8d1',
+  },
+  {
+    id: 'accounting-posted-manual-journal',
+    topic: 'accounting-save-journal-draft',
+    catalogVersion: ACCOUNTING_GUIDANCE_VERSION,
+    question: 'Can I edit or reverse a posted manual journal?',
+    answer:
+      'Open the journal in Journal Entries. Authorized users can use “Edit” for eligible posted manual journals in an open period. “Reverse” creates a linked reversal with a reason and a date in an open period, on or after the original date. For entries created by another record, use that source record’s workflow.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/accounting/panels/JournalDetailPanel.tsx',
+      'apps/accounting-service/src/ledger/journals.service.ts',
+      'apps/accounting-service/src/ledger/journals.controller.ts',
+    ],
+    applicability:
+      'Editing a posted journal requires posting permission. Reversal requires journal reversal permission. A reversal journal cannot itself be reversed. Ask Accounting if an action is unavailable.',
+    status: 'reviewed',
+    contentSha256: '383fc0c23bdef6c6c0afd5b421f5d3d3672344256bb99e9e09da46e4018e28b7',
+    envelopeSha256: '8a821f4686a79b8770b106346d66f7634f976baa5f0d172f97ee22ca540b7f2b',
+  },
+  {
+    id: 'accounting-view-ledger-activity',
+    topic: 'accounting-view-trial-balance',
+    catalogVersion: ACCOUNTING_GUIDANCE_VERSION,
+    question: 'Where can I view an account’s ledger activity?',
+    answer:
+      'In Accounting → Chart of Accounts, open the account and choose “Ledger Activity”. Use that view to inspect the account’s posted activity. If it is unavailable, ask your administrator to check your ledger access.',
+    sources: [
+      'apps/web/work-phelo-web/src/app/[tenantSlug]/accounting/chartsofaccounts/page.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/accounting/GLAccountDetail.tsx',
+      'apps/accounting-service/src/ledger/accounts.controller.ts',
+    ],
+    applicability:
+      'Requires ledger view permission. Chat cannot load journal lines or disclose financial amounts.',
+    status: 'reviewed',
+    contentSha256: '27f1085ac86d037a97b57c0de37d632e5eb670704121ae467abf22cecd9e2047',
+    envelopeSha256: 'b0adc69aecbf4d1a6ca4ffc619ab4c61e573b8ee63ee6b1355d9099cd0e0789f',
+  },
 ];
 
 export const contextualStarters: readonly Omit<FollowUp, 'topic'>[] = [
@@ -341,5 +443,56 @@ export const contextualStarters: readonly Omit<FollowUp, 'topic'>[] = [
     status: 'reviewed',
     contentSha256: '4e54caf671f660c88855297d5a7118ae77925a9a8d20b50d0a45f062a1096507',
     envelopeSha256: '2f8ea7ec5d0a39ac4f5b677f91f43142e490a1c8ca34bc3fd373a9a1aeb546ee',
+  },
+  {
+    id: 'accounting-set-up-chart',
+    catalogVersion: ACCOUNTING_GUIDANCE_VERSION,
+    question: 'How do I set up my Chart of Accounts?',
+    answer:
+      'In Accounting, open “Chart of Accounts”. Use “Templates” to preview a ready-made chart or open the custom import flow. You can also use “Create Account” to add accounts individually if you have the required access.',
+    sources: [
+      'apps/web/work-phelo-web/src/app/[tenantSlug]/accounting/chartsofaccounts/page.tsx',
+      'apps/web/work-phelo-web/src/components/molecules/accounting/ChartOfAccountsToolbar.tsx',
+      'apps/accounting-service/src/ledger/accounts.controller.ts',
+    ],
+    applicability:
+      'Account creation needs accounts create access. Imports require the account, classification, and group permissions enforced by the bulk import endpoint. Ask your accounting administrator to review the setup.',
+    status: 'reviewed',
+    contentSha256: '10540e5a0a65d452afef17c893766825664ef448841723841b0d247ab7035d4a',
+    envelopeSha256: '6db731dd6f40e09c591c60cd33e2bdd138846cdada5c3f3927983f39c9bf5042',
+  },
+  {
+    id: 'accounting-save-journal-draft',
+    catalogVersion: ACCOUNTING_GUIDANCE_VERSION,
+    question: 'How do I create a standard journal entry for review?',
+    answer:
+      'In Accounting → Journal Entries, select “New Entry” and choose “Standard”. Enter the details and at least two lines with equal debit and credit totals, then select “Submit for Review”. This creates a draft. Posting is a separate action for an authorized user in an open fiscal period.',
+    sources: [
+      'apps/web/work-phelo-web/src/app/[tenantSlug]/accounting/journalentry/new/page.tsx',
+      'apps/accounting-service/src/ledger/journals.controller.ts',
+      'apps/accounting-service/src/ledger/journals.service.ts',
+    ],
+    applicability:
+      'Requires journal create access. Posting requires journal posting permission and an open fiscal period.',
+    status: 'reviewed',
+    contentSha256: '995646c6d671c45fc9dcf970c806d7e15b9f1f2f6bb09bf9a29d28f7e32e0cc4',
+    envelopeSha256: '3cb5c32ed76f5d739c8981adf646d0c3922fe279673a1f5e7b722b0560052770',
+  },
+  {
+    id: 'accounting-view-trial-balance',
+    catalogVersion: ACCOUNTING_GUIDANCE_VERSION,
+    question: 'How do I generate a trial balance?',
+    answer:
+      'In Accounting → Financial Reports, open “Trial Balance”. Pick an as-at date, choose whether to include zero balances, and select “Generate”. You can download the generated report as PDF or CSV.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/accounting/TrialBalanceView.tsx',
+      'apps/accounting-service/src/ledger/reports.controller.ts',
+      'apps/accounting-service/src/ledger/reports.service.ts',
+    ],
+    applicability:
+      'Requires ledger view permission. Read the figures in WorkPhelo. Chat cannot access or verify balances.',
+    status: 'reviewed',
+    contentSha256: 'fbdd4826c5e930620079f9bd3ad86e8f497a023c6bde5a6f7c4e626c500cb01d',
+    envelopeSha256: '15b227bc4ff3bd5c67d6cdfbb44dce13b0c2450f4d81c9872774565890c31ace',
   },
 ];

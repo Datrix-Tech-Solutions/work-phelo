@@ -1694,7 +1694,21 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       const leaveBalance = compiled.find(
         ({ binding }) => binding.entryId === 'hr-check-own-leave-balance',
       )!;
-      const policyEntries = [...entries, followUp, leaveBalance, clockStarter, correction];
+      const accountingStarter = compiled.find(
+        ({ binding }) => binding.entryId === 'accounting-view-trial-balance',
+      )!;
+      const accountingLedger = compiled.find(
+        ({ binding }) => binding.entryId === 'accounting-view-ledger-activity',
+      )!;
+      const policyEntries = [
+        ...entries,
+        followUp,
+        leaveBalance,
+        clockStarter,
+        correction,
+        accountingStarter,
+        accountingLedger,
+      ];
       const tenantId = randomUUID();
       const userId = randomUUID();
       const otherUserId = randomUUID();
@@ -1709,6 +1723,8 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         [leaveBalance.input.question, 'Your HR Profile has a Leave Balances section.'],
         [clockStarter.input.question, 'Choose Clock In or Clock Out in My Time.'],
         [correction.input.question, 'Use Report Missed Entry to request a correction.'],
+        [accountingStarter.input.question, 'Open Trial Balance in Financial Reports.'],
+        [accountingLedger.input.question, 'Open Ledger Activity for the account.'],
       ]);
       const verifiedCalls: string[] = [];
       const observations = jest
@@ -1759,7 +1775,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           policy: {
             revision: 2,
             mode: 'persistent' as const,
-            budgetMicros: 19584,
+            budgetMicros: 23936,
             principals: [
               { tenantId, userId },
               { tenantId, userId: otherUserId },
@@ -1786,7 +1802,9 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           eligible: true,
           inferenceAvailable: true,
           livePilot: {
-            questions: [...entries, clockStarter].map(({ input }) => input.question),
+            questions: [...entries, clockStarter, accountingStarter].map(
+              ({ input }) => input.question,
+            ),
             topics: [
               {
                 id: 'getting-started',
@@ -1817,6 +1835,12 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
                 label: 'HR · Time Clock',
                 question: clockStarter.input.question,
                 followUps: [correction.input.question],
+              },
+              {
+                id: 'accounting-view-trial-balance',
+                label: 'Accounting · Financial Reports',
+                question: accountingStarter.input.question,
+                followUps: [accountingLedger.input.question],
               },
             ],
           },
@@ -2120,6 +2144,33 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           answers.get(correction.input.question),
         );
 
+        await sendLeave(accountingLedger.input.question).expect(400);
+        const sensitive = await sendLeave('What is our cash balance?');
+        expect([400, 503]).toContain(sensitive.status);
+        expect(verifiedCalls).toHaveLength(8);
+        expectedInput = accountingStarter.input;
+        await sendLeave(accountingStarter.input.question).expect(201);
+        expectedInput = accountingLedger.input;
+        const accountingKey = randomUUID();
+        const accountingReceipt = await sendLeave(
+          accountingLedger.input.question,
+          accountingKey,
+        ).expect(201);
+        await sendLeave(accountingLedger.input.question, accountingKey).expect(
+          201,
+          accountingReceipt.body,
+        );
+        expect(verifiedCalls).toHaveLength(10);
+        const storedLedgerTurn = await db.aiConversationMessage.findMany({
+          where: { conversationId: (fresh.body as { id: string }).id },
+          orderBy: { sequence: 'desc' },
+          take: 2,
+        });
+        expect(storedLedgerTurn.map(({ role }) => role)).toEqual(['ASSISTANT', 'USER']);
+        expect(JSON.stringify(storedLedgerTurn)).not.toContain(
+          answers.get(accountingLedger.input.question),
+        );
+
         expectedInput = input;
         providerDelayMs = 15500;
         const uncertainKey = randomUUID();
@@ -2135,7 +2186,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           randomUUID(),
           token,
         ).expect(429);
-        expect(verifiedCalls).toHaveLength(9);
+        expect(verifiedCalls).toHaveLength(11);
         expect(aborted).toBe(1);
         expect(
           await db.aiDevPilotAttempt.findFirst({ where: { completedAt: null } }),
@@ -2146,7 +2197,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           providerRequestId: null,
           providerResponseId: null,
         });
-        expect(await db.aiDevPilotAttempt.count()).toBe(9);
+        expect(await db.aiDevPilotAttempt.count()).toBe(11);
         await call(h, 'GET', target, undefined, undefined, token).expect(200, afterSlow.body);
 
         await h.dispose();
@@ -2154,7 +2205,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         h = await harness(livePilotDatabase, false, pilotHarness);
         await uncertain().expect(503);
         await call(h, 'GET', target, undefined, undefined, h.token(userId, tenantId)).expect(200);
-        expect(verifiedCalls).toHaveLength(9);
+        expect(verifiedCalls).toHaveLength(11);
       } finally {
         observations.mockRestore();
         await h?.dispose();

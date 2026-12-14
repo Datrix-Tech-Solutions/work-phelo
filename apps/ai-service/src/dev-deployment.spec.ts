@@ -1012,6 +1012,15 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(check({ PIN: 'private-value' })).toBe('');
   });
 
+  it('creates a passive egress run for catalog-only commits on dev', () => {
+    const workflow = readFileSync(join(root, '.github/workflows/dev-ai-egress.yml'), 'utf8');
+    expect(workflow).toContain('      - apps/ai-service/src/inference/dev-contextual-guidance.ts');
+    expect(workflow).toContain("github.event_name == 'push' && github.run_attempt == 1");
+    expect(workflow).toContain(
+      "github.event_name == 'workflow_dispatch' || github.run_attempt > 1",
+    );
+  });
+
   it('preflights all compiled DEV content pins and refuses an altered digest', () => {
     const binding = script.split('check = "approved envelope binding";')[1].split('} else if')[0];
     const program = `
@@ -1025,7 +1034,15 @@ describe('DEV eligibility-only deployment contract', () => {
       entryId: binding.entryId,
       envelopeSha256,
     }));
-    expect(entries).toHaveLength(23);
+    expect(entries).toHaveLength(31);
+    const policy = {
+      mode: 'persistent',
+      revision: 8,
+      budgetMicros: 100000,
+      principals: [{ tenantId: 'a'.repeat(36), userId: 'b'.repeat(36) }],
+      entries,
+    };
+    expect(Buffer.byteLength(JSON.stringify(policy))).toBeLessThanOrEqual(4096);
     expect(
       spawnSync(process.execPath, ['-e', program, JSON.stringify({ approved, entries })]).status,
     ).toBe(0);
