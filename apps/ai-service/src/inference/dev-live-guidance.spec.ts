@@ -8,6 +8,7 @@ import {
 } from './dev-live-guidance';
 import * as publication from '../guidance/guidance-lookup';
 import {
+  ACCOUNTING_GUIDANCE_VERSION,
   contextualFollowUps,
   contextualStarters,
   CONTEXTUAL_GUIDANCE_VERSION,
@@ -106,6 +107,10 @@ describe('DEV live guidance allowlist', () => {
       'How many hours did I work this week?',
       'What time did I clock in yesterday?',
       'Who was absent today?',
+      'What is our cash balance?',
+      'How much revenue have we generated?',
+      'Which customers owe us money?',
+      'Post this journal entry for me.',
       'What can this demo do?',
       'Tell me about my tenant',
       'Reset my password with a secret value',
@@ -216,6 +221,80 @@ describe('DEV live guidance allowlist', () => {
       });
     }
   });
+
+  it.each([
+    [
+      'accounting-account-types',
+      870,
+      '3cabeadd426de23df1465797fe004c73bd108ed4a6eb9a44953bd68ce21faf51',
+    ],
+    [
+      'accounting-cash-flow-categories',
+      884,
+      '91dfc32423eae176e7313c2a72e92e06074fab00dea09e0613ae050ca6b20551',
+    ],
+    [
+      'accounting-opening-balances',
+      872,
+      '3dc795b1a9b8a19d7ef71cdaffa368a9203e034599caeb21600e07a92d91c8d1',
+    ],
+    [
+      'accounting-posted-manual-journal',
+      954,
+      '8a821f4686a79b8770b106346d66f7634f976baa5f0d172f97ee22ca540b7f2b',
+    ],
+    [
+      'accounting-view-ledger-activity',
+      857,
+      'b0adc69aecbf4d1a6ca4ffc619ab4c61e573b8ee63ee6b1355d9099cd0e0789f',
+    ],
+    [
+      'accounting-set-up-chart',
+      853,
+      '6db731dd6f40e09c591c60cd33e2bdd138846cdada5c3f3927983f39c9bf5042',
+    ],
+    [
+      'accounting-save-journal-draft',
+      940,
+      '3cb5c32ed76f5d739c8981adf646d0c3922fe279673a1f5e7b722b0560052770',
+    ],
+    [
+      'accounting-view-trial-balance',
+      827,
+      '15b227bc4ff3bd5c67d6cdfbb44dce13b0c2450f4d81c9872774565890c31ace',
+    ],
+  ] as const)(
+    'pins Accounting guidance %s and refuses unaudited transitions',
+    (id, bytes, digest) => {
+      const entry = [...contextualStarters, ...contextualFollowUps].find(
+        (candidate) => candidate.id === id,
+      )!;
+      const resolved = resolveDevLiveGuidance(entry.question)!;
+      expect(resolved.binding).toMatchObject({
+        entryId: id,
+        catalogVersion: ACCOUNTING_GUIDANCE_VERSION,
+      });
+      expect(resolved.input).toEqual({ question: entry.question, answer: entry.answer });
+      const body = serializeOpenAiResponsesBody(resolved.input, 128, true);
+      expect(Buffer.byteLength(body)).toBe(bytes);
+      expect(createHash('sha256').update(body).digest('hex')).toBe(digest);
+      const envelope = JSON.parse(body) as { input: string };
+      expect(JSON.parse(envelope.input)).toEqual({
+        question: entry.question,
+        reference: entry.answer,
+      });
+      expect(resolveDevLiveGuidance(entry.question + ' ')).toBeUndefined();
+      const topic = followUpTopic(id);
+      if (topic) {
+        const root = contextualStarters.find((starter) => starter.id === topic)!;
+        expect(allowsDevGuidanceTransition(id, root.question)).toBe(true);
+        expect(allowsDevGuidanceTransition(id, question)).toBe(false);
+        expect(allowsDevGuidanceTransition(id)).toBe(false);
+      } else {
+        expect(allowsDevGuidanceTransition(id)).toBe(true);
+      }
+    },
+  );
 
   it('requires configured allowlist membership and the exact digest', () => {
     const policy = {

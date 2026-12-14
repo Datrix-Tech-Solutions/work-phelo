@@ -1025,7 +1025,15 @@ describe('DEV eligibility-only deployment contract', () => {
       entryId: binding.entryId,
       envelopeSha256,
     }));
-    expect(entries).toHaveLength(23);
+    expect(entries).toHaveLength(31);
+    const policy = {
+      mode: 'persistent',
+      revision: 8,
+      budgetMicros: 100000,
+      principals: [{ tenantId: 'a'.repeat(36), userId: 'b'.repeat(36) }],
+      entries,
+    };
+    expect(Buffer.byteLength(JSON.stringify(policy))).toBeLessThanOrEqual(4096);
     expect(
       spawnSync(process.execPath, ['-e', program, JSON.stringify({ approved, entries })]).status,
     ).toBe(0);
