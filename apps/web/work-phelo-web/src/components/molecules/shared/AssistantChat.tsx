@@ -167,8 +167,9 @@ function Composer({
       sublabel: pilot?.topics?.find((topic) => topic.question === question)?.label,
     })),
   ];
-  const unsupported =
-    !!pilot && !!draft.trim() && !suggestions.some(({ value }) => value === draft);
+  const alias = pilot?.aliases?.find(({ text }) => text === draft);
+  const recognized = suggestions.some(({ value }) => value === (alias?.question ?? draft));
+  const unsupported = !!pilot && !!draft.trim() && !recognized;
   const submit = () => {
     if (!unsupported && canSend) onSend();
   };
@@ -186,10 +187,12 @@ function Composer({
         {pilot && (
           <p className="px-1 pt-1 text-xs text-gray-600">
             {unsupported
-              ? 'Choose a suggested product question or switch topics. Chat cannot look up tenant records.'
-              : activeTopic
-                ? activeTopic.label + ' guidance · Switch topics with a starter question.'
-                : 'Choose a product guidance question. Chat cannot look up tenant records.'}
+              ? 'This wording or follow-up is unavailable here. Choose a suggestion. Chat cannot look up private records or take actions.'
+              : alias
+                ? 'Matches approved guidance: ' + alias.question
+                : activeTopic
+                  ? activeTopic.label + ' guidance · Switch topics with a starter question.'
+                  : 'Choose a product guidance question. Chat cannot look up tenant records.'}
           </p>
         )}
       </div>
@@ -214,7 +217,9 @@ function Composer({
               submit();
             }}
             aria-label="Message"
-            placeholder={pilot ? 'Choose a suggested question' : 'Type a message'}
+            placeholder={
+              pilot ? 'Type a supported question or choose a suggestion' : 'Type a message'
+            }
             className="block w-full resize-none bg-transparent px-1 text-sm text-gray-900 focus:outline-none"
           />
           <div className="flex justify-end">

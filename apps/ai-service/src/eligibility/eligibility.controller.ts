@@ -5,7 +5,11 @@ import { TrustedContextService } from '../auth/trusted-context.service';
 import { DevLivePilotPolicy, isDevPilotPrincipal } from '../config/runtime-env';
 import { guidanceTopics } from '../inference/dev-contextual-guidance';
 import { matchesDevPilotEnvelope } from '../inference/dev-live-pilot.service';
-import { followUpTopic, listDevLiveGuidance } from '../inference/dev-live-guidance';
+import {
+  followUpTopic,
+  listDevLiveGuidance,
+  listDevLiveQuestionAliases,
+} from '../inference/dev-live-guidance';
 import { DevTenantAccessService } from '../persistence/dev-tenant-access.service';
 import { DEMO_DISCLAIMER, DEMO_GUIDANCE } from '../inference/demo-guidance';
 
@@ -28,7 +32,8 @@ export class EligibilityController {
       if (status !== undefined && status !== 'available')
         return { eligible: true, inferenceAvailable: false, livePilotStatus: status };
       if (isDevPilotPrincipal(policy, tenantId, id)) {
-        const approved = listDevLiveGuidance().filter(({ input }) =>
+        const catalog = listDevLiveGuidance();
+        const approved = catalog.filter(({ input }) =>
           matchesDevPilotEnvelope(policy, input.question),
         );
         const questions = approved
@@ -48,6 +53,9 @@ export class EligibilityController {
             },
           ];
         });
+        const aliases = listDevLiveQuestionAliases(catalog)
+          .filter(({ guidance }) => approved.includes(guidance))
+          .map(({ text, guidance }) => ({ text, question: guidance.input.question }));
         if (questions.length)
           return {
             eligible: true,
@@ -55,6 +63,7 @@ export class EligibilityController {
             ...(policy.tenantBeta ? { livePilotStatus: 'available' } : {}),
             livePilot: {
               questions,
+              ...(aliases.length ? { aliases } : {}),
               ...(topics.some(({ followUps }) => followUps.length) ? { topics } : {}),
             },
           };

@@ -6,7 +6,7 @@ import { demoGuidance, matchGuidanceCandidate } from '../inference/demo-guidance
 import {
   allowsDevGuidanceTransition,
   followUpTopic,
-  resolveDevLiveGuidance,
+  resolveDevLiveSubmittedGuidance,
 } from '../inference/dev-live-guidance';
 import type { DevLivePilotPolicy } from '../config/runtime-env';
 import { budgetAllows, lockDevBudget, readDevBudget, readDevEnrollment } from './dev-tenant-beta';
@@ -189,7 +189,7 @@ export class ConversationOperationsService {
         return result;
       }
       const candidate = live
-        ? resolveDevLiveGuidance(content)?.input
+        ? resolveDevLiveSubmittedGuidance(content)?.input
         : matchGuidanceCandidate(content);
       if (!candidate) throw new ConversationOperationError(400);
       const fingerprint = this.fingerprints.create(input);
@@ -315,7 +315,7 @@ export class ConversationOperationsService {
     conversation: LockedConversation,
     question: string,
   ): Promise<boolean> {
-    const entry = resolveDevLiveGuidance(question);
+    const entry = resolveDevLiveSubmittedGuidance(question);
     if (!entry || !followUpTopic(entry.binding.entryId)) return true;
     const next = conversation.nextMessageSequence;
     if (next < 3) return false;
@@ -364,15 +364,16 @@ export class ConversationOperationsService {
       }, deadline)
     )
       return;
-    if (!resolveDevLiveGuidance(content) && !matchGuidanceCandidate(content))
-      throw new ConversationOperationError(400);
+    const guidance = resolveDevLiveSubmittedGuidance(content);
+    if (!guidance)
+      throw new ConversationOperationError(matchGuidanceCandidate(content) ? 503 : 400);
     const tenantBeta = this.config?.get<DevLivePilotPolicy>('AI_DEV_LIVE_PILOT_POLICY')?.tenantBeta;
     let budgetDenied = false;
     const result = await this.livePilot.generate({
       grant,
       ...owner,
       operationId,
-      question: content,
+      question: guidance.input.question,
       deadlineAtMs: deadline,
       recheck: () => {
         requireOwnership(context);

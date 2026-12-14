@@ -123,13 +123,13 @@ digest and a fixed Responses envelope digest in the live guidance catalog.
 Existing published guidance and the earlier DEV chat pins keep their versions
 and exact bytes. The hosted policy must explicitly select each pin.
 
-| Workflow | Verified application behavior |
-| --- | --- |
-| Employee records | In HR → Employees, “Add Employee” requires employee creation access. “Give this employee system access” is optional and requires user invitation access. An HR record can exist without a sign-in account. Existing-account changes use the employee access lifecycle with its own permissions. The existing Employee records and system access topic covers these boundaries. |
-| Request leave | The HR dashboard exposes “Request Leave” and the form uses “Submit Request”. The signed-in user needs a linked employee profile, request-leave access and a leave type available to them. Use “My Leave” to check status. The form has document validation, but guidance refers users to HR for required files because file selection alone does not establish a saved attachment. |
-| Check balances | HR → Profile → Leave Balances uses the signed-in employee’s own data and requires own-leave read access. Entitlement depends on the employer’s configuration and employee eligibility. The assistant explains where to look. |
-| Review requests | HR → Leave Requests opens a pending request. Company administrators or users with approval access can choose “Approve” or “Reject” and confirm. Approval requires a recorded supporting document where the leave type requires it. Manager notification alone supplies no approval permission. |
-| Cancel leave | From HR home → My Leave, use “Cancel” then “Cancel Request” for your own pending request. The backend checks ownership, pending status and request permission. Ask HR about changes to approved leave. |
+| Workflow         | Verified application behavior                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Employee records | In HR → Employees, “Add Employee” requires employee creation access. “Give this employee system access” is optional and requires user invitation access. An HR record can exist without a sign-in account. Existing-account changes use the employee access lifecycle with its own permissions. The existing Employee records and system access topic covers these boundaries.     |
+| Request leave    | The HR dashboard exposes “Request Leave” and the form uses “Submit Request”. The signed-in user needs a linked employee profile, request-leave access and a leave type available to them. Use “My Leave” to check status. The form has document validation, but guidance refers users to HR for required files because file selection alone does not establish a saved attachment. |
+| Check balances   | HR → Profile → Leave Balances uses the signed-in employee’s own data and requires own-leave read access. Entitlement depends on the employer’s configuration and employee eligibility. The assistant explains where to look.                                                                                                                                                       |
+| Review requests  | HR → Leave Requests opens a pending request. Company administrators or users with approval access can choose “Approve” or “Reject” and confirm. Approval requires a recorded supporting document where the leave type requires it. Manager notification alone supplies no approval permission.                                                                                     |
+| Cancel leave     | From HR home → My Leave, use “Cancel” then “Cancel Request” for your own pending request. The backend checks ownership, pending status and request permission. Ask HR about changes to approved leave.                                                                                                                                                                             |
 
 The three follow-ups require a completed turn in the Leave topic. The starter
 can switch from any approved topic. Chat checks exact server-owned questions
@@ -146,12 +146,12 @@ The two starters and six contextual follow-ups use
 exact question, reference facts, source, permission boundary and envelope digest.
 The public in-app publication and the 15 prior DEV pins retain their exact bytes.
 
-| Workflow | Verified application behavior |
-| --- | --- |
-| Manual time logging | HR → Time Sheet → Dashboard → **Add Time** saves time for a project and activity available to the linked employee. **Timesheets** opens by default in the employee's own view. Other employees' entries require broader access. |
-| Submission and editing | **Submit Timesheet** sends saved time for review using the workspace's approval frequency. Pending and approved entries are protected from edits. Rejection releases those entries for editing and resubmission, subject to day locks. Authorized reviewers act in **Approvals**. |
-| Attendance | HR → **Time Clock** opens the Time Management screen. The employee **My Time** tab has **Clock In**, **Clock Out**, and **Attendance History**. The separate **Records** view requires attendance read access and remains server-scoped. |
-| Missed clock-out and correction | Employees can use **Report Missed Entry**. An authorized reviewer decides in **Corrections** and an approval updates the attendance record. The repository has a stale-session closing method without a verified scheduler, so guidance makes no automatic clock-out promise. |
+| Workflow                        | Verified application behavior                                                                                                                                                                                                                                                     |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manual time logging             | HR → Time Sheet → Dashboard → **Add Time** saves time for a project and activity available to the linked employee. **Timesheets** opens by default in the employee's own view. Other employees' entries require broader access.                                                   |
+| Submission and editing          | **Submit Timesheet** sends saved time for review using the workspace's approval frequency. Pending and approved entries are protected from edits. Rejection releases those entries for editing and resubmission, subject to day locks. Authorized reviewers act in **Approvals**. |
+| Attendance                      | HR → **Time Clock** opens the Time Management screen. The employee **My Time** tab has **Clock In**, **Clock Out**, and **Attendance History**. The separate **Records** view requires attendance read access and remains server-scoped.                                          |
+| Missed clock-out and correction | Employees can use **Report Missed Entry**. An authorized reviewer decides in **Corrections** and an approval updates the attendance record. The repository has a stale-session closing method without a verified scheduler, so guidance makes no automatic clock-out promise.     |
 
 Only exact, pinned questions are sent with their matching generic reference facts.
 Follow-ups stay in their own topic and require a completed turn there. No personal
@@ -166,12 +166,12 @@ The catalog records exact questions, generic reference facts, source files,
 permissions, and the content and provider envelope digests. The public in-app
 publication and the 23 prior DEV pins keep their exact bytes.
 
-| Workflow | Verified application behavior and limits |
-| --- | --- |
-| Chart of Accounts | **Templates** previews a system chart and links to custom import. **Create Account** requires account create access. Account types are Asset, Liability, Equity, Revenue, and Expense. Classifications and groups organize the chart. Account cash-flow overrides take precedence over the group, classification, and default treatment. Edit access is required. |
-| Entities and transaction rules | **Entities** and **Settings → Transaction Types** are implemented with separate create/edit permissions. Transaction rules and account scopes depend on the selected type. The **Transactions** list consolidates multiple source workflows. Guidance for configuring rules, recording source transactions, or handling source-specific rejections is deferred. |
+| Workflow                             | Verified application behavior and limits                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Chart of Accounts                    | **Templates** previews a system chart and links to custom import. **Create Account** requires account create access. Account types are Asset, Liability, Equity, Revenue, and Expense. Classifications and groups organize the chart. Account cash-flow overrides take precedence over the group, classification, and default treatment. Edit access is required.                                                                             |
+| Entities and transaction rules       | **Entities** and **Settings → Transaction Types** are implemented with separate create/edit permissions. Transaction rules and account scopes depend on the selected type. The **Transactions** list consolidates multiple source workflows. Guidance for configuring rules, recording source transactions, or handling source-specific rejections is deferred.                                                                               |
 | Manual journals and opening balances | **Journal Entries → New Entry** supports **Standard** and **Opening Balance Entry** among other types. The opening-entry form restricts account choices to balance sheet classes. **Submit for Review** creates a balanced draft. Posting requires permission and an open fiscal period. Eligible posted manual journals can be edited or reversed with the appropriate permission. Source-generated transactions follow their own workflows. |
-| Reports | **Financial Reports → Trial Balance** requires an as-at date and supports an include-zero-balances option, **Generate**, and PDF or CSV. **Chart of Accounts → Ledger Activity** shows one account’s posted activity. The backend also implements general ledger, income statement, balance sheet and cash-flow reports under ledger read access. |
+| Reports                              | **Financial Reports → Trial Balance** requires an as-at date and supports an include-zero-balances option, **Generate**, and PDF or CSV. **Chart of Accounts → Ledger Activity** shows one account’s posted activity. The backend also implements general ledger, income statement, balance sheet and cash-flow reports under ledger read access.                                                                                             |
 
 Follow-ups require a completed turn in the same topic. The authorized DEV
 provider body receives only the exact catalog question and its reviewed generic
@@ -189,13 +189,13 @@ at 37 entries and 5 KiB. Time-bound policies retain the 4 KiB and four-entry
 limits. The global spending cap and principal limits retain their existing
 rules.
 
-| Workflow | Verified behavior and scope |
-| --- | --- |
-| Customer invoices | The Receivables dashboard panel opens **Invoices** and **New Invoice**. **Save as Draft** and **Submit for Approval** both create a draft. A user with posting access can post it or reject it with a reason. A rejected draft is never posted. The reviewed how-to covers manual invoices. |
-| Supplier bills | The Payables dashboard panel opens **Bills** and **New Bill**. The shared form creates a draft. Users with Payables posting access post the draft. The bill has no separate approved or rejected state. A payment request has its own lifecycle. |
+| Workflow           | Verified behavior and scope                                                                                                                                                                                                                                                                                                                    |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Customer invoices  | The Receivables dashboard panel opens **Invoices** and **New Invoice**. **Save as Draft** and **Submit for Approval** both create a draft. A user with posting access can post it or reject it with a reason. A rejected draft is never posted. The reviewed how-to covers manual invoices.                                                    |
+| Supplier bills     | The Payables dashboard panel opens **Bills** and **New Bill**. The shared form creates a draft. Users with Payables posting access post the draft. The bill has no separate approved or rejected state. A payment request has its own lifecycle.                                                                                               |
 | Direct settlements | **Transactions** offers **Receive Payment** for an eligible posted invoice and **Make Payment** for an eligible posted bill. The form creates, posts and allocates the settlement in separate steps. Check the WorkPhelo record if the workflow stops partway. The backend checks permission, counterparty, currency, and outstanding amounts. |
-| Other corrections | Credit notes, allocation reversal, settlement reversal, and void or restore flows exist. Their controls depend on document status, source, permission, and fiscal period. Credit-note application, source workflows, and correction advice are deferred from this release. |
-| Aging | **Financial Reports → Aged Receivable** and **Aged Payable** show outstanding posted items by party and currency as at the selected date. Aging uses due dates. Statements and balances exist in Accounting and require the appropriate read permission. |
+| Other corrections  | Credit notes, allocation reversal, settlement reversal, and void or restore flows exist. Their controls depend on document status, source, permission, and fiscal period. Credit-note application, source workflows, and correction advice are deferred from this release.                                                                     |
+| Aging              | **Financial Reports → Aged Receivable** and **Aged Payable** show outstanding posted items by party and currency as at the selected date. Aging uses due dates. Statements and balances exist in Accounting and require the appropriate read permission.                                                                                       |
 
 Each new entry references implementation and declares UI evidence markers and
 backend permission names. Tests check those markers, source files, unique IDs
@@ -207,3 +207,35 @@ which reviewed guidance can reach the provider.
 
 The provider receives only the exact reviewed question and its fixed generic
 facts. Guidance has no paths to read financial records or invoke ERP actions.
+
+### Reviewed DEV question aliases
+
+The contextual DEV pilot accepts the exact alternate phrasings below. The server
+matches the whole string, including case, punctuation, and spacing. It applies
+the same signed request, principal, policy pin, and completed-topic checks as for
+the corresponding canonical question. Attendance history requires an active
+Time Clock topic.
+
+| Accepted phrasing                        | Canonical entry ID                   |
+| ---------------------------------------- | ------------------------------------ |
+| Where should I start with WorkPhelo?     | `getting-started`                    |
+| Show me how to request leave.            | `hr-request-leave`                   |
+| How do I record my working hours?        | `hr-log-own-timesheet`               |
+| Where do I clock in and out?             | `hr-clock-in-and-out`                |
+| How can I view my attendance history?    | `hr-view-own-attendance-history`     |
+| Where do I set up the chart of accounts? | `accounting-set-up-chart`            |
+| Where do I create an invoice?            | `accounting-create-customer-invoice` |
+| Where do I enter a supplier bill?        | `accounting-create-supplier-bill`    |
+
+Eligibility can include `livePilot.aliases` for pins available to the signed-in
+principal. The chat composer shows the resolved canonical suggestion and keeps
+the suggestion selector available. The server independently validates browser
+submissions. Unrecognized text, private-data questions, action requests, and
+combined or negated questions remain blocked.
+
+Signed requests and idempotency bind the exact submitted text. The saved turn
+and provider envelope use the canonical question. The provider receives the
+existing fixed question and generic reference facts with the same serialized
+bytes and digest. Adding an alias does not add a disclosure approval or change
+the persistent policy or cumulative budget. The internal in-app guidance lookup
+continues to require an exact canonical ID or question.

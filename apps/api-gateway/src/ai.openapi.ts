@@ -118,6 +118,14 @@ const schemas: Record<string, SchemaObject> = {
       livePilot: object(
         {
           questions: { type: 'array', maxItems: 11, items: { type: 'string' } },
+          aliases: {
+            type: 'array',
+            maxItems: 8,
+            items: object({
+              text: { type: 'string', maxLength: 160 },
+              question: { type: 'string' },
+            }),
+          },
           topics: {
             type: 'array',
             maxItems: 11,
@@ -229,7 +237,7 @@ const schemas: Record<string, SchemaObject> = {
       ...text,
       example: AI_DEMO_QUESTIONS[0],
       description:
-        'New submissions require an exact catalog question. Committed retries require the original content.',
+        'New submissions require an exact catalog question or an exact reviewed alias for the DEV live pilot. Committed retries require the original content.',
     },
   }),
   AiDemoAppendMessageRequest: object({ content: ref('AiDemoQuestion') }),
@@ -521,7 +529,7 @@ export function addAiOpenApi(document: OpenAPIObject): void {
       ...operation(
         'aiAppendMessage',
         'Append a message and receive a scripted demo reply when enabled',
-        'Both modes screen new submissions against the exact catalog questions. Committed retries use their original content and return the stored result. Isolated demo mode stores an encrypted USER/DEMO_ASSISTANT pair and one receipt atomically; quotas count both rows. With scripted demo mode off, append returns USER metadata. A successful live DEV pilot turn is available through conversation detail as an encrypted-at-rest ASSISTANT message. Do not represent that as chat or silently fall back. Mode disagreement is 503 before AI nonce/business writes. Browser submits only content, never mode, role, tenant or proof fields. No query parameters. Responses are no-store.',
+        'New submissions must match a catalog question exactly. The DEV live pilot also accepts exact reviewed aliases for approved questions in the permitted topic. Committed retries use their original content and return the stored result. Isolated demo mode stores an encrypted USER/DEMO_ASSISTANT pair and one receipt atomically; quotas count both rows. With scripted demo mode off, append returns USER metadata. A successful live DEV pilot turn is available through conversation detail as an encrypted-at-rest ASSISTANT message. Do not represent that as chat or silently fall back. Mode disagreement is 503 before AI nonce/business writes. Browser submits only content, never mode, role, tenant or proof fields. No query parameters. Responses are no-store.',
         [id, idempotency, origin],
         {
           '201': {
