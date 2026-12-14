@@ -91,7 +91,10 @@ HR replicas:
 - `OWN_LEAVE_PROTOTYPE_REPLAY_EPOCH` pins a random 32-byte lowercase hex
   value placed in `own-leave:replay:epoch` by the fixture administrator.
 
-Use a dedicated ACL identity with `+eval +info +get +set`,
+The client verifies its authenticated username using `ACL WHOAMI`. The
+claim script also denies claims if that identity can overwrite or delete
+the marker or flush the database. Use a dedicated ACL identity with
+`+eval +info +get +set +acl|whoami`,
 `%R~own-leave:replay:epoch`, `%RW~own-leave:replay:claim:*`, and all other
 commands disabled. The HR identity cannot modify the marker or delete
 claims. Use a trusted private path to Redis and synchronize clocks. If

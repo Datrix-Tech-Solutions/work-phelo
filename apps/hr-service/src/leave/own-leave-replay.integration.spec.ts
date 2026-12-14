@@ -50,6 +50,7 @@ fixtureSuite('own-leave replay on disposable Redis', () => {
       '+info',
       '+get',
       '+set',
+      '+acl|whoami',
     );
     jest.replaceProperty(process, 'env', {
       ...process.env,
@@ -155,6 +156,23 @@ fixtureSuite('own-leave replay on disposable Redis', () => {
       await expect(restricted.flushdb()).rejects.toThrow('NOPERM');
     } finally {
       restricted.disconnect();
+    }
+  });
+
+  it('fails closed if the HR identity can overwrite the marker', async () => {
+    const replay = worker();
+    await expect(replay.claim(reference())).resolves.toBe(true);
+    await admin.acl('SETUSER', account, '%RW~' + markerKey);
+    try {
+      await expect(replay.claim(reference())).resolves.toBe(false);
+    } finally {
+      await admin.acl(
+        'SETUSER',
+        account,
+        'resetkeys',
+        '%R~' + markerKey,
+        '%RW~own-leave:replay:claim:*',
+      );
     }
   });
 

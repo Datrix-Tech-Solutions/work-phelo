@@ -18,7 +18,10 @@ const claimScript = `
   if runId ~= ARGV[1] or policy ~= 'noeviction' or not limit or limit == 0 then
     return 0
   end
-  if redis.call('GET', '${namespace}epoch') ~= ARGV[2] then
+  if redis.acl_check_cmd('SET', '${namespace}epoch', '') or
+     redis.acl_check_cmd('DEL', '${namespace}epoch') or
+     redis.acl_check_cmd('FLUSHDB') or
+     redis.call('GET', '${namespace}epoch') ~= ARGV[2] then
     return 0
   end
   if redis.call('SET', KEYS[1], '1', 'PX', ARGV[3], 'NX') then
@@ -87,7 +90,13 @@ export class OwnLeaveReplayService implements OnModuleDestroy {
       commandTimeout: 350,
     });
     redis.on('error', () => undefined);
-    this.state = { redis, connected: redis.connect(), runId, marker };
+    const connected = redis.connect().then(async () => {
+      if ((await redis.acl('WHOAMI')) !== redisUser) {
+        redis.disconnect();
+        throw new Error('Own-leave replay identity is invalid');
+      }
+    });
+    this.state = { redis, connected, runId, marker };
     return this.state;
   }
 
