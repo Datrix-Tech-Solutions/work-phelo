@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { matchesDevPilotEnvelope } from './dev-live-pilot.service';
 import {
   allowsDevGuidanceTransition,
@@ -13,6 +15,8 @@ import {
   contextualStarters,
   CONTEXTUAL_GUIDANCE_VERSION,
   HR_TIME_GUIDANCE_VERSION,
+  guidanceTopics,
+  TRADE_GUIDANCE_VERSION,
 } from './dev-contextual-guidance';
 import { serializeOpenAiResponsesBody } from './openai-responses.adapter';
 
@@ -111,6 +115,9 @@ describe('DEV live guidance allowlist', () => {
       'How much revenue have we generated?',
       'Which customers owe us money?',
       'Post this journal entry for me.',
+      'Show me unpaid invoices for our biggest customer',
+      'Pay the supplier bill for me.',
+      'What does our supplier owe us?',
       'What can this demo do?',
       'Tell me about my tenant',
       'Reset my password with a secret value',
@@ -295,6 +302,105 @@ describe('DEV live guidance allowlist', () => {
       }
     },
   );
+
+  it('preserves the 31 previously deployed provider envelopes byte for byte', () => {
+    const prior = listDevLiveGuidance()
+      .filter(({ binding }) => binding.catalogVersion !== TRADE_GUIDANCE_VERSION)
+      .map(({ binding, input }) => [
+        binding.entryId,
+        serializeOpenAiResponsesBody(input, 128, true),
+      ])
+      .sort(([a], [b]) => a.localeCompare(b, 'en'));
+    expect(prior).toHaveLength(31);
+    expect(createHash('sha256').update(JSON.stringify(prior)).digest('hex')).toBe(
+      'afe972b39603c6dc88cdc51bb816b20af5be84a3dbce46d2a6875178869ff48f',
+    );
+  });
+
+  it('validates catalog identities, topology, sources and trade workflow evidence', () => {
+    const root = resolve(__dirname, '../../../..');
+    const read = (file: string) => readFileSync(resolve(root, file), 'utf8');
+    const topics = guidanceTopics.map(({ id }) => id);
+    expect(new Set(topics).size).toBe(topics.length);
+    const roots = listDevLiveGuidance().filter(({ binding }) => !followUpTopic(binding.entryId));
+    expect(roots.map(({ binding }) => binding.entryId).sort()).toEqual([...topics].sort());
+    const records = [...contextualStarters, ...contextualFollowUps];
+    expect(new Set(records.map(({ id }) => id)).size).toBe(records.length);
+    expect(new Set(records.map(({ question }) => question.trim().toLowerCase())).size).toBe(
+      records.length,
+    );
+    for (const entry of contextualFollowUps) {
+      expect(topics).toContain(entry.topic);
+      expect(entry.id).not.toBe(entry.topic);
+    }
+    for (const entry of records) {
+      expect(entry.sources.length).toBeGreaterThan(0);
+      for (const source of entry.sources) expect(read(source.split('#')[0])).not.toBe('');
+      expect(entry.applicability.trim()).not.toBe('');
+      if (entry.catalogVersion !== TRADE_GUIDANCE_VERSION) continue;
+      expect(entry.verification).toBeDefined();
+      const { navigation, permissions } = entry.verification!;
+      expect(navigation.length).toBeGreaterThan(0);
+      for (const [file, marker] of navigation) {
+        expect(entry.sources).toContain(file);
+        expect(read(file)).toContain(marker);
+      }
+      expect(permissions.length).toBeGreaterThan(0);
+      const guards = [
+        'receivables.controller.ts',
+        'payables.controller.ts',
+        'transactions.controller.ts',
+      ]
+        .map((file) => read('apps/accounting-service/src/ledger/' + file))
+        .join('\n');
+      for (const permission of permissions)
+        expect(guards).toContain('AccountingPermission.' + permission);
+    }
+  });
+
+  it.each([
+    [
+      'accounting-record-customer-payment',
+      919,
+      'f9cce10e9931dfae6e95b3e4d08930c07e7785ca907cdb9e00295087452b1bfd',
+    ],
+    [
+      'accounting-view-aged-receivables',
+      878,
+      '5d494e733397c2e5737f66d8a54e3ac24ababd5f48a57ea761d0ebad55632d1c',
+    ],
+    [
+      'accounting-record-supplier-payment',
+      942,
+      'd1b94e428a5211f45ff7cd1c8412664d482ce6e99c2017e1db6c48e63cc4fd93',
+    ],
+    [
+      'accounting-view-aged-payables',
+      846,
+      '06ef18b13cbee9e435dd9a9b2a55e3e14579550d9741740285877894c7400643',
+    ],
+    [
+      'accounting-create-customer-invoice',
+      930,
+      '54a903565e97114e13b94debe46b88e71e855db1dc2e0eda6eac193c36dda6d0',
+    ],
+    [
+      'accounting-create-supplier-bill',
+      921,
+      'ee5788ee369d9681af9b8bb040fa50d2870fae750e456450ec0eed3787f5f206',
+    ],
+  ] as const)('binds trade guidance %s to the reviewed provider envelope', (id, size, digest) => {
+    const item = listDevLiveGuidance().find(({ binding }) => binding.entryId === id)!;
+    expect(item.binding.catalogVersion).toBe(TRADE_GUIDANCE_VERSION);
+    const body = serializeOpenAiResponsesBody(item.input, 128, true);
+    expect(Buffer.byteLength(body)).toBe(size);
+    expect(createHash('sha256').update(body).digest('hex')).toBe(digest);
+    const envelope = JSON.parse(body) as { input: string };
+    expect(JSON.parse(envelope.input)).toEqual({
+      question: item.input.question,
+      reference: item.input.answer,
+    });
+  });
 
   it('requires configured allowlist membership and the exact digest', () => {
     const policy = {

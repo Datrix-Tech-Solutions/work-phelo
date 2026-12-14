@@ -208,6 +208,16 @@ describe('standalone DEV live pilot deployment contract', () => {
     }).AI_DEV_LIVE_PILOT_POLICY;
     expect(isDevPilotPrincipal(parsed, tenantId, userId, now + 365 * 86_400_000)).toBe(true);
     expect(isDevPilotPrincipal(parsed, tenantId, 'another-user')).toBe(false);
+    const parsePolicyBytes = (value: string, bytes: number) =>
+      parseRuntimeEnv({ ...ai, AI_DEV_LIVE_PILOT_POLICY: value.padEnd(bytes) })
+        .AI_DEV_LIVE_PILOT_POLICY;
+    const persistentJson = JSON.stringify(durable);
+    expect(parsePolicyBytes(persistentJson, 5120)?.mode).toBe('persistent');
+    expect(() => parsePolicyBytes(persistentJson, 5121)).toThrow('AI_DEV_LIVE_PILOT_POLICY');
+    expect(parsePolicyBytes(ai.AI_DEV_LIVE_PILOT_POLICY, 4096)?.revision).toBe(1);
+    expect(() => parsePolicyBytes(ai.AI_DEV_LIVE_PILOT_POLICY, 4097)).toThrow(
+      'AI_DEV_LIVE_PILOT_POLICY',
+    );
     const parseBudget = (budgetMicros: number) =>
       parseRuntimeEnv({
         ...ai,
@@ -1034,15 +1044,15 @@ describe('DEV eligibility-only deployment contract', () => {
       entryId: binding.entryId,
       envelopeSha256,
     }));
-    expect(entries).toHaveLength(31);
+    expect(entries).toHaveLength(37);
     const policy = {
       mode: 'persistent',
-      revision: 8,
+      revision: 9,
       budgetMicros: 100000,
       principals: [{ tenantId: 'a'.repeat(36), userId: 'b'.repeat(36) }],
       entries,
     };
-    expect(Buffer.byteLength(JSON.stringify(policy))).toBeLessThanOrEqual(4096);
+    expect(Buffer.byteLength(JSON.stringify(policy))).toBeLessThanOrEqual(5120);
     expect(
       spawnSync(process.execPath, ['-e', program, JSON.stringify({ approved, entries })]).status,
     ).toBe(0);

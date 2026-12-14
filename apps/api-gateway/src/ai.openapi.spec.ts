@@ -380,10 +380,10 @@ describe('Generated Gateway AI OpenAPI contract', () => {
     expect(schema('AiEligibility').properties!.livePilot).toMatchObject({
       required: ['questions'],
       properties: {
-        questions: { type: 'array', maxItems: 9 },
+        questions: { type: 'array', maxItems: 11 },
         topics: {
           type: 'array',
-          maxItems: 9,
+          maxItems: 11,
           items: { properties: { followUps: { type: 'array', maxItems: 4 } } },
         },
       },
