@@ -14,6 +14,7 @@ import { ModuleGuard } from '../auth/guards/module.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { AccountingPermission } from './accounting.permissions';
 import {
+  AccountActivityReportQueryDto,
   BalanceSheetReportQueryDto,
   CashFlowReportQueryDto,
   GeneralLedgerReportQueryDto,
@@ -44,6 +45,20 @@ export class ReportsController {
     @Req() request: Request & { user: RequestUser },
   ) {
     return this.service.generalLedger(request.user.tenantId, query);
+  }
+
+  @Get('account-activity')
+  @ApiOperation({
+    summary: 'Run the Account Activity report',
+    description:
+      'Posted activity for any mix of accounts, account groups, classifications and account types. Returns per-account opening balance, movements and closing balance, plus one page of lines in date order, each with that account’s running balance.',
+  })
+  @RequirePermissions(AccountingPermission.LEDGER_VIEW)
+  accountActivity(
+    @Query() query: AccountActivityReportQueryDto,
+    @Req() request: Request & { user: RequestUser },
+  ) {
+    return this.service.accountActivity(request.user.tenantId, query);
   }
 
   @Get('trial-balance')

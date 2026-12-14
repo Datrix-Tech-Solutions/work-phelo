@@ -851,4 +851,176 @@ describe('ReportsService', () => {
       });
     });
   });
+
+  describe('account activity', () => {
+    const account = (
+      base: TestAccount,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      ...base,
+      parentAccountId: null,
+      classification: null,
+      accountGroup: null,
+      cashFlowCategory: null,
+      ...extra,
+    });
+    const chart = [
+      account(assetAccount, {
+        accountGroup: {
+          id: 'cash-group',
+          code: 'CASH',
+          name: 'Cash at bank',
+          cashFlowCategory: null,
+          classification: {
+            id: 'current-assets',
+            code: 'CA',
+            name: 'Current assets',
+            category: GLAccountCategory.ASSET,
+            cashFlowCategory: null,
+          },
+        },
+      }),
+      account(
+        { ...assetAccount, id: 'sub-account', code: '1101' },
+        { parentAccountId: assetAccount.id },
+      ),
+      account(revenueAccount),
+      account(expenseAccount),
+    ];
+
+    const sums = (accountId: string, debit: number, credit: number) => ({
+      glAccountId: accountId,
+      _sum: {
+        baseDebit: new Prisma.Decimal(debit),
+        baseCredit: new Prisma.Decimal(credit),
+      },
+      _count: { _all: 1 },
+    });
+
+    function activity(yearStart = '2026-01-01T00:00:00.000Z') {
+      const { prisma } = setup([], chart);
+      const extended = {
+        ...prisma,
+        fiscalYear: {
+          findFirst: jest
+            .fn()
+            .mockResolvedValue({ startDate: new Date(yearStart) }),
+        },
+      };
+      return {
+        prisma: extended,
+        service: new ReportsService(extended as unknown as PrismaService),
+      };
+    }
+
+    const range = { fromDate: '2026-07-01', toDate: '2026-07-31' };
+    const ids = (result: { accounts: { account: { id: string } }[] }) =>
+      result.accounts.map((row) => row.account.id);
+
+    it('includes each account once across overlapping selections', async () => {
+      const { service } = activity();
+
+      const result = await service.accountActivity(tenantId, {
+        ...range,
+        accountIds: [assetAccount.id, 'sub-account'],
+        accountGroupIds: ['cash-group'],
+        classificationIds: ['current-assets'],
+        categories: [GLAccountCategory.REVENUE],
+      });
+
+      expect(ids(result)).toEqual([
+        assetAccount.id,
+        'sub-account',
+        revenueAccount.id,
+      ]);
+    });
+
+    it('rejects an empty selection and an account from elsewhere', async () => {
+      const { service } = activity();
+
+      await expect(service.accountActivity(tenantId, range)).rejects.toThrow(
+        'Select at least one',
+      );
+      await expect(
+        service.accountActivity(tenantId, {
+          ...range,
+          accountIds: ['another-tenants-account'],
+        }),
+      ).rejects.toThrow('GL account not found');
+    });
+
+    it('carries balances forward but restarts income each fiscal year', async () => {
+      const { prisma, service } = activity('2026-04-01T00:00:00.000Z');
+      prisma.journalLine.groupBy
+        .mockResolvedValueOnce([sums(assetAccount.id, 100, 0)])
+        .mockResolvedValueOnce([sums(revenueAccount.id, 0, 40)])
+        .mockResolvedValueOnce([sums(revenueAccount.id, 0, 10)]);
+
+      const result = await service.accountActivity(tenantId, {
+        ...range,
+        accountIds: [assetAccount.id, revenueAccount.id],
+      });
+
+      const calls = prisma.journalLine.groupBy.mock.calls as unknown as Array<
+        [
+          {
+            where: {
+              tenantId: string;
+              glAccountId: { in: string[] };
+              journalEntry: { transactionDate: { gte?: Date } };
+            };
+          },
+        ]
+      >;
+      expect(calls.every(([call]) => call.where.tenantId === tenantId)).toBe(
+        true,
+      );
+      expect(
+        calls[0][0].where.journalEntry.transactionDate.gte,
+      ).toBeUndefined();
+      expect(calls[1][0].where.glAccountId.in).toEqual([revenueAccount.id]);
+      expect(calls[1][0].where.journalEntry.transactionDate.gte).toEqual(
+        new Date('2026-04-01T00:00:00.000Z'),
+      );
+      expect(
+        result.accounts.map((row) => [row.openingBalance, row.closingBalance]),
+      ).toEqual([
+        ['100.00', '100.00'],
+        // Its sub-account comes with it.
+        ['0.00', '0.00'],
+        ['40.00', '50.00'],
+      ]);
+    });
+
+    it('keeps a separate running balance per account across pages', async () => {
+      const { prisma, service } = activity();
+      prisma.journalLine.groupBy
+        .mockResolvedValueOnce([sums(assetAccount.id, 100, 0)])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([sums(assetAccount.id, 50, 20)]);
+      prisma.journalLine.findMany
+        // The first page, which only feeds the running balances.
+        .mockResolvedValueOnce([reportLine(assetAccount, 50, 0)])
+        .mockResolvedValueOnce([
+          reportLine(assetAccount, 0, 20),
+          reportLine(expenseAccount, 5, 0),
+        ]);
+
+      const result = await service.accountActivity(tenantId, {
+        ...range,
+        accountIds: [assetAccount.id, expenseAccount.id],
+        page: 2,
+        pageSize: 2,
+      });
+
+      expect(result.lines.map((line) => line.runningBalance)).toEqual([
+        '130.00',
+        '5.00',
+      ]);
+      expect(result.lines[0]).toMatchObject({ journalEntryId: 'journal-1' });
+      expect(prisma.journalLine.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ skip: 2, take: 2 }),
+      );
+    });
+  });
 });

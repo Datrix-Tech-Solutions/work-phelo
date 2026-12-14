@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter, useParams } from 'next/navigation';
-import { TrendingUp, Scale, BookOpen, Clock, ClockAlert, Target } from 'lucide-react';
+import { TrendingUp, Scale, BookOpen, Clock, ClockAlert, Target, ListTree } from 'lucide-react';
 import { useAccountingAccess } from '@/hooks/accounting/useAccountingAccess';
 import { ReportCard } from '@/components/molecules/shared/ReportCard';
 import { ReportPackDownload } from '@/components/organisms/accounting/ReportPackDownload';
@@ -67,6 +67,14 @@ export default function FinancialReportsPage() {
           title="Aged Payable"
           description="Tracks outstanding vendor invoices by age."
           onClick={() => router.push(`${base}/aged-payable`)}
+        />
+
+        <ReportCard
+          icon={<ListTree className="w-6 h-6" />}
+          iconClassName="bg-teal-600 text-teal-100"
+          title="Account Activity"
+          description="Transactions for any mix of accounts, groups and types."
+          onClick={() => router.push(`${base}/account-activity`)}
         />
 
         {can('accounting.budgets:VIEW') && (

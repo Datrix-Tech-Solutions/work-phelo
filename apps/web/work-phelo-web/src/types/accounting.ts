@@ -163,6 +163,43 @@ export interface GeneralLedgerReport {
   }>;
 }
 
+export interface AccountActivitySummary {
+  account: FinancialReportAccount;
+  openingBalance: string;
+  totalDebit: string;
+  totalCredit: string;
+  closingBalance: string;
+  lineCount: number;
+}
+
+export interface AccountActivityLine {
+  id: string;
+  journalEntryId: string;
+  journalDate: string;
+  journalNumber: string;
+  reference: string | null;
+  description: string | null;
+  accountId: string;
+  accountCode: string;
+  accountName: string;
+  debit: string;
+  credit: string;
+  /** This line's account alone, not the report as a whole. */
+  runningBalance: string;
+}
+
+export interface AccountActivityReport {
+  fromDate: string;
+  toDate: string;
+  accounts: AccountActivitySummary[];
+  totalDebit: string;
+  totalCredit: string;
+  page: number;
+  pageSize: number;
+  totalLines: number;
+  lines: AccountActivityLine[];
+}
+
 export interface TrialBalanceReport {
   asOfDate: string;
   accounts: Record<

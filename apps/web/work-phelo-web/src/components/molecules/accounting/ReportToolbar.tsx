@@ -34,8 +34,8 @@ export function ReportToolbar({
   generating: boolean;
   /** Reports with no PDF leave this out and the button is not shown. */
   onDownloadPdf?: () => void;
-  onDownloadCsv: () => void;
-  downloadDisabled: boolean;
+  onDownloadCsv?: () => void;
+  downloadDisabled?: boolean;
   pdfBusy?: boolean;
 }) {
   return (
@@ -62,14 +62,16 @@ export function ReportToolbar({
             {pdfBusy ? 'Preparing PDF…' : 'Download PDF'}
           </Button>
         )}
-        <Button
-          variant="outline"
-          onClick={onDownloadCsv}
-          disabled={downloadDisabled}
-          icon={<Icons.Download className="w-4 h-4" />}
-        >
-          Download CSV
-        </Button>
+        {onDownloadCsv && (
+          <Button
+            variant="outline"
+            onClick={onDownloadCsv}
+            disabled={downloadDisabled}
+            icon={<Icons.Download className="w-4 h-4" />}
+          >
+            Download CSV
+          </Button>
+        )}
         {hasReport && (
           <button
             type="button"

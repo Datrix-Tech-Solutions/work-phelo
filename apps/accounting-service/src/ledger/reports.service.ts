@@ -13,6 +13,7 @@ import {
 } from '../../prisma/generated/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  AccountActivityReportQueryDto,
   BalanceSheetReportQueryDto,
   CashFlowReportQueryDto,
   GeneralLedgerReportQueryDto,
@@ -174,6 +175,263 @@ export class ReportsService {
         };
       }),
     };
+  }
+
+  async accountActivity(
+    tenantId: string,
+    query: AccountActivityReportQueryDto,
+  ) {
+    const fromDate = this.startOfDay(query.fromDate)!;
+    const toDate = this.endOfDay(query.toDate)!;
+    if (fromDate > toDate) {
+      throw new BadRequestException('From date must not be after to date');
+    }
+    const accounts = await this.selectAccounts(tenantId, query);
+    const accountIds = accounts.map((account) => account.id);
+
+    // Income and expense balances restart each fiscal year; the rest carry all history.
+    const yearStart = await this.fiscalYearStart(tenantId, fromDate);
+    const resets = (category: GLAccountCategory) =>
+      category === GLAccountCategory.REVENUE ||
+      category === GLAccountCategory.EXPENSE;
+    const carriedIds = accounts
+      .filter((account) => !resets(account.category))
+      .map((account) => account.id);
+    const resettingIds = accounts
+      .filter((account) => resets(account.category))
+      .map((account) => account.id);
+
+    const posted = (transactionDate: Prisma.DateTimeFilter) => ({
+      tenantId,
+      status: { in: reportJournalStatuses },
+      transactionDate,
+    });
+    const periodWhere: Prisma.JournalLineWhereInput = {
+      tenantId,
+      glAccountId: { in: accountIds },
+      journalEntry: posted({ gte: fromDate, lte: toDate }),
+    };
+    const orderBy: Prisma.JournalLineOrderByWithRelationInput[] = [
+      { journalEntry: { transactionDate: 'asc' } },
+      { journalEntry: { journalNumber: 'asc' } },
+      { lineNumber: 'asc' },
+      { id: 'asc' },
+    ];
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 50;
+    const skip = (page - 1) * pageSize;
+
+    const [carried, resetting, period, earlier, lines] = await Promise.all([
+      this.sumByAccount({
+        tenantId,
+        glAccountId: { in: carriedIds },
+        journalEntry: posted({ lt: fromDate }),
+      }),
+      this.sumByAccount({
+        tenantId,
+        glAccountId: { in: resettingIds },
+        journalEntry: posted({ gte: yearStart, lt: fromDate }),
+      }),
+      this.sumByAccount(periodWhere),
+      // The lines on earlier pages, so running balances continue across pages.
+      skip > 0
+        ? this.prisma.journalLine.findMany({
+            where: periodWhere,
+            orderBy,
+            take: skip,
+            select: { glAccountId: true, baseDebit: true, baseCredit: true },
+          })
+        : Promise.resolve([]),
+      this.prisma.journalLine.findMany({
+        where: periodWhere,
+        orderBy,
+        skip,
+        take: pageSize,
+        include: reportLineInclude,
+      }),
+    ]);
+
+    const running = new Map<string, Prisma.Decimal>();
+    const normalBalances = new Map<string, NormalBalance>();
+    const movement = (
+      accountId: string,
+      debit: Prisma.Decimal,
+      credit: Prisma.Decimal,
+    ) =>
+      normalBalances.get(accountId) === NormalBalance.DEBIT
+        ? debit.minus(credit)
+        : credit.minus(debit);
+
+    let totalDebit = zero;
+    let totalCredit = zero;
+    let totalLines = 0;
+    const summaries = accounts.map((account) => {
+      normalBalances.set(account.id, account.normalBalance);
+      const before = carried.get(account.id) ?? resetting.get(account.id);
+      const during = period.get(account.id);
+      const opening = movement(
+        account.id,
+        before?.debit ?? zero,
+        before?.credit ?? zero,
+      );
+      const debit = during?.debit ?? zero;
+      const credit = during?.credit ?? zero;
+      totalDebit = totalDebit.plus(debit);
+      totalCredit = totalCredit.plus(credit);
+      totalLines += during?.count ?? 0;
+      running.set(account.id, opening);
+      return {
+        account: this.accountSummary(account),
+        openingBalance: this.money(opening),
+        totalDebit: this.money(debit),
+        totalCredit: this.money(credit),
+        closingBalance: this.money(
+          opening.plus(movement(account.id, debit, credit)),
+        ),
+        lineCount: during?.count ?? 0,
+      };
+    });
+
+    const advance = (line: {
+      glAccountId: string;
+      baseDebit: Prisma.Decimal;
+      baseCredit: Prisma.Decimal;
+    }) => {
+      const balance = (running.get(line.glAccountId) ?? zero).plus(
+        movement(line.glAccountId, line.baseDebit, line.baseCredit),
+      );
+      running.set(line.glAccountId, balance);
+      return balance;
+    };
+    earlier.forEach(advance);
+
+    return {
+      fromDate: query.fromDate,
+      toDate: query.toDate,
+      accounts: summaries,
+      totalDebit: this.money(totalDebit),
+      totalCredit: this.money(totalCredit),
+      page,
+      pageSize,
+      totalLines,
+      lines: lines.map((line) => ({
+        id: line.id,
+        journalEntryId: line.journalEntry.id,
+        journalDate: line.journalEntry.transactionDate,
+        journalNumber: line.journalEntry.journalNumber,
+        reference: line.journalEntry.reference,
+        description: line.description ?? line.journalEntry.description,
+        accountId: line.glAccountId,
+        accountCode: line.glAccount.code,
+        accountName: line.glAccount.name,
+        debit: this.money(line.baseDebit),
+        credit: this.money(line.baseCredit),
+        runningBalance: this.money(advance(line)),
+      })),
+    };
+  }
+
+  /**
+   * Every account the selection covers, once each: the chosen accounts, those in the chosen
+   * groups, classifications and types, and all their sub-accounts.
+   */
+  private async selectAccounts(
+    tenantId: string,
+    query: AccountActivityReportQueryDto,
+  ) {
+    const accountIds = new Set(query.accountIds ?? []);
+    const groupIds = new Set(query.accountGroupIds ?? []);
+    const classificationIds = new Set(query.classificationIds ?? []);
+    const categories = new Set(query.categories ?? []);
+    if (
+      !accountIds.size &&
+      !groupIds.size &&
+      !classificationIds.size &&
+      !categories.size
+    ) {
+      throw new BadRequestException(
+        'Select at least one account, account group, classification or account type',
+      );
+    }
+
+    const all = await this.prisma.gLAccount.findMany({
+      where: { tenantId },
+      select: {
+        ...reportLineInclude.glAccount.select,
+        parentAccountId: true,
+      },
+      orderBy: { code: 'asc' },
+    });
+    const known = new Set(all.map((account) => account.id));
+    if ([...accountIds].some((id) => !known.has(id))) {
+      throw new NotFoundException('GL account not found');
+    }
+
+    const selected = new Set(
+      all
+        .filter((account) => {
+          // The account's own classification wins; grouped accounts fall back to their group's.
+          const classificationId =
+            account.classification?.id ??
+            account.accountGroup?.classification.id;
+          return (
+            accountIds.has(account.id) ||
+            (account.accountGroup && groupIds.has(account.accountGroup.id)) ||
+            (classificationId && classificationIds.has(classificationId)) ||
+            categories.has(account.category)
+          );
+        })
+        .map((account) => account.id),
+    );
+    // Repeat until no new sub-account turns up, whatever order the accounts come in.
+    let size = -1;
+    while (size !== selected.size) {
+      size = selected.size;
+      for (const account of all) {
+        if (account.parentAccountId && selected.has(account.parentAccountId)) {
+          selected.add(account.id);
+        }
+      }
+    }
+    return all.filter((account) => selected.has(account.id));
+  }
+
+  private async sumByAccount(where: Prisma.JournalLineWhereInput) {
+    const rows = await this.prisma.journalLine.groupBy({
+      by: ['glAccountId'],
+      where,
+      _sum: { baseDebit: true, baseCredit: true },
+      _count: { _all: true },
+    });
+    return new Map(
+      rows.map((row) => [
+        row.glAccountId,
+        {
+          debit: row._sum.baseDebit ?? zero,
+          credit: row._sum.baseCredit ?? zero,
+          count: row._count._all,
+        },
+      ]),
+    );
+  }
+
+  /** The start of the fiscal year holding the date, from the set-up years or the start month. */
+  private async fiscalYearStart(tenantId: string, date: Date) {
+    const year = await this.prisma.fiscalYear.findFirst({
+      where: { tenantId, startDate: { lte: date }, endDate: { gte: date } },
+      select: { startDate: true },
+    });
+    if (year) return year.startDate;
+    const config = await this.prisma.accountingTenantConfig.findUnique({
+      where: { tenantId },
+      select: { fiscalYearStartMonth: true },
+    });
+    const month = (config?.fiscalYearStartMonth ?? 1) - 1;
+    const startYear =
+      date.getUTCMonth() >= month
+        ? date.getUTCFullYear()
+        : date.getUTCFullYear() - 1;
+    return new Date(Date.UTC(startYear, month, 1));
   }
 
   async trialBalance(tenantId: string, query: TrialBalanceReportQueryDto) {
