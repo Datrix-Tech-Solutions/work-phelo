@@ -63,6 +63,7 @@ export class EligibilityController {
             ...(policy.tenantBeta ? { livePilotStatus: 'available' } : {}),
             livePilot: {
               questions,
+              normalization: 'ascii-v1' as const,
               ...(aliases.length ? { aliases } : {}),
               ...(topics.some(({ followUps }) => followUps.length) ? { topics } : {}),
             },

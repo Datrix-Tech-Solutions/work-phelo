@@ -155,6 +155,12 @@ const reviewedDevAliases: readonly QuestionAlias[] = [
   { text: 'Where do I set up the chart of accounts?', entryId: 'accounting-set-up-chart' },
   { text: 'Where do I create an invoice?', entryId: 'accounting-create-customer-invoice' },
   { text: 'Where do I enter a supplier bill?', entryId: 'accounting-create-supplier-bill' },
+  { text: 'I want to request some leave. How do I do it?', entryId: 'hr-request-leave' },
+  { text: 'Where can I create an invoice?', entryId: 'accounting-create-customer-invoice' },
+  { text: 'Can you show me how to record my working hours?', entryId: 'hr-log-own-timesheet' },
+  { text: 'Where can I enter a supplier bill?', entryId: 'accounting-create-supplier-bill' },
+  { text: 'Where do I check my attendance history?', entryId: 'hr-view-own-attendance-history' },
+  { text: 'How can I set up my chart of accounts?', entryId: 'accounting-set-up-chart' },
 ];
 
 /** Bind exact reviewed phrases to existing pins. Conflicting declarations expose no alias. */
@@ -181,13 +187,39 @@ export function listDevLiveQuestionAliases(catalog = listDevLiveGuidance()) {
   return bindDevLiveAliases(catalog, reviewedDevAliases);
 }
 
-/** Raw user text is allowed only at ingress. The provider resolver remains canonical-only. */
-export function resolveDevLiveSubmittedGuidance(submittedQuestion: string) {
-  const catalog = listDevLiveGuidance();
+/** Keep every word, internal punctuation mark, and digit. Match whole phrases only. */
+export function normalizeDevQuestion(text: string): string | undefined {
+  if (text.length > 256 || /[^\t -~]/.test(text)) return undefined;
   return (
-    catalog.find(({ input }) => input.question === submittedQuestion) ??
-    listDevLiveQuestionAliases(catalog).find(({ text }) => text === submittedQuestion)?.guidance
+    text
+      .trim()
+      .replace(/[ \t]+/g, ' ')
+      .replace(/[.?]$/, '')
+      .trimEnd()
+      .toLowerCase() || undefined
   );
+}
+
+/** Raw user text is allowed only at ingress. The provider resolver remains canonical-only. */
+export function resolveDevLiveSubmittedGuidance(
+  submittedQuestion: string,
+  catalog = listDevLiveGuidance(),
+) {
+  const phrases = [
+    ...catalog.map((guidance) => ({ text: guidance.input.question, guidance })),
+    ...listDevLiveQuestionAliases(catalog),
+  ];
+  const exact = phrases.find(({ text }) => text === submittedQuestion);
+  if (exact) return exact.guidance;
+  const key = normalizeDevQuestion(submittedQuestion);
+  if (!key) return undefined;
+  const matches = new Set(
+    phrases
+      .filter(({ text }) => normalizeDevQuestion(text) === key)
+      .map(({ guidance }) => guidance),
+  );
+  if (matches.size === 1) return matches.values().next().value;
+  return undefined;
 }
 
 export function followUpTopic(entryId: string): string | undefined {

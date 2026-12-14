@@ -280,7 +280,7 @@ describe('Generated Gateway AI OpenAPI contract', () => {
           minLength: 1,
           'x-max-utf8-bytes': 16384,
           description:
-            'New submissions require an exact catalog question or an exact reviewed alias for the DEV live pilot. Committed retries require the original content.',
+            'New submissions require an exact catalog question. The DEV live pilot also permits reviewed phrases with bounded case, whitespace, and terminal punctuation variations. Committed retries require the original content.',
         },
       },
     });
@@ -381,9 +381,10 @@ describe('Generated Gateway AI OpenAPI contract', () => {
       required: ['questions'],
       properties: {
         questions: { type: 'array', maxItems: 11 },
+        normalization: { type: 'string', enum: ['ascii-v1'] },
         aliases: {
           type: 'array',
-          maxItems: 8,
+          maxItems: 14,
           items: { required: ['text', 'question'] },
         },
         topics: {
