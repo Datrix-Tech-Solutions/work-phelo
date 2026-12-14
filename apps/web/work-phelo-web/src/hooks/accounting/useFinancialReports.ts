@@ -1,6 +1,7 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type {
+  AccountActivityReport,
   BalanceSheetReport,
   CashFlowStatementReport,
   GeneralLedgerReport,
@@ -10,16 +11,22 @@ import type {
 
 type Params = Record<string, string | boolean | undefined>;
 
-function useReportQuery<T>(name: string, params: Params, enabled = true) {
+function useReportQuery<T>(name: string, params: Params, enabled = true, keepPrevious = false) {
   return useQuery({
     queryKey: ['accounting', 'reports', name, params],
     queryFn: async () => (await api.get<T>(`/accounting/reports/${name}`, { params })).data,
     enabled,
+    // For paged reports: the current page stays up while the next one loads.
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
   });
 }
 
 export function useGeneralLedgerReport(params: Params, enabled: boolean) {
   return useReportQuery<GeneralLedgerReport>('general-ledger', params, enabled);
+}
+
+export function useAccountActivityReport(params: Params, enabled: boolean) {
+  return useReportQuery<AccountActivityReport>('account-activity', params, enabled, true);
 }
 
 export function useTrialBalanceReport(params: Params, enabled: boolean) {

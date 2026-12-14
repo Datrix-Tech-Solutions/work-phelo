@@ -1,6 +1,12 @@
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
+  IsEnum,
+  IsInt,
+  Max,
+  Min,
   IsDateString,
   IsOptional,
   IsString,
@@ -9,6 +15,8 @@ import {
   Length,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+import { GLAccountCategory } from '../../../prisma/generated/client';
 
 const uppercase = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim().toUpperCase() : value;
@@ -141,4 +149,82 @@ export class IncomeSeriesReportQueryDto {
     },
   )
   ranges!: string;
+}
+
+/** `a,b,c` or a repeated parameter, as one de-duplicated list. */
+const commaList = ({ value }: { value: unknown }) => {
+  if (value === undefined || value === null) return undefined;
+  const items = (Array.isArray(value) ? value : [value])
+    .flatMap((item) => String(item).split(','))
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return [...new Set(items)];
+};
+
+export class AccountActivityReportQueryDto {
+  @ApiPropertyOptional({
+    type: String,
+    description: 'Comma-separated account ids. Sub-accounts are included.',
+  })
+  @IsOptional()
+  @Transform(commaList)
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsUUID(undefined, { each: true })
+  accountIds?: string[];
+
+  @ApiPropertyOptional({
+    type: String,
+    description: 'Comma-separated account group (parent account) ids.',
+  })
+  @IsOptional()
+  @Transform(commaList)
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsUUID(undefined, { each: true })
+  accountGroupIds?: string[];
+
+  @ApiPropertyOptional({
+    type: String,
+    description: 'Comma-separated classification ids.',
+  })
+  @IsOptional()
+  @Transform(commaList)
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsUUID(undefined, { each: true })
+  classificationIds?: string[];
+
+  @ApiPropertyOptional({
+    type: String,
+    description: 'Comma-separated account types (categories).',
+  })
+  @IsOptional()
+  @Transform(commaList)
+  @IsArray()
+  @IsEnum(GLAccountCategory, { each: true })
+  categories?: GLAccountCategory[];
+
+  @ApiProperty({ type: String, format: 'date' })
+  @IsDateString()
+  fromDate!: string;
+
+  @ApiProperty({ type: String, format: 'date' })
+  @IsDateString()
+  toDate!: string;
+
+  @ApiPropertyOptional({ minimum: 1, default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  pageSize?: number;
 }
