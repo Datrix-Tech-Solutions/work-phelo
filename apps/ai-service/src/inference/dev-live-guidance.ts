@@ -144,6 +144,52 @@ export function resolveDevLiveGuidance(submittedQuestion: string): ResolvedGuida
   return listDevLiveGuidance().find(({ input }) => input.question === submittedQuestion);
 }
 
+type QuestionAlias = Readonly<{ text: string; entryId: string }>;
+
+const reviewedDevAliases: readonly QuestionAlias[] = [
+  { text: 'Where should I start with WorkPhelo?', entryId: 'getting-started' },
+  { text: 'Show me how to request leave.', entryId: 'hr-request-leave' },
+  { text: 'How do I record my working hours?', entryId: 'hr-log-own-timesheet' },
+  { text: 'Where do I clock in and out?', entryId: 'hr-clock-in-and-out' },
+  { text: 'How can I view my attendance history?', entryId: 'hr-view-own-attendance-history' },
+  { text: 'Where do I set up the chart of accounts?', entryId: 'accounting-set-up-chart' },
+  { text: 'Where do I create an invoice?', entryId: 'accounting-create-customer-invoice' },
+  { text: 'Where do I enter a supplier bill?', entryId: 'accounting-create-supplier-bill' },
+];
+
+/** Bind exact reviewed phrases to existing pins. Conflicting declarations expose no alias. */
+export function bindDevLiveAliases(
+  catalog: readonly ResolvedGuidance[],
+  aliases: readonly QuestionAlias[],
+) {
+  return aliases.flatMap(({ text, entryId }) => {
+    if (
+      !text ||
+      text !== text.trim() ||
+      Buffer.byteLength(text, 'utf8') > 160 ||
+      Buffer.from(text, 'utf8').toString('utf8') !== text ||
+      aliases.filter((alias) => alias.text === text).length !== 1 ||
+      catalog.some(({ input }) => input.question === text)
+    )
+      return [];
+    const targets = catalog.filter(({ binding }) => binding.entryId === entryId);
+    return targets.length === 1 ? [{ text, guidance: targets[0] }] : [];
+  });
+}
+
+export function listDevLiveQuestionAliases(catalog = listDevLiveGuidance()) {
+  return bindDevLiveAliases(catalog, reviewedDevAliases);
+}
+
+/** Raw user text is allowed only at ingress. The provider resolver remains canonical-only. */
+export function resolveDevLiveSubmittedGuidance(submittedQuestion: string) {
+  const catalog = listDevLiveGuidance();
+  return (
+    catalog.find(({ input }) => input.question === submittedQuestion) ??
+    listDevLiveQuestionAliases(catalog).find(({ text }) => text === submittedQuestion)?.guidance
+  );
+}
+
 export function followUpTopic(entryId: string): string | undefined {
   return contextualFollowUps.find(({ id }) => id === entryId)?.topic;
 }

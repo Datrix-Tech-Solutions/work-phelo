@@ -11,6 +11,7 @@ export interface AiEligibility {
     | 'available';
   livePilot?: {
     questions: string[];
+    aliases?: { text: string; question: string }[];
     topics?: { id: string; label: string; question: string; followUps: string[] }[];
   };
   /** Only present when the back-end has the scripted demo switched on. */
