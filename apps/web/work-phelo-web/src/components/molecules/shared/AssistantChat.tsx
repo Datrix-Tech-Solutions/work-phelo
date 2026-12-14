@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
+import { OwnLeaveBalanceCard } from './OwnLeaveBalanceCard';
 import { ChevronLeft, SendHorizontal, Trash2 } from 'lucide-react';
 import { Button } from '@/components/atoms/Button';
 import { SearchSelect } from '@/components/atoms/SearchSelect';
@@ -462,6 +464,7 @@ export function AssistantChat({
   openId: string | null;
   onOpenChange: (id: string | null) => void;
 }) {
+  const path = usePathname();
   const [firstQuestion, setFirstQuestion] = useState<string | null>(null);
   const clearFirstQuestion = useCallback(() => setFirstQuestion(null), []);
   const eligibility = useAiEligibility();
@@ -511,6 +514,9 @@ export function AssistantChat({
               : 'flex flex-1',
         )}
       >
+        {process.env.NODE_ENV !== 'production' &&
+          process.env.NEXT_PUBLIC_OWN_LEAVE_PROTOTYPE_ENABLED === 'true' &&
+          !openId && <OwnLeaveBalanceCard key={path} />}
         {budgetExhausted && !conversationId && (
           <p role="status" className="px-4 pt-3 text-sm text-gray-600">
             No AI budget is currently available for this workspace.
