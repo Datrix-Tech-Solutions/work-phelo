@@ -1012,6 +1012,15 @@ describe('DEV eligibility-only deployment contract', () => {
     expect(check({ PIN: 'private-value' })).toBe('');
   });
 
+  it('creates a passive egress run for catalog-only commits on dev', () => {
+    const workflow = readFileSync(join(root, '.github/workflows/dev-ai-egress.yml'), 'utf8');
+    expect(workflow).toContain('      - apps/ai-service/src/inference/dev-contextual-guidance.ts');
+    expect(workflow).toContain("github.event_name == 'push' && github.run_attempt == 1");
+    expect(workflow).toContain(
+      "github.event_name == 'workflow_dispatch' || github.run_attempt > 1",
+    );
+  });
+
   it('preflights all compiled DEV content pins and refuses an altered digest', () => {
     const binding = script.split('check = "approved envelope binding";')[1].split('} else if')[0];
     const program = `

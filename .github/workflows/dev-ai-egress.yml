@@ -11,6 +11,7 @@ on:
       - .github/scripts/deploy-dev.sh
       - apps/api-gateway/src/proxy/ai-request-integrity.ts
       - apps/ai-service/src/inference/dev-live-guidance.ts
+      - apps/ai-service/src/inference/dev-contextual-guidance.ts
       - .github/workflows/dev-ai-database-bootstrap.yml
       - .github/scripts/dev-ai-check-provider-key.cjs
 
