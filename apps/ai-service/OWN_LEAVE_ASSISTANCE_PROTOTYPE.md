@@ -25,17 +25,22 @@ rechecks current Auth authorization before forwarding an approved balance
 and rejects stale or revoked access. Authorization and delivery remain
 separate events, so this does not claim atomic revocation at network write.
 
-HR atomically claims the signed nonce using an exclusive file in a
-pre-provisioned private local state directory. A second claim fails even
-across processes sharing the directory. The claim and directory are synced.
-This is a single-host prototype. Do not operate multiple nodes with
-different replay directories or restore or remove replay files while any
-issued proof may still be valid. An unavailable state directory, replay,
-audit sink failure or database failure withholds data. The audit records
-only a hashed reference, an HMAC-pseudonymized tenant/principal, time and
-fixed outcome. It does not contain credentials, identifiers in clear,
-prompts, or balance data. HR's ready event is not a claim that Gateway
-delivered the response after its final Auth check.
+HR uses its existing Redis client to atomically claim the hash of the signed
+nonce before audit or any database read. Every HR replica must use the same
+Redis server process and namespace. A single Lua operation checks the pinned
+server run ID, bounded memory with `noeviction`, and the private namespace
+epoch marker before claiming a nonce with `SET NX PX`. The 30-second TTL
+covers the ten-second proof lifetime plus clock skew and margin. Gateway and
+HR clocks must be synchronized. Redis errors, connection loss, missing or
+changed markers, and a mismatched run ID withhold the result. The client
+does not retry or reconnect automatically. There is no local replay fallback.
+
+The file in the private state directory is an audit sink. A start or outcome
+audit failure withholds the result and consumes the claimed proof. Audit
+records contain a hashed reference, an HMAC-pseudonymized tenant/principal,
+time and a fixed outcome. They contain no credentials, cleartext
+identifiers, prompts or balance data. HR's ready event precedes Gateway's
+final Auth check and does not establish delivery.
 
 The PostgreSQL transaction sets and verifies read-only mode before either
 repository read. It resolves the linked active/probationary employee from
@@ -70,16 +75,44 @@ Gateway and HR both require `DEPLOY_ENV=local`,
 Hosted DEV and production continue to be unavailable. For an isolated
 run, set the same synthetic `OWN_LEAVE_PROTOTYPE_TENANT_ID` on Gateway
 and HR. Configure the synthetic approved `OWN_LEAVE_PROTOTYPE_ANNUAL_TYPE_ID`
-in HR. Set HR's `OWN_LEAVE_PROTOTYPE_STATE_DIR` to a private local directory
-owned by the service user, mode 0700, under a trusted parent. Pre-create
-its `audit.jsonl` as a regular file owned by the same user, mode 0600.
-The state directory is not the database or a result cache. Keep it
-intact during the run and rotate it only offline after all proofs expire.
+in HR. Set HR's `OWN_LEAVE_PROTOTYPE_STATE_DIR` to a local, service-owned
+mode-0700 directory under a trusted parent. Pre-create its `audit.jsonl` as
+a service-owned regular file with mode 0600. Replicas can use separate
+audit directories.
+
+For local integration only, use a disposable standalone Redis 7 server with a fixed
+positive `maxmemory` and `noeviction`. Configure the same values on all
+HR replicas:
+
+- `OWN_LEAVE_PROTOTYPE_REPLAY_REDIS_URL` authenticates as
+  `own-leave-replay` on Redis database 0.
+- `OWN_LEAVE_PROTOTYPE_REPLAY_RUN_ID` pins the process `run_id` from
+  `INFO server`.
+- `OWN_LEAVE_PROTOTYPE_REPLAY_EPOCH` pins a random 32-byte lowercase hex
+  value placed in `own-leave:replay:epoch` by the fixture administrator.
+
+Use a dedicated ACL identity with `+eval +info +get +set`,
+`%R~own-leave:replay:epoch`, `%RW~own-leave:replay:claim:*`, and all other
+commands disabled. The HR identity cannot modify the marker or delete
+claims. Use a trusted private path to Redis and synchronize clocks. If
+Redis is replaced, restored, or loses its marker, stop serving the prototype
+and allow all outstanding proofs to expire before setting a new marker
+and re-pinning every replica. Do not re-create the old marker, route replicas
+to independent primaries, or reuse the ERP queue account or AI admission
+Redis. Missing configuration also denies the read.
 The browser flag is `NEXT_PUBLIC_OWN_LEAVE_PROTOTYPE_ENABLED=true` in
 a local non-production web build; the server remains authoritative.
 
 Run the integration suite with synthetic Auth state, a local Gateway and
-HR, and mocked repository reads. The optional PostgreSQL test requires
+HR, and mocked repository reads. Set
+`OWN_LEAVE_DISPOSABLE_REDIS_URL=redis://127.0.0.1:54419/0` to run the
+real Redis suite against a blank loopback fixture with `maxmemory 32mb`
+and `noeviction`. The suite uses its admin connection only to initialize
+the synthetic ACL and marker and to simulate authority loss. It verifies
+one concurrent winner across independent HR clients and audit directories.
+Discard the Redis instance afterward.
+
+The optional PostgreSQL test requires
 a blank disposable instance at loopback port 54418, using database
 `workphelo_own_leave_fixture`, user `fixture`, and schema `hr`. Set
 `OWN_LEAVE_DISPOSABLE_DATABASE_URL` to that disposable connection only.
@@ -95,7 +128,8 @@ disposable instance after testing. The frontend client tests run with
 Before any hosted implementation, obtain explicit authorization for the
 tenant type mapping and authorized employee population, agree the HR
 balance-year boundary across time zones, and establish reviewed audit
-retention and deployment-grade shared replay protection. Confirm the
+retention and verify the Redis ACL, clock, restart and recovery controls on
+the actual hosted topology. Confirm the
 HR read role and relation joins against a production-equivalent disposable
 schema, revocation and network race behavior, front-end session cleanup
 and absence of telemetry, and separate ability to disable the capability.

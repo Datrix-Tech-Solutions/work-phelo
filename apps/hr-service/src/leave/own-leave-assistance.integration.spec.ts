@@ -1,13 +1,6 @@
 import 'reflect-metadata';
 import { createServer, Server } from 'node:http';
-import {
-  chmod,
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { INestApplication, Type } from '@nestjs/common';
@@ -22,6 +15,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { OwnLeaveAssistanceController } from './own-leave-assistance.controller';
 import { OwnLeaveAssistanceService } from './own-leave-assistance.service';
+import { OwnLeaveReplayService } from './own-leave-replay.service';
 
 const loadGateway = require;
 const { ProxyController } = loadGateway(
@@ -49,6 +43,14 @@ describe('local own leave through the real Gateway and HR controller', () => {
   let authTenant: string;
   let lastProof: Headers;
   let upstreamOverride: Response | undefined;
+  const claims = new Set<string>();
+  const replay = {
+    claim: jest.fn(async (reference: string) => {
+      if (claims.has(reference)) return false;
+      claims.add(reference);
+      return true;
+    }),
+  };
   const tx = {
     $executeRaw: jest.fn<Promise<number>, [TemplateStringsArray]>(),
     $queryRaw: jest.fn<Promise<unknown>, [TemplateStringsArray]>(),
@@ -108,6 +110,7 @@ describe('local own leave through the real Gateway and HR controller', () => {
         controllers: [OwnLeaveAssistanceController],
         providers: [
           OwnLeaveAssistanceService,
+          { provide: OwnLeaveReplayService, useValue: replay },
           { provide: PrismaService, useValue: database },
         ],
       }).compile()
@@ -150,6 +153,8 @@ describe('local own leave through the real Gateway and HR controller', () => {
     auditPath = join(directory, 'audit.jsonl');
     await writeFile(auditPath, '', { mode: 0o600 });
     process.env.OWN_LEAVE_PROTOTYPE_STATE_DIR = directory;
+    claims.clear();
+    replay.claim.mockClear();
     database.$transaction.mockClear();
     tx.$executeRaw.mockReset().mockResolvedValue(0);
     tx.$queryRaw.mockReset().mockResolvedValue([{ mode: 'on' }]);
@@ -233,28 +238,21 @@ describe('local own leave through the real Gateway and HR controller', () => {
     expect(audit).toContain('"outcome":"ready"');
   });
 
-  it('rejects replay across service instances sharing the private state directory', async () => {
+  it('withholds a duplicate signed request before reaching PostgreSQL', async () => {
     await send().expect(200);
-    await new OwnLeaveAssistanceService(database as unknown as PrismaService)
-      .read(
-        { id: userId, tenantId },
-        (jwt.decode(lastProof.get('x-gateway-auth-context')!) as jwt.JwtPayload)
-          .jti!,
-      )
-      .then(
-        () => {
-          throw new Error('Replay accepted');
-        },
-        () => undefined,
-      );
     await request(hr.getHttpServer() as Server)
       .get(OWN_LEAVE_HR_PATH)
       .set(Object.fromEntries(lastProof.entries()))
       .expect(503);
     expect(database.$transaction).toHaveBeenCalledTimes(1);
-    expect(
-      (await readdir(directory)).filter((name) => name.startsWith('claim-')),
-    ).toHaveLength(1);
+    expect(replay.claim.mock.calls[0]).toEqual(replay.claim.mock.calls[1]);
+  });
+
+  it('withholds the result before any query when the replay store denies the claim', async () => {
+    replay.claim.mockResolvedValueOnce(false);
+    await send().expect(503);
+    expect(database.$transaction).not.toHaveBeenCalled();
+    expect(await readFile(auditPath, 'utf8')).toBe('');
   });
 
   it.each(['expired', 'wrong operation', 'wrong path', 'wrong permission'])(

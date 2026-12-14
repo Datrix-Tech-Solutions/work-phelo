@@ -1,4 +1,8 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { createHash, createHmac } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -7,16 +11,20 @@ import type { OwnLeaveBalance } from '@work-phelo/config';
 import type { RequestUser } from '@work-phelo/types';
 import { PrismaService } from '../prisma/prisma.service';
 import { accruedDaysToDate, availableAccruedDays } from './leave-accrual';
+import { OwnLeaveReplayService } from './own-leave-replay.service';
 
 type Actor = Pick<RequestUser, 'id' | 'tenantId'>;
-const replayPrefix = 'claim-';
 const maxAuditBytes = 1_048_576;
 const readUnavailable = () =>
   new ServiceUnavailableException('Leave balance unavailable');
 
 @Injectable()
 export class OwnLeaveAssistanceService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(OwnLeaveReplayService)
+    private readonly replay: Pick<OwnLeaveReplayService, 'claim'>,
+  ) {}
 
   async read(actor: Actor, nonce: string): Promise<OwnLeaveBalance> {
     const directory = process.env.OWN_LEAVE_PROTOTYPE_STATE_DIR;
@@ -51,20 +59,7 @@ export class OwnLeaveAssistanceService {
           (state.mode & 0o777) !== 0o700
         )
           throw readUnavailable();
-        const claim = await open(
-          join(directory, replayPrefix + reference),
-          constants.O_WRONLY |
-            constants.O_CREAT |
-            constants.O_EXCL |
-            constants.O_NOFOLLOW,
-          0o600,
-        );
-        try {
-          await claim.sync();
-          await folder.sync();
-        } finally {
-          await claim.close();
-        }
+        if (!(await this.replay.claim(reference))) throw readUnavailable();
         await this.audit(directory, uid, reference, principal, 'started');
         try {
           const result = await this.snapshot(actor, annualType, new Date());
