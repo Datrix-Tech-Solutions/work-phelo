@@ -1,5 +1,6 @@
 /** Reviewed generic product behavior. Never populate this catalog from a tenant or a conversation. */
 export const CONTEXTUAL_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v1';
+export const TRADE_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v5';
 export const ACCOUNTING_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v4';
 export const HR_TIME_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v3';
 export const HR_LEAVE_GUIDANCE_VERSION = 'workphelo-dev-contextual-guidance-v2';
@@ -22,6 +23,12 @@ export const guidanceTopics = [
     label: 'Accounting · Financial Reports',
     module: 'Accounting',
   },
+  {
+    id: 'accounting-create-customer-invoice',
+    label: 'Accounting · Receivables',
+    module: 'Accounting',
+  },
+  { id: 'accounting-create-supplier-bill', label: 'Accounting · Payables', module: 'Accounting' },
 ] as const;
 
 type TopicId = (typeof guidanceTopics)[number]['id'];
@@ -31,7 +38,12 @@ type FollowUp = Readonly<{
   catalogVersion?:
     | typeof HR_LEAVE_GUIDANCE_VERSION
     | typeof HR_TIME_GUIDANCE_VERSION
-    | typeof ACCOUNTING_GUIDANCE_VERSION;
+    | typeof ACCOUNTING_GUIDANCE_VERSION
+    | typeof TRADE_GUIDANCE_VERSION;
+  verification?: Readonly<{
+    navigation: readonly (readonly [string, string])[];
+    permissions: readonly string[];
+  }>;
   question: string;
   answer: string;
   sources: readonly string[];
@@ -408,6 +420,155 @@ export const contextualFollowUps: readonly FollowUp[] = [
     contentSha256: '27f1085ac86d037a97b57c0de37d632e5eb670704121ae467abf22cecd9e2047',
     envelopeSha256: 'b0adc69aecbf4d1a6ca4ffc619ab4c61e573b8ee63ee6b1355d9099cd0e0789f',
   },
+  {
+    id: 'accounting-record-customer-payment',
+    topic: 'accounting-create-customer-invoice',
+    catalogVersion: TRADE_GUIDANCE_VERSION,
+    question: 'How do I record a customer payment?',
+    answer:
+      'In Accounting → Transactions, use “Receive Payment” on an eligible posted invoice with an outstanding amount. Enter the cash or bank account and payment details. This workflow records, posts and allocates the receipt to the invoice. Check the invoice and receipt status if any step fails.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/accounting/tables/TransactionsTable.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/accounting/panels/MakePaymentPanel.tsx',
+      'apps/accounting-service/src/ledger/receivables.controller.ts',
+      'apps/accounting-service/src/ledger/receivables.service.ts',
+    ],
+    applicability:
+      'Requires Transactions view plus Receivables create, post and allocation access. Applies to a direct invoice settlement. Source payment requests follow their own workflow.',
+    verification: {
+      navigation: [
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/tables/TransactionsTable.tsx',
+          'Receive Payment',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/panels/MakePaymentPanel.tsx',
+          'await postSettlement.mutateAsync',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/panels/MakePaymentPanel.tsx',
+          'await allocateSettlement.mutateAsync',
+        ],
+      ],
+      permissions: [
+        'TRANSACTIONS_VIEW',
+        'RECEIVABLES_CREATE',
+        'RECEIVABLES_POST',
+        'RECEIVABLES_ALLOCATE',
+      ],
+    },
+    status: 'reviewed',
+    contentSha256: 'fe3a0195996aec5c386068f76e5ecfa11ccd95524c5c145911c507d80deb1de1',
+    envelopeSha256: 'f9cce10e9931dfae6e95b3e4d08930c07e7785ca907cdb9e00295087452b1bfd',
+  },
+  {
+    id: 'accounting-view-aged-receivables',
+    topic: 'accounting-create-customer-invoice',
+    catalogVersion: TRADE_GUIDANCE_VERSION,
+    question: 'How do I see which customer invoices are outstanding?',
+    answer:
+      'In Accounting → Financial Reports, open “Aged Receivable”. Choose the as-at date and select “Generate”. The report shows outstanding posted customer invoices grouped by customer and currency, with aging based on the due date.',
+    sources: [
+      'apps/web/work-phelo-web/src/app/[tenantSlug]/accounting/financial-reports/page.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/accounting/AgingReportView.tsx',
+      'apps/accounting-service/src/ledger/receivables.controller.ts',
+      'apps/accounting-service/src/ledger/receivables.service.ts',
+    ],
+    applicability:
+      'Requires Receivables view access. View figures within WorkPhelo. Draft invoices are excluded.',
+    verification: {
+      navigation: [
+        [
+          'apps/web/work-phelo-web/src/app/[tenantSlug]/accounting/financial-reports/page.tsx',
+          'Aged Receivable',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/AgingReportView.tsx',
+          'onGenerate={generate}',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/AgingReportView.tsx',
+          'Due date',
+        ],
+      ],
+      permissions: ['RECEIVABLES_VIEW'],
+    },
+    status: 'reviewed',
+    contentSha256: 'a5f535936f723c0b542cc2a83ac330fcc23971cddefcd523a3faa352e8c32d4a',
+    envelopeSha256: '5d494e733397c2e5737f66d8a54e3ac24ababd5f48a57ea761d0ebad55632d1c',
+  },
+  {
+    id: 'accounting-record-supplier-payment',
+    topic: 'accounting-create-supplier-bill',
+    catalogVersion: TRADE_GUIDANCE_VERSION,
+    question: 'How do I process a supplier payment?',
+    answer:
+      'In Accounting → Transactions, use “Make Payment” on an eligible posted bill with an outstanding amount. Enter the cash or bank account and payment details. WorkPhelo records, posts and allocates the payment to the bill. This records a payment in WorkPhelo. If any step fails, check the bill and payment status.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/accounting/tables/TransactionsTable.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/accounting/panels/MakePaymentPanel.tsx',
+      'apps/accounting-service/src/ledger/payables.controller.ts',
+      'apps/accounting-service/src/ledger/payables.service.ts',
+    ],
+    applicability:
+      'Requires Transactions view plus Payables create, post and allocation access. This guidance is for recording a direct bill settlement and does not authorize a bank transfer.',
+    verification: {
+      navigation: [
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/tables/TransactionsTable.tsx',
+          'Make Payment',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/panels/MakePaymentPanel.tsx',
+          'await postSettlement.mutateAsync',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/panels/MakePaymentPanel.tsx',
+          'await allocateSettlement.mutateAsync',
+        ],
+      ],
+      permissions: ['TRANSACTIONS_VIEW', 'PAYABLES_CREATE', 'PAYABLES_POST', 'PAYABLES_ALLOCATE'],
+    },
+    status: 'reviewed',
+    contentSha256: '3f538fd8758e6ecfedaaf8c522200a3252a6b1ddba924da30e539b4f8bfe7a84',
+    envelopeSha256: 'd1b94e428a5211f45ff7cd1c8412664d482ce6e99c2017e1db6c48e63cc4fd93',
+  },
+  {
+    id: 'accounting-view-aged-payables',
+    topic: 'accounting-create-supplier-bill',
+    catalogVersion: TRADE_GUIDANCE_VERSION,
+    question: 'How can I view outstanding payables?',
+    answer:
+      'In Accounting → Financial Reports, open “Aged Payable”. Choose the as-at date and select “Generate”. The report shows outstanding posted bills grouped by supplier and currency, with aging based on the due date.',
+    sources: [
+      'apps/web/work-phelo-web/src/app/[tenantSlug]/accounting/financial-reports/page.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/accounting/AgingReportView.tsx',
+      'apps/accounting-service/src/ledger/payables.controller.ts',
+      'apps/accounting-service/src/ledger/payables.service.ts',
+    ],
+    applicability:
+      'Requires Payables view access. View figures within WorkPhelo. Draft bills are excluded.',
+    verification: {
+      navigation: [
+        [
+          'apps/web/work-phelo-web/src/app/[tenantSlug]/accounting/financial-reports/page.tsx',
+          'Aged Payable',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/AgingReportView.tsx',
+          'onGenerate={generate}',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/AgingReportView.tsx',
+          'Due date',
+        ],
+      ],
+      permissions: ['PAYABLES_VIEW'],
+    },
+    status: 'reviewed',
+    contentSha256: 'fda35ff1ad0dbc822731dfa1b637c7bd9d398e908a2c3d454e1c0fb807a1a065',
+    envelopeSha256: '06ef18b13cbee9e435dd9a9b2a55e3e14579550d9741740285877894c7400643',
+  },
 ];
 
 export const contextualStarters: readonly Omit<FollowUp, 'topic'>[] = [
@@ -494,5 +655,83 @@ export const contextualStarters: readonly Omit<FollowUp, 'topic'>[] = [
     status: 'reviewed',
     contentSha256: 'fbdd4826c5e930620079f9bd3ad86e8f497a023c6bde5a6f7c4e626c500cb01d',
     envelopeSha256: '15b227bc4ff3bd5c67d6cdfbb44dce13b0c2450f4d81c9872774565890c31ace',
+  },
+  {
+    id: 'accounting-create-customer-invoice',
+    catalogVersion: TRADE_GUIDANCE_VERSION,
+    question: 'How do I create a customer invoice?',
+    answer:
+      'In the Accounting dashboard, open the Receivables panel and expand to “Invoices”. Select “New Invoice”, fill in the customer, transaction type and invoice details, then select “Save as Draft”. “Submit for Approval” also creates a draft. Posting is a separate action for an authorized user.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/accounting/AccountingKpiPanel.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/accounting/tables/AccountsReceivableTable.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/accounting/forms/NewInvoiceForm.tsx',
+      'apps/accounting-service/src/ledger/receivables.controller.ts',
+    ],
+    applicability:
+      'Applies to manually entered invoices. Viewing, creating and posting require separate Receivables permissions. Ask Accounting to confirm the transaction type.',
+    verification: {
+      navigation: [
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/AccountingKpiPanel.tsx',
+          'accountsreceivable/invoices',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/tables/AccountsReceivableTable.tsx',
+          'New Invoice',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/forms/NewInvoiceForm.tsx',
+          'Save as Draft',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/forms/NewInvoiceForm.tsx',
+          'Submit for Approval',
+        ],
+      ],
+      permissions: ['RECEIVABLES_VIEW', 'RECEIVABLES_CREATE', 'RECEIVABLES_POST'],
+    },
+    status: 'reviewed',
+    contentSha256: '747494d13809564f275f9b15fcca4b737d90103db2c63496584984d2dd61082d',
+    envelopeSha256: '54a903565e97114e13b94debe46b88e71e855db1dc2e0eda6eac193c36dda6d0',
+  },
+  {
+    id: 'accounting-create-supplier-bill',
+    catalogVersion: TRADE_GUIDANCE_VERSION,
+    question: 'How do I record a supplier bill?',
+    answer:
+      'In the Accounting dashboard, open the Payables panel and expand to “Bills”. Select “New Bill”, fill in the supplier, transaction type and bill details, then select “Save as Draft”. “Submit for Approval” also creates a draft. An authorized user opens the draft and selects “Post”.',
+    sources: [
+      'apps/web/work-phelo-web/src/components/organisms/accounting/AccountingKpiPanel.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/accounting/tables/BillsTable.tsx',
+      'apps/web/work-phelo-web/src/components/organisms/accounting/forms/NewInvoiceForm.tsx',
+      'apps/accounting-service/src/ledger/payables.controller.ts',
+    ],
+    applicability:
+      'Applies to manually entered bills. Viewing, creating and posting require separate Payables permissions. The bill does not have a separate approved state.',
+    verification: {
+      navigation: [
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/AccountingKpiPanel.tsx',
+          'expensesandpurchases/bills',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/tables/BillsTable.tsx',
+          'New Bill',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/forms/NewInvoiceForm.tsx',
+          'Save as Draft',
+        ],
+        [
+          'apps/web/work-phelo-web/src/components/organisms/accounting/forms/NewInvoiceForm.tsx',
+          'Submit for Approval',
+        ],
+      ],
+      permissions: ['PAYABLES_VIEW', 'PAYABLES_CREATE', 'PAYABLES_POST'],
+    },
+    status: 'reviewed',
+    contentSha256: '38b03d9c72626fec4f0fd5535399ea75425695f8d2fe899e17e742be43a38def',
+    envelopeSha256: 'ee5788ee369d9681af9b8bb040fa50d2870fae750e456450ec0eed3787f5f206',
   },
 ];

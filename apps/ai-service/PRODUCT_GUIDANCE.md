@@ -179,3 +179,31 @@ reference, plus the fixed provider configuration. Balances, journal lines,
 invoices, bank details, tenant IDs, and prior turns stay inside WorkPhelo.
 For actual figures, tax treatment, posting decisions or approval status, use
 the Accounting module with the appropriate access or contact the accountant.
+
+## DEV Receivables and Payables chat guidance
+
+The two trade topics add two starters and four follow-ups under
+`workphelo-dev-contextual-guidance-v5`. The existing 31 DEV pins and public
+catalog retain their exact request bytes. The persistent policy remains bounded
+at 37 entries and 5 KiB. Time-bound policies retain the 4 KiB and four-entry
+limits. The global spending cap and principal limits retain their existing
+rules.
+
+| Workflow | Verified behavior and scope |
+| --- | --- |
+| Customer invoices | The Receivables dashboard panel opens **Invoices** and **New Invoice**. **Save as Draft** and **Submit for Approval** both create a draft. A user with posting access can post it or reject it with a reason. A rejected draft is never posted. The reviewed how-to covers manual invoices. |
+| Supplier bills | The Payables dashboard panel opens **Bills** and **New Bill**. The shared form creates a draft. Users with Payables posting access post the draft. The bill has no separate approved or rejected state. A payment request has its own lifecycle. |
+| Direct settlements | **Transactions** offers **Receive Payment** for an eligible posted invoice and **Make Payment** for an eligible posted bill. The form creates, posts and allocates the settlement in separate steps. Check the WorkPhelo record if the workflow stops partway. The backend checks permission, counterparty, currency, and outstanding amounts. |
+| Other corrections | Credit notes, allocation reversal, settlement reversal, and void or restore flows exist. Their controls depend on document status, source, permission, and fiscal period. Credit-note application, source workflows, and correction advice are deferred from this release. |
+| Aging | **Financial Reports → Aged Receivable** and **Aged Payable** show outstanding posted items by party and currency as at the selected date. Aging uses due dates. Statements and balances exist in Accounting and require the appropriate read permission. |
+
+Each new entry references implementation and declares UI evidence markers and
+backend permission names. Tests check those markers, source files, unique IDs
+and questions, and reachability of every topic. Changes to the workflow still
+need a source review. The markers are change detectors and do not prove that a
+screen is reachable for every role. Content versions and the environment
+allowlist still require two independent updates, because the latter restricts
+which reviewed guidance can reach the provider.
+
+The provider receives only the exact reviewed question and its fixed generic
+facts. Guidance has no paths to read financial records or invoke ERP actions.

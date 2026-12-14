@@ -34,7 +34,9 @@ export function isDevPilotPolicyActive(policy: DevLivePilotPolicy, now = Date.no
 
 function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
   const invalid = () => new RuntimeConfigurationError('AI_DEV_LIVE_PILOT_POLICY');
-  if (typeof raw !== 'string' || Buffer.byteLength(raw) > 4096) throw invalid();
+  if (typeof raw !== 'string') throw invalid();
+  const policyBytes = Buffer.byteLength(raw);
+  if (policyBytes > 5120) throw invalid();
   const exact = (value: unknown, keys: string[]): value is Record<string, unknown> =>
     !!value &&
     typeof value === 'object' &&
@@ -63,7 +65,7 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
     value.expiresAtMs > value.validFromMs &&
     value.expiresAtMs - value.validFromMs <= 8 * 3600_000;
   if (
-    (!persistent && !timeBound) ||
+    (!persistent && (!timeBound || policyBytes > 4096)) ||
     !exact(
       value,
       persistent
@@ -79,7 +81,7 @@ function parseDevLivePolicy(raw: unknown): DevLivePilotPolicy {
     value.principals.length > 10 ||
     !Array.isArray(value.entries) ||
     value.entries.length < 1 ||
-    value.entries.length > (persistent ? 31 : 4)
+    value.entries.length > (persistent ? 37 : 4)
   )
     throw invalid();
   const principals = value.principals.map((item: unknown) => {

@@ -1700,6 +1700,12 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       const accountingLedger = compiled.find(
         ({ binding }) => binding.entryId === 'accounting-view-ledger-activity',
       )!;
+      const payableStarter = compiled.find(
+        ({ binding }) => binding.entryId === 'accounting-create-supplier-bill',
+      )!;
+      const payableAging = compiled.find(
+        ({ binding }) => binding.entryId === 'accounting-view-aged-payables',
+      )!;
       const policyEntries = [
         ...entries,
         followUp,
@@ -1708,6 +1714,8 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         correction,
         accountingStarter,
         accountingLedger,
+        payableStarter,
+        payableAging,
       ];
       const tenantId = randomUUID();
       const userId = randomUUID();
@@ -1725,6 +1733,8 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         [correction.input.question, 'Use Report Missed Entry to request a correction.'],
         [accountingStarter.input.question, 'Open Trial Balance in Financial Reports.'],
         [accountingLedger.input.question, 'Open Ledger Activity for the account.'],
+        [payableStarter.input.question, 'Open Bills from the Payables dashboard panel.'],
+        [payableAging.input.question, 'Open Aged Payable in Financial Reports.'],
       ]);
       const verifiedCalls: string[] = [];
       const observations = jest
@@ -1775,7 +1785,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           policy: {
             revision: 2,
             mode: 'persistent' as const,
-            budgetMicros: 23936,
+            budgetMicros: 28288,
             principals: [
               { tenantId, userId },
               { tenantId, userId: otherUserId },
@@ -1802,7 +1812,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           eligible: true,
           inferenceAvailable: true,
           livePilot: {
-            questions: [...entries, clockStarter, accountingStarter].map(
+            questions: [...entries, clockStarter, accountingStarter, payableStarter].map(
               ({ input }) => input.question,
             ),
             topics: [
@@ -1841,6 +1851,12 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
                 label: 'Accounting · Financial Reports',
                 question: accountingStarter.input.question,
                 followUps: [accountingLedger.input.question],
+              },
+              {
+                id: 'accounting-create-supplier-bill',
+                label: 'Accounting · Payables',
+                question: payableStarter.input.question,
+                followUps: [payableAging.input.question],
               },
             ],
           },
@@ -2171,6 +2187,27 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           answers.get(accountingLedger.input.question),
         );
 
+        await sendLeave(payableAging.input.question).expect(400);
+        const requestToPay = await sendLeave('Pay the supplier bill for me.');
+        expect([400, 503]).toContain(requestToPay.status);
+        expect(verifiedCalls).toHaveLength(10);
+        expectedInput = payableStarter.input;
+        await sendLeave(payableStarter.input.question).expect(201);
+        expectedInput = payableAging.input;
+        const agingKey = randomUUID();
+        const agingReceipt = await sendLeave(payableAging.input.question, agingKey).expect(201);
+        await sendLeave(payableAging.input.question, agingKey).expect(201, agingReceipt.body);
+        expect(verifiedCalls).toHaveLength(12);
+        const storedAgingTurn = await db.aiConversationMessage.findMany({
+          where: { conversationId: (fresh.body as { id: string }).id },
+          orderBy: { sequence: 'desc' },
+          take: 2,
+        });
+        expect(storedAgingTurn.map(({ role }) => role)).toEqual(['ASSISTANT', 'USER']);
+        expect(JSON.stringify(storedAgingTurn)).not.toContain(
+          answers.get(payableAging.input.question),
+        );
+
         expectedInput = input;
         providerDelayMs = 15500;
         const uncertainKey = randomUUID();
@@ -2186,7 +2223,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           randomUUID(),
           token,
         ).expect(429);
-        expect(verifiedCalls).toHaveLength(11);
+        expect(verifiedCalls).toHaveLength(13);
         expect(aborted).toBe(1);
         expect(
           await db.aiDevPilotAttempt.findFirst({ where: { completedAt: null } }),
@@ -2197,7 +2234,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           providerRequestId: null,
           providerResponseId: null,
         });
-        expect(await db.aiDevPilotAttempt.count()).toBe(11);
+        expect(await db.aiDevPilotAttempt.count()).toBe(13);
         await call(h, 'GET', target, undefined, undefined, token).expect(200, afterSlow.body);
 
         await h.dispose();
@@ -2205,7 +2242,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         h = await harness(livePilotDatabase, false, pilotHarness);
         await uncertain().expect(503);
         await call(h, 'GET', target, undefined, undefined, h.token(userId, tenantId)).expect(200);
-        expect(verifiedCalls).toHaveLength(11);
+        expect(verifiedCalls).toHaveLength(13);
       } finally {
         observations.mockRestore();
         await h?.dispose();
