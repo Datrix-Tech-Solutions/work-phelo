@@ -9,7 +9,7 @@ on:
         required: true
         default: false
       web_reviewed:
-        description: Deploy the exact reviewed PR 903 web image
+        description: Deploy the exact reviewed PR 905 web image
         type: boolean
         required: false
         default: false
@@ -97,22 +97,24 @@ jobs:
           ref: ${{ env.CHECKOUT_REF }}
           fetch-depth: 0
 
-      - name: Identify the one-time reviewed web rollout setup
+      - name: Identify a reviewed web rollout configuration-only push
         if: github.event_name == 'push'
         id: reviewed-web-setup
         env:
           PREVIOUS_PUSH: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          if git merge-base --is-ancestor "$PREVIOUS_PUSH" "$GITHUB_SHA" &&
-              ! git cat-file -e "$PREVIOUS_PUSH:.github/scripts/deploy-dev-reviewed-web.sh" 2>/dev/null; then
+          if git merge-base --is-ancestor "$PREVIOUS_PUSH" "$GITHUB_SHA"; then
             setup_files="$(git diff --name-only "$PREVIOUS_PUSH" "$GITHUB_SHA")"
-            expected_files="$(printf '%s\n' \
+            pin_files="$(printf '%s\n' \
               .github/scripts/deploy-dev-reviewed-web.sh \
-              .github/scripts/deploy-dev.sh \
               .github/workflows/deploy-dev.yml \
               apps/ai-service/src/dev-deployment.spec.ts)"
-            if [[ "$setup_files" == "$expected_files" ]] && git cat-file -e "$GITHUB_SHA:.github/scripts/deploy-dev-reviewed-web.sh"; then
+            # Only the reviewed web pin, its dispatch configuration, and the contract test.
+            # This push does not advance the ordinary deployment baseline.
+            if [[ "$setup_files" == "$pin_files" ]] &&
+                git cat-file -e "$PREVIOUS_PUSH:.github/scripts/deploy-dev-reviewed-web.sh" &&
+                git cat-file -e "$GITHUB_SHA:.github/scripts/deploy-dev-reviewed-web.sh"; then
               echo 'only=true' >> "$GITHUB_OUTPUT"
             fi
           fi
@@ -499,7 +501,7 @@ jobs:
       - name: Verify web source matches the reviewed release
         run: |
           set -euo pipefail
-          reviewed=35552d29e4f3ea18f43869951ce2c5a9db5dedf4
+          reviewed=38acd1bc6bb9c6d33946f135dcf39d9f17ffc9ed
           git merge-base --is-ancestor "$reviewed" "$GITHUB_SHA"
           git diff --quiet "$reviewed" "$GITHUB_SHA" -- apps/web/work-phelo-web infrastructure/docker-compose.dev.yml
       - name: Replace only the existing DEV web container
