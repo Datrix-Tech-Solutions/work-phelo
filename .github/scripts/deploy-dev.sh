@@ -17,6 +17,9 @@ HELPER_FILE="${DEPLOY_PATH}/.github/scripts/deploy-common.sh"
 # shellcheck source=/dev/null
 source "$HELPER_FILE"
 
+exec 9>"$DEPLOY_PATH/.dev-deploy.lock"
+flock -n 9 || die "Another DEV deployment is running"
+
 section "WorkPhelo Dev Deployment"
 log "SHA: ${BUILD_SHA:-unknown}"
 log "Ref: ${BUILD_REF:-unknown}"
@@ -115,8 +118,12 @@ running_guarded_image() {
   [[ "$container" =~ ^[a-f0-9]{12,64}$ ]] || return 1
   state="$(docker inspect --format '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}} {{.Config.Image}} {{.Image}}{{end}}' "$container")" || return 1
   read -r health ref digest <<< "$state"
-  [[ "$health" == healthy && "$ref" == "$IMAGE_PREFIX/$repository:"* && "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
-  is_sha_tagged_workphelo_ref "$ref" || return 1
+  [[ "$health" == healthy && "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+  if [[ "$repository" == nextjs-web && "$ref" == "$IMAGE_PREFIX/nextjs-web@sha256:"* ]]; then
+    [[ "${ref##*@sha256:}" =~ ^[a-f0-9]{64}$ ]] || return 1
+  else
+    [[ "$ref" == "$IMAGE_PREFIX/$repository:"* ]] && is_sha_tagged_workphelo_ref "$ref" || return 1
+  fi
   local_digest="$(docker image inspect --format '{{.Id}}' "$ref")" || return 1
   [[ "$local_digest" == "$digest" ]] || return 1
   printf '%s\n' "$ref"

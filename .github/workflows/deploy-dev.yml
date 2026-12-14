@@ -8,6 +8,11 @@ on:
         type: boolean
         required: true
         default: false
+      web_reviewed:
+        description: Deploy the exact reviewed PR 903 web image
+        type: boolean
+        required: false
+        default: false
   push:
     branches: [dev]
 
@@ -32,7 +37,7 @@ env:
 jobs:
   quality-gates:
     name: Quality Gates
-    if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || inputs.ai_live)
+    if: github.ref == 'refs/heads/dev' && !inputs.web_reviewed && (github.event_name == 'push' || inputs.ai_live)
     runs-on: ubuntu-latest
 
     steps:
@@ -92,6 +97,26 @@ jobs:
           ref: ${{ env.CHECKOUT_REF }}
           fetch-depth: 0
 
+      - name: Identify the one-time reviewed web rollout setup
+        if: github.event_name == 'push'
+        id: reviewed-web-setup
+        env:
+          PREVIOUS_PUSH: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if git merge-base --is-ancestor "$PREVIOUS_PUSH" "$GITHUB_SHA" &&
+              ! git cat-file -e "$PREVIOUS_PUSH:.github/scripts/deploy-dev-reviewed-web.sh" 2>/dev/null; then
+            setup_files="$(git diff --name-only "$PREVIOUS_PUSH" "$GITHUB_SHA")"
+            expected_files="$(printf '%s\n' \
+              .github/scripts/deploy-dev-reviewed-web.sh \
+              .github/scripts/deploy-dev.sh \
+              .github/workflows/deploy-dev.yml \
+              apps/ai-service/src/dev-deployment.spec.ts)"
+            if [[ "$setup_files" == "$expected_files" ]] && git cat-file -e "$GITHUB_SHA:.github/scripts/deploy-dev-reviewed-web.sh"; then
+              echo 'only=true' >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
       - name: Select the last successful DEV deployment as the comparison base
         if: github.event_name == 'push'
         id: baseline
@@ -103,18 +128,22 @@ jobs:
           base="$PREVIOUS_PUSH"
           candidates="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-dev.yml/runs" \
             -f branch=dev -f event=push -f status=success -f per_page=30 \
-            --jq ".workflow_runs[] | .head_sha")"
-          for candidate in $candidates; do
-            if [[ "$candidate" != "$GITHUB_SHA" ]] && git merge-base --is-ancestor "$candidate" "$GITHUB_SHA"; then
+            --jq '.workflow_runs[] | [.id, .head_sha] | @tsv')"
+          while read -r candidate_run candidate; do
+            if [[ -n "$candidate" && "$candidate" != "$GITHUB_SHA" ]] &&
+                git merge-base --is-ancestor "$candidate" "$GITHUB_SHA"; then
+              deployed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$candidate_run/jobs" \
+                --jq '.jobs[] | select(.name == "Deploy to Dev" and .conclusion == "success") | .id')"
+              [[ -n "$deployed" ]] || continue
               base="$candidate"
               break
             fi
-          done
+          done <<< "$candidates"
           [[ "$base" =~ ^[a-f0-9]{40}$ ]]
           echo "sha=$base" >> "$GITHUB_OUTPUT"
 
       - name: Detect changed services
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.reviewed-web-setup.outputs.only != 'true'
         id: filter
         uses: dorny/paths-filter@v4
         with:
@@ -454,3 +483,49 @@ jobs:
           command_timeout: 60m
           script_path: .github/scripts/deploy-dev.sh
           envs: GHCR_TOKEN,GHCR_USERNAME,DATABASE_URL,RABBITMQ_URL,JWT_SECRET,ALLOWED_ORIGINS,AUTH_FRONTEND_BASE_URL,AUTH_CAREERS_SITE_URL,AUTH_COOKIE_SECURE,AUTH_COOKIE_SAME_SITE,AUTH_GOOGLE_CLIENT_ID,AUTH_GOOGLE_CLIENT_SECRET,AUTH_GOOGLE_CALLBACK_URL,AUTH_MICROSOFT_CLIENT_ID,AUTH_MICROSOFT_CLIENT_SECRET,AUTH_MICROSOFT_CALLBACK_URL,NOTIFY_RESEND_API_KEY,NOTIFY_RESEND_FROM_EMAIL,NOTIFY_SMS_PROVIDER,NOTIFY_TERMII_API_KEY,NOTIFY_TERMII_SENDER_ID,NOTIFY_PILOSMS_API_KEY,NOTIFY_PILOSMS_SENDER_ID,NOTIFY_SASUSYNC_API_KEY,NOTIFY_SASUSYNC_SENDER_ID,NOTIFY_SASUSYNC_BASE_URL,NOTIFY_SASUSYNC_SANDBOX,NOTIFY_AGOOSMS_API_KEY,NOTIFY_AGOOSMS_BASE_URL,NOTIFY_AGOOSMS_SANDBOX,NOTIFY_AGOOSMS_SANDBOX_PATH,NOTIFY_AGOOSMS_LIVE_PATH,MARKETING_SMS_SENDER_READINESS_MODE,MARKETING_SMS_SENDER_PROVIDER_STATUS_MAX_AGE_HOURS,SUPER_ADMIN_PASSWORD,SUPER_ADMIN_EMAIL,HR_FIELD_ENCRYPTION_KEY,HR_FIELD_HMAC_KEY,BUILD_SHA,BUILD_REF,IMAGE_PREFIX,CHANGED_SERVICES,WEB_PUBLIC_API_URL,WEB_PUBLIC_APP_BASE_URL,AUTH_TENANT_ASSET_STORAGE_PROVIDER,AUTH_TENANT_ASSET_S3_BUCKET,AUTH_TENANT_ASSET_S3_REGION,AUTH_TENANT_ASSET_S3_PREFIX,AUTH_TENANT_ASSET_SIGNED_URL_TTL_SECONDS,AUTH_TENANT_ASSET_CLOUDINARY_ROOT_FOLDER,CLOUDINARY_CLOUD_NAME,CLOUDINARY_API_KEY,CLOUDINARY_API_SECRET,REINSURANCE_DOCUMENT_STORAGE_PROVIDER,REINSURANCE_DOCUMENT_CLOUDINARY_ROOT_FOLDER,REINSURANCE_DOCUMENT_SIGNED_URL_TTL_SECONDS,INTERNAL_SERVICE_AUTH_SECRET,INTERNAL_SERVICE_AUTH_ALLOWED_SERVICES,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AUTH_SERVICE_URL,REINSURANCE_TENANT_PROFILE_CACHE_TTL_SECONDS,AI_DEV_LIVE_PILOT_ENABLED,DEV_AI_ADMISSION_REDIS_IMAGE,DEV_AI_ADMISSION_REDIS_ACL_FILE,DEV_AI_DATABASE_URL,AI_DEV_OPENAI_API_KEY,AI_DEV_LIVE_PILOT_POLICY,AI_REQUEST_SIGNING_KEY,AI_REQUEST_SIGNING_KEY_ID,AI_REQUEST_VERIFICATION_KEYS,AI_MESSAGE_ENCRYPTION_KEYS,AI_MESSAGE_ENCRYPTION_ACTIVE_KEY_ID,AI_FINGERPRINT_KEYS,AI_FINGERPRINT_ACTIVE_KEY_ID,AI_ADMISSION_REDIS_URL,AI_ADMISSION_KEY_HMAC_SECRET,DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS,DEV_AI_SHARED_DB_TARGET_SHA256,DEV_AI_EXPLICIT_ROLLOUT,DEV_AI_MAINTENANCE_OFF
+
+  reviewed-web:
+    if: github.repository == 'Datrix-Tech-Solutions/work-phelo' && github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' && inputs.web_reviewed && !inputs.ai_live
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      contents: read
+    environment: dev
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify web source matches the reviewed release
+        run: |
+          set -euo pipefail
+          reviewed=35552d29e4f3ea18f43869951ce2c5a9db5dedf4
+          git merge-base --is-ancestor "$reviewed" "$GITHUB_SHA"
+          git diff --quiet "$reviewed" "$GITHUB_SHA" -- apps/web/work-phelo-web infrastructure/docker-compose.dev.yml
+      - name: Replace only the existing DEV web container
+        env:
+          RECOVERY: ${{ vars.DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS }}
+          DEV_HOST: ${{ vars.DEV_SERVER_HOST }}
+          DEV_USER: ${{ vars.DEV_SERVER_USER }}
+          DEV_HOST_KEY: ${{ vars.DEV_AI_BOOTSTRAP_SSH_HOST_KEY }}
+          DEV_HOST_FINGERPRINT: ${{ vars.DEV_AI_BOOTSTRAP_SSH_FINGERPRINT }}
+          DEV_SSH_KEY: ${{ secrets.DEV_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$RECOVERY" == true && -n "$DEV_SSH_KEY" ]]
+          [[ "$DEV_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "$DEV_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]
+          [[ "$DEV_HOST_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ && "$DEV_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]
+          umask 077
+          folder="$(mktemp -d "$RUNNER_TEMP/dev-reviewed-web.XXXXXX")"
+          trap 'rm -f -- "$folder/identity" "$folder/known_hosts"; rmdir -- "$folder"' EXIT
+          fingerprint="$(printf '%s\n' "$DEV_HOST_KEY" | ssh-keygen -lf - | awk '{print $2}')"
+          [[ "$fingerprint" == "$DEV_HOST_FINGERPRINT" ]]
+          printf '%s\n' "$DEV_SSH_KEY" > "$folder/identity"
+          printf '%s %s\n' "$DEV_HOST" "$DEV_HOST_KEY" > "$folder/known_hosts"
+          unset DEV_SSH_KEY
+          timeout 300s ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
+            -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$folder/known_hosts" \
+            -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes \
+            -i "$folder/identity" -l "$DEV_USER" -- "$DEV_HOST" "bash -se -- $RECOVERY" \
+            < .github/scripts/deploy-dev-reviewed-web.sh

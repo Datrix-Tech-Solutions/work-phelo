@@ -2,7 +2,8 @@ import { listDevLiveGuidance } from './inference/dev-live-guidance';
 import 'reflect-metadata';
 import { INestApplication, Type } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { readFileSync } from 'fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'node:os';
 import fs from 'node:fs/promises';
 import { checkDevEgress } from './config/dev-egress-gate';
 import { createHash } from 'crypto';
@@ -1062,6 +1063,167 @@ describe('DEV eligibility-only deployment contract', () => {
     ).toBe(1);
   });
 
+  describe('reviewed DEV web rollout', () => {
+    const host = readFileSync(join(root, '.github/scripts/deploy-dev-reviewed-web.sh'), 'utf8');
+    const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
+    const webJob = workflow.split('\n  reviewed-web:')[1];
+    const prior = 'ghcr.io/datrix-tech-solutions/work-phelo/nextjs-web:' + 'a'.repeat(40);
+    const staged =
+      'ghcr.io/datrix-tech-solutions/work-phelo/nextjs-web@sha256:' +
+      'f055f32143a94ca0ab17ad16d73570716a957399dd93dae257edd2a597c68124';
+
+    function run(scenario: string, recovery = 'true') {
+      const fixture = mkdtempSync(join(tmpdir(), 'dev-web-rollout-'));
+      const envFile = join(fixture, '.compose.dev.env');
+      const original = 'DEPLOY_ENV=dev\nNEXTJS_IMAGE=' + prior + '\nAUTH_IMAGE=preserve\n';
+      writeFileSync(envFile, original);
+      writeFileSync(join(fixture, 'active'), prior + '\n');
+      mkdirSync(join(fixture, 'infrastructure'));
+      writeFileSync(join(fixture, 'infrastructure/docker-compose.dev.yml'), 'fixture');
+      const mocks = `
+        flock() { [[ "$SCENARIO" != locked ]]; }
+        sha256sum() {
+          if [[ "$SCENARIO" == drift ]]; then printf 'drift -\n';
+          else printf 'ff7e47f76edcfafdbb484cf90e92791838eed4d6abb50636b8a94646818c3b99 -\n'; fi
+        }
+        curl() {
+          if [[ "\${*: -1}" == */health ]]; then return 0; fi
+          printf 'Matches approved guidance:\n'
+        }
+        docker() {
+          case "$1:\${2:-}" in
+            image:inspect)
+              [[ "$SCENARIO" != missing || "$5" != "$CANDIDATE" ]] || return 1
+              printf 'sha256:%064d\n' 0
+              ;;
+            compose:--project-name)
+              local file="$5"
+              shift 7
+              if [[ "$*" == 'ps -q nextjs' ]]; then
+                printf 'aaaaaaaaaaaa\n'
+              elif [[ "$*" == 'up -d --no-deps --no-build --pull never nextjs' ]]; then
+                sed -n 's/^NEXTJS_IMAGE=//p' "$file" > "$FIXTURE/active"
+                cat "$FIXTURE/active" >> "$FIXTURE/updates"
+              else
+                touch "$FIXTURE/unexpected"
+                return 1
+              fi
+              ;;
+            inspect:--format)
+              printf 'true healthy %s sha256:%064d\n' "$(cat "$FIXTURE/active")" 0
+              ;;
+            ps:--no-trunc)
+              printf '%064d ai-service\n%064d api-gateway\n%064d auth-service\n' 1 2 3
+              if [[ "$SCENARIO" == concurrent && -f "$FIXTURE/updates" ]]; then
+                printf '%064d hr-service\n' 5
+              else
+                printf '%064d hr-service\n' 4
+              fi
+              ;;
+            exec:aaaaaaaaaaaa)
+              if [[ "$SCENARIO" != missing_assets ]]; then printf '/app/.next/static/chunks/fixture.js\n'; fi
+              ;;
+            *)
+              touch "$FIXTURE/unexpected"
+              return 1
+              ;;
+          esac
+        }
+      `;
+      try {
+        const result = spawnSync(
+          'bash',
+          [
+            '-c',
+            mocks + '\n' + host.replace(/^deploy_path=.*$/m, 'deploy_path="$FIXTURE"'),
+            'test',
+            recovery,
+          ],
+          {
+            env: {
+              PATH: process.env.PATH,
+              FIXTURE: fixture,
+              SCENARIO: scenario,
+              CANDIDATE: staged,
+            },
+            encoding: 'utf8',
+            timeout: 8000,
+          },
+        );
+        const updates = (() => {
+          try {
+            return readFileSync(join(fixture, 'updates'), 'utf8').trim().split('\n');
+          } catch {
+            return [];
+          }
+        })();
+        expect(() => readFileSync(join(fixture, 'unexpected'))).toThrow();
+        return { ...result, updates, env: readFileSync(envFile, 'utf8'), original };
+      } finally {
+        rmSync(fixture, { recursive: true, force: true });
+      }
+    }
+
+    it('shares DEV deployment serialization and keeps the host and image inputs fixed', () => {
+      expect(workflow).toContain('group: deploy-dev-${{ github.ref }}');
+      expect(webJob).toContain("github.ref == 'refs/heads/dev'");
+      expect(webJob).toContain('inputs.web_reviewed && !inputs.ai_live');
+      expect(workflow).toContain('!inputs.web_reviewed && (');
+      expect(workflow).toContain("steps.reviewed-web-setup.outputs.only != 'true'");
+      expect(workflow).toContain('.name == "Deploy to Dev" and .conclusion == "success"');
+      expect(workflow).toContain(
+        '! git cat-file -e "$PREVIOUS_PUSH:.github/scripts/deploy-dev-reviewed-web.sh"',
+      );
+
+      expect(webJob).toContain('StrictHostKeyChecking=yes');
+      expect(webJob).not.toContain('DATABASE_URL');
+      expect(host).toContain('flock -n 9');
+      expect(script).toContain('flock -n 9');
+      expect(script).toContain('nextjs-web@sha256:');
+      expect(host).toContain(
+        createHash('sha256')
+          .update(readFileSync(join(root, 'infrastructure/docker-compose.dev.yml')))
+          .digest('hex'),
+      );
+    });
+
+    it('replaces only nextjs with the reviewed cached digest and changes only its image setting', () => {
+      const result = run('healthy');
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+      expect(result.updates).toEqual([staged]);
+      expect(result.env).toBe(result.original.replace(prior, staged));
+    });
+
+    it.each(['missing', 'drift', 'locked'])(
+      'does not replace anything when preflight is %s',
+      (scenario) => {
+        const result = run(scenario);
+        expect(result.status).toBe(1);
+        expect(result.updates).toEqual([]);
+        expect(result.env).toBe(result.original);
+      },
+    );
+
+    it('rejects a deployment with recovery disabled', () => {
+      const result = run('healthy', 'false');
+      expect(result.status).toBe(1);
+      expect(result.updates).toEqual([]);
+      expect(result.env).toBe(result.original);
+    });
+
+    it.each(['missing_assets', 'concurrent'])(
+      'restores nextjs when verification fails: %s',
+      (scenario) => {
+        const result = run(scenario);
+        expect(result.status).toBe(1);
+        expect(result.updates).toEqual([staged, prior]);
+        expect(result.stderr).toContain('restored the previous healthy image');
+        expect(result.env).toBe(result.original);
+      },
+    );
+  });
+
   it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
@@ -1123,7 +1285,6 @@ describe('DEV eligibility-only deployment contract', () => {
       'dev-deployment-plan',
       'DEV_DATABASE_OPERATIONS_APPROVED_SHA',
       '.dev-deploy/',
-      'flock -n',
     ])
       expect(workflow + script).not.toContain(value);
     const helper = join(root, '.github/scripts/deploy-common.sh');
