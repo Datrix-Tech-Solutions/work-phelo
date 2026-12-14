@@ -13,6 +13,7 @@ import {
   useDeleteAiConversation,
   useSendAiQuestion,
 } from '@/hooks/useAiConversations';
+import { previewReviewedIntent } from '@/lib/ai/reviewedIntent';
 import { cardClass, cn } from '@/lib/utils';
 
 const formatDate = (iso: string) =>
@@ -144,7 +145,7 @@ function Composer({
   draft: string;
   onDraftChange: (draft: string) => void;
   canSend: boolean;
-  onSend: () => void;
+  onSend: (content: string) => void;
   previousQuestion?: string;
 }) {
   const eligibility = useAiEligibility().data;
@@ -167,11 +168,13 @@ function Composer({
       sublabel: pilot?.topics?.find((topic) => topic.question === question)?.label,
     })),
   ];
-  const alias = pilot?.aliases?.find(({ text }) => text === draft);
-  const recognized = suggestions.some(({ value }) => value === (alias?.question ?? draft));
-  const unsupported = !!pilot && !!draft.trim() && !recognized;
+  const preview = pilot && previewReviewedIntent(draft, pilot);
+  const question = preview?.status === 'matched' ? preview.question : undefined;
+  const recognized = suggestions.some(({ value }) => value === question);
+  const hasDraft = !!draft.trim();
+  const unsupported = !!pilot && hasDraft && !recognized;
   const submit = () => {
-    if (!unsupported && canSend) onSend();
+    if (hasDraft && !unsupported && canSend) onSend(pilot ? draft : draft.trim());
   };
 
   return (
@@ -185,14 +188,18 @@ function Composer({
           onChange={onDraftChange}
         />
         {pilot && (
-          <p className="px-1 pt-1 text-xs text-gray-600">
-            {unsupported
-              ? 'This wording or follow-up is unavailable here. Choose a suggestion. Chat cannot look up private records or take actions.'
-              : alias
-                ? 'Matches approved guidance: ' + alias.question
-                : activeTopic
-                  ? activeTopic.label + ' guidance · Switch topics with a starter question.'
-                  : 'Choose a product guidance question. Chat cannot look up tenant records.'}
+          <p aria-live="polite" className="px-1 pt-1 text-xs text-gray-600">
+            {preview?.status === 'ambiguous'
+              ? 'This wording matches more than one question. Choose a suggestion.'
+              : unsupported && question
+                ? 'That follow-up needs its own topic. Choose a starter question or an available follow-up.'
+                : unsupported
+                  ? 'This wording is unsupported. Choose a suggestion. Chat cannot look up private records or take actions.'
+                  : question
+                    ? 'Matches approved guidance: ' + question
+                    : activeTopic
+                      ? activeTopic.label + ' guidance · Switch topics with a starter question.'
+                      : 'Choose a product guidance question. Chat cannot look up tenant records.'}
           </p>
         )}
       </div>
@@ -295,15 +302,14 @@ function ConversationView({
       ? lastQuestion.content
       : undefined;
   const canSend = !readOnly && !send.isPending && conversation.isSuccess;
-  const ask = (text: string) => {
-    const content = text.trim();
+  const ask = (content: string) => {
     if (!content || !canSend) return false;
     setCountAtSend(messages.length);
     send.mutate(content);
     return true;
   };
-  const sendDraft = () => {
-    if (ask(draft)) setDraft('');
+  const sendDraft = (content: string) => {
+    if (ask(content)) setDraft('');
   };
 
   return (
@@ -411,8 +417,7 @@ function NewConversation({
   const create = useCreateAiConversation();
   const [draft, setDraft] = useState('');
 
-  const start = () => {
-    const question = draft.trim();
+  const start = (question: string) => {
     if (!question || create.isPending) return;
     create.mutate(undefined, { onSuccess: (c) => onStarted(c.id, question) });
   };

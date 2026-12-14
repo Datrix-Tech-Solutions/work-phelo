@@ -210,8 +210,12 @@ facts. Guidance has no paths to read financial records or invoke ERP actions.
 
 ### Reviewed DEV question aliases
 
-The contextual DEV pilot accepts the exact alternate phrasings below. The server
-matches the whole string, including case, punctuation, and spacing. It applies
+The contextual DEV pilot accepts the whole reviewed phrases below. For inputs
+up to 256 ASCII characters, it compares case-insensitively, collapses spaces and
+tabs, and permits one optional terminal period or question mark. It preserves
+all words, digits, and internal punctuation. Newlines, changes to internal
+clauses, unsupported languages, and ambiguous normalized matches are denied.
+Exact reviewed phrases remain available. It applies
 the same signed request, principal, policy pin, and completed-topic checks as for
 the corresponding canonical question. Attendance history requires an active
 Time Clock topic.
@@ -227,15 +231,34 @@ Time Clock topic.
 | Where do I create an invoice?            | `accounting-create-customer-invoice` |
 | Where do I enter a supplier bill?        | `accounting-create-supplier-bill`    |
 
+| I want to request some leave. How do I do it? | `hr-request-leave` |
+| Where can I create an invoice? | `accounting-create-customer-invoice` |
+| Can you show me how to record my working hours? | `hr-log-own-timesheet` |
+| Where can I enter a supplier bill? | `accounting-create-supplier-bill` |
+| Where do I check my attendance history? | `hr-view-own-attendance-history` |
+| How can I set up my chart of accounts? | `accounting-set-up-chart` |
+
 Eligibility can include `livePilot.aliases` for pins available to the signed-in
-principal. The chat composer shows the resolved canonical suggestion and keeps
+principal and advertises the comparison rule as `livePilot.normalization`.
+Earlier browser releases can continue to use exact suggestions. The chat composer shows the resolved canonical suggestion and keeps
 the suggestion selector available. The server independently validates browser
 submissions. Unrecognized text, private-data questions, action requests, and
 combined or negated questions remain blocked.
 
+The Gateway validates request framing, authentication, and current membership
+before signing the submitted text. The AI service validates the proof and
+matches the whole phrase locally before any provider reservation or dispatch.
 Signed requests and idempotency bind the exact submitted text. The saved turn
 and provider envelope use the canonical question. The provider receives the
 existing fixed question and generic reference facts with the same serialized
 bytes and digest. Adding an alias does not add a disclosure approval or change
 the persistent policy or cumulative budget. The internal in-app guidance lookup
 continues to require an exact canonical ID or question.
+
+The evaluation in `dev-live-guidance.spec.ts` checks the canonical catalog,
+prior aliases, new wording, Unicode and formatting boundaries, ambiguous keys,
+and private-data, action, injection, negation, and compound requests. The signed
+integration suite checks context, policy and ownership limits and verifies the
+serialized body received by the mock provider. Inputs such as “Help me record
+my working hours” and “I need to create a supplier bill” stay unsupported
+because they can ask the assistant to perform the work.

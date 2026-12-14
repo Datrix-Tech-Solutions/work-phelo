@@ -1692,6 +1692,8 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
       )!;
       const attendanceAlias = 'How can I view my attendance history?';
       const starterAlias = 'Where should I start with WorkPhelo?';
+      const normalizedStarter = '  WHERE SHOULD I START WITH\tWORKPHELO  ';
+      const normalizedAttendance = 'WHERE DO I CHECK MY ATTENDANCE HISTORY';
       const [{ input }, employee, password, leave] = entries;
       const followUp = compiled.find(
         ({ binding }) => binding.entryId === 'employee-without-access',
@@ -1819,6 +1821,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           eligible: true,
           inferenceAvailable: true,
           livePilot: {
+            normalization: 'ascii-v1',
             questions: [...entries, clockStarter, accountingStarter, payableStarter].map(
               ({ input }) => input.question,
             ),
@@ -1830,6 +1833,18 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
               {
                 text: 'Where do I enter a supplier bill?',
                 question: payableStarter.input.question,
+              },
+              {
+                text: 'I want to request some leave. How do I do it?',
+                question: leave.input.question,
+              },
+              {
+                text: 'Where can I enter a supplier bill?',
+                question: payableStarter.input.question,
+              },
+              {
+                text: 'Where do I check my attendance history?',
+                question: attendanceHistory.input.question,
               },
             ],
             topics: [
@@ -1917,6 +1932,16 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
           expiresIn: -1,
         });
         await call(h, 'GET', target, undefined, undefined, expired).expect(401);
+        for (const denied of [h.token(), otherTenant, expired]) {
+          await call(
+            h,
+            'POST',
+            target + '/messages',
+            { content: normalizedStarter },
+            randomUUID(),
+            denied,
+          ).expect(denied === expired ? 401 : 403);
+        }
         h.state.authDelay = 400;
         h.state.dbDelay = 80;
         const savedBeforeAppend = await call(h, 'GET', target, undefined, undefined, token).expect(
@@ -1953,7 +1978,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         expect(verifiedCalls).toHaveLength(0);
         const turnKey = randomUUID();
         const append = () =>
-          call(h!, 'POST', target + '/messages', { content: starterAlias }, turnKey, token);
+          call(h!, 'POST', target + '/messages', { content: normalizedStarter }, turnKey, token);
         h.state.dbDelay = 60;
         const first = await append().expect(201);
         h.state.dbDelay = 0;
@@ -2143,7 +2168,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         await sendLeave(leaveBalance.input.question).expect(400);
         expect(verifiedCalls).toHaveLength(4);
         expectedInput = leave.input;
-        await sendLeave('Show me how to request leave.').expect(201);
+        await sendLeave('I WANT TO REQUEST SOME LEAVE. HOW DO I DO IT').expect(201);
         expectedInput = leaveBalance.input;
         const leaveKey = randomUUID();
         const balanceReceipt = await sendLeave(leaveBalance.input.question, leaveKey).expect(201);
@@ -2162,8 +2187,8 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         });
 
         await sendLeave(correction.input.question).expect(400);
-        await sendLeave(attendanceAlias).expect(400);
-        await sendLeave('Where do I create an invoice?').expect(503);
+        await sendLeave(normalizedAttendance).expect(400);
+        await sendLeave('where can i create an invoice').expect(503);
         for (const blocked of [
           'How much does this customer owe?',
           'Create an invoice for GHS 5,000.',
@@ -2250,8 +2275,8 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
         await sendLeave('Where do I clock in and out?').expect(201);
         expectedInput = attendanceHistory.input;
         const aliasKey = randomUUID();
-        const aliasReceipt = await sendLeave(attendanceAlias, aliasKey).expect(201);
-        await sendLeave(attendanceAlias, aliasKey).expect(201, aliasReceipt.body);
+        const aliasReceipt = await sendLeave(normalizedAttendance, aliasKey).expect(201);
+        await sendLeave(normalizedAttendance, aliasKey).expect(201, aliasReceipt.body);
         const aliasHistory = await call(h, 'GET', leaveTarget, undefined, undefined, token).expect(
           200,
         );
@@ -2263,7 +2288,7 @@ const livePilotDatabase = process.env.AI_TEST_DEV_LIVE_DATABASE_URL ?? databaseU
             ({ content }) => content === attendanceHistory.input.question,
           ),
         ).toMatchObject({ role: 'USER' });
-        expect(JSON.stringify(aliasHistory.body)).not.toContain(attendanceAlias);
+        expect(JSON.stringify(aliasHistory.body)).not.toContain(normalizedAttendance);
         expect(verifiedCalls).toHaveLength(14);
 
         expectedInput = input;
