@@ -104,15 +104,15 @@ else
 fi
 
 echo 'auth_candidate_stage=migrate-status result=ENTERED'
-if output=$(node "$cli" migrate status --schema "$schema" 2>&1); then
-  echo 'auth_candidate_stage=migrate-status result=PASS'
-else
-  status=$?
-  echo 'auth_candidate_stage=migrate-status result=FAIL'
+status=0
+output=$(node "$cli" migrate status --schema "$schema" 2>&1) || status=$?
+if [ "$status" -ne 0 ]; then echo 'auth_candidate_stage=migrate-status result=FAIL'; fi
+if [ "$status" -ne 0 ] || [ "${AUTH_MIGRATION_INVENTORY:-false}" = true ]; then
   # A separate query can distinguish basic connectivity, permissions, and
   # migration ledger state from a failure in Prisma's schema engine.
   timeout 8s node 2>/dev/null <<'DB_EVIDENCE' || echo 'auth_candidate_db_connection=NOT_VERIFIED'
-const { readdirSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
+const { createHash } = require('node:crypto');
 const { PrismaClient } = require('/app/apps/auth-service/prisma/generated/client');
 const db = new PrismaClient({ log: [], errorFormat: 'minimal' });
 const emit = (key, value) => console.log('auth_candidate_db_' + key + '=' + value);
@@ -135,12 +135,37 @@ async function inspect() {
     emit('read_only', 'PASS');
     if (!facts.schema_exists) { emit('schema', 'MISSING'); return; }
     emit('schema', facts.expected_schema ? 'EXPECTED' : 'DIFFERENT');
+    const detailed = process.env.AUTH_MIGRATION_INVENTORY === 'true';
+    if (detailed) {
+      const objects = await tx.$queryRaw`
+        WITH expected(key, name, kind) AS (
+          VALUES ('report', 'AnalyticsReport', 'r'),
+                 ('primary_key', 'AnalyticsReport_pkey', 'i'),
+                 ('tenant_name', 'AnalyticsReport_tenantId_name_key', 'i'),
+                 ('tenant_updated', 'AnalyticsReport_tenantId_updatedAt_idx', 'i')
+        )
+        SELECT expected.key,
+          CASE WHEN c.oid IS NULL THEN 'ABSENT'
+               WHEN c.relkind::text <> expected.kind THEN 'CONFLICT'
+               WHEN expected.kind = 'i' AND (
+                 idx.indrelid IS DISTINCT FROM to_regclass('w_auth."AnalyticsReport"')
+                 OR NOT COALESCE(idx.indisvalid AND idx.indisready, false)
+               ) THEN 'CONFLICT'
+               ELSE 'PRESENT' END AS state
+        FROM expected
+        LEFT JOIN pg_catalog.pg_namespace ns ON ns.nspname = 'w_auth'
+        LEFT JOIN pg_catalog.pg_class c ON c.relnamespace = ns.oid AND c.relname = expected.name
+        LEFT JOIN pg_catalog.pg_index idx ON idx.indexrelid = c.oid
+      `;
+      for (const { key, state } of objects) console.log('auth_inventory_analytics_' + key + '=' + state);
+    }
     if (!facts.history_exists) { emit('history', 'MISSING'); return; }
     stage = 'history';
     const rows = await tx.$queryRaw`
-      SELECT migration_name, finished_at IS NOT NULL AS finished,
+      SELECT migration_name, checksum, finished_at IS NOT NULL AS finished,
              rolled_back_at IS NOT NULL AS rolled_back
       FROM "w_auth"."_prisma_migrations"
+      ORDER BY started_at, id
       LIMIT 1001
     `;
     if (rows.length > 1000) { emit('history', 'NOT_VERIFIED'); return; }
@@ -150,6 +175,39 @@ async function inspect() {
     else if ([...applied].some((name) => !local.has(name))) emit('history', 'DIVERGENT');
     else if ([...local].some((name) => !applied.has(name))) emit('history', 'PENDING');
     else emit('history', 'NAMES_MATCH');
+    if (!detailed) return;
+
+    const validName = /^[0-9]{14}_[a-zA-Z0-9_-]{1,100}$/;
+    const validChecksum = /^[a-f0-9]{64}$/;
+    if ([...local].some((name) => !validName.test(name)) ||
+        rows.some((row) => !validName.test(row.migration_name) || !validChecksum.test(row.checksum))) {
+      console.log('auth_inventory_detail=NOT_VERIFIED');
+      return;
+    }
+
+    for (const [index, name] of [...local].sort().entries()) {
+      const file = readFileSync('prisma/migrations/' + name + '/migration.sql');
+      const hash = (value) => createHash('sha256').update(value).digest('hex');
+      const checksum = hash(file);
+      const lf = file.toString('utf8').replace(/\r\n/g, '\n');
+      const equivalent = new Set([checksum, hash(lf), hash(lf.replace(/\n/g, '\r\n'))]);
+      const attempts = rows.filter((row) => row.migration_name === name);
+      const completed = attempts.filter((row) => row.finished && !row.rolled_back);
+      const status = attempts.some((row) => !row.finished && !row.rolled_back) ? 'INCOMPLETE'
+        : completed.length > 1 ? 'DUPLICATE'
+        : completed.some((row) => !equivalent.has(row.checksum)) ? 'CHECKSUM_MISMATCH'
+        : completed.length === 1 ? 'APPLIED'
+        : 'PENDING';
+      console.log('auth_inventory_package order=' + (index + 1) + ' name=' + name +
+        ' status=' + status + ' checksum=' + checksum);
+    }
+    for (const [index, row] of rows.entries()) {
+      const state = row.rolled_back ? 'ROLLED_BACK' : row.finished ? 'APPLIED' : 'INCOMPLETE';
+      console.log('auth_inventory_ledger order=' + (index + 1) + ' name=' + row.migration_name +
+        ' status=' + state + ' package=' + (local.has(row.migration_name) ? 'PRESENT' : 'ABSENT') +
+        ' checksum=' + row.checksum);
+    }
+    console.log('auth_inventory_detail=COMPLETE');
   }, { maxWait: 1500, timeout: 3500 });
 }
 inspect().catch((error) => {
@@ -161,8 +219,11 @@ inspect().catch((error) => {
   emit(stage, category);
 }).finally(() => db.$disconnect().catch(() => {}));
 DB_EVIDENCE
+fi
+if [ "$status" -ne 0 ]; then
   fail "$(migration_status_category "$status" "$output")" "$status"
 fi
+echo 'auth_candidate_stage=migrate-status result=PASS'
 WORKER
 )
 worker="$(declare -f migration_status_category)"$'\n'"$worker_body"
@@ -178,7 +239,7 @@ final_failure() {
 # even if no process ever starts. Only remove the container we created.
 if container=$(timeout 12s docker create --pull never --network "$network" \
   --env DATABASE_URL --env NODE_ENV=production --env CHECKPOINT_DISABLE=1 \
-  --env PRISMA_HIDE_UPDATE_MESSAGE=1 --entrypoint sh "$reference" -c "$worker" 2>/dev/null); then
+  --env PRISMA_HIDE_UPDATE_MESSAGE=1 --env "AUTH_MIGRATION_INVENTORY=${AUTH_MIGRATION_INVENTORY:-false}" --entrypoint sh "$reference" -c "$worker" 2>/dev/null); then
   if [[ ! "$container" =~ ^[a-f0-9]{64}$ ]]; then
     final_failure 0 unclassified
   fi
@@ -216,6 +277,12 @@ while IFS= read -r line; do
         [[ "$line" == "auth_candidate_stage=${stages[stage_index]} result=PASS" ]] &&
         { (( stage_index != 5 )) || [[ "$entered" == true ]]; }; then
         stage_index=$((stage_index + 1))
+        printf '%s\n' "$line"
+      fi ;;
+    auth_inventory_*)
+      if [[ "${AUTH_MIGRATION_INVENTORY:-false}" == true ]] && (( stage_index == 5 )) &&
+        [[ "$entered" == true ]] &&
+        [[ "$line" =~ ^auth_inventory_(detail=(COMPLETE|NOT_VERIFIED)|analytics_(report|primary_key|tenant_name|tenant_updated)=(PRESENT|ABSENT|CONFLICT)|package\ order=[0-9]{1,4}\ name=[0-9]{14}_[a-zA-Z0-9_-]{1,100}\ status=(INCOMPLETE|DUPLICATE|CHECKSUM_MISMATCH|APPLIED|PENDING)\ checksum=[a-f0-9]{64}|ledger\ order=[0-9]{1,4}\ name=[0-9]{14}_[a-zA-Z0-9_-]{1,100}\ status=(ROLLED_BACK|APPLIED|INCOMPLETE)\ package=(PRESENT|ABSENT)\ checksum=[a-f0-9]{64})$ ]]; then
         printf '%s\n' "$line"
       fi ;;
     auth_candidate_db_*=*)

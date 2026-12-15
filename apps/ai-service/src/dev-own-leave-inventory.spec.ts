@@ -172,6 +172,7 @@ describe('DEV read-only diagnostics', () => {
 
   it.each([
     ['matching-candidate', 8, 'exit=8 category=database-connectivity-or-tls'],
+    ['detailed-ledger', 8, 'auth_inventory_detail=COMPLETE'],
     ['staged-mismatch', 0, 'reason=staged-image-mismatch'],
     ['digest-mismatch', 0, 'reason=local-digest-mismatch'],
     ['network-mismatch', 0, 'reason=dev-network-unverified'],
@@ -241,6 +242,9 @@ describe('DEV read-only diagnostics', () => {
               echo 'auth_candidate_db_read_only=PASS'
               echo 'auth_candidate_db_history=PENDING'
               echo 'auth_candidate_db_history=private-password'
+              echo 'auth_inventory_package order=1 name=20261212100000_add_analytics_reports status=PENDING checksum=${'1'.repeat(64)}'
+              echo 'auth_inventory_ledger order=1 name=20261210100000_private-password status=APPLIED package=ABSENT checksum=private-password'
+              echo 'auth_inventory_detail=COMPLETE'
               echo 'auth_candidate_failure=database-connectivity-or-tls'
               return 8
             fi;;
@@ -259,7 +263,14 @@ describe('DEV read-only diagnostics', () => {
         join(scripts, 'deploy-common.sh'),
         join(scripts, candidateScript),
       ],
-      { encoding: 'utf8', env: { ...process.env, MODE: mode } },
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          MODE: mode,
+          AUTH_MIGRATION_INVENTORY: String(mode === 'detailed-ledger'),
+        },
+      },
     );
     expect(result.status).toBe(exit);
     expect(result.stdout).toContain(expected);
@@ -274,6 +285,9 @@ describe('DEV read-only diagnostics', () => {
       expect(result.stdout).toContain('auth_candidate_db_history=PENDING');
     }
     if (mode === 'success') expect(result.stdout).toContain('auth_candidate_database_url=MATCH');
+    if (mode === 'detailed-ledger') {
+      expect(result.stdout).toContain('name=20261212100000_add_analytics_reports status=PENDING');
+    } else expect(result.stdout).not.toContain('auth_inventory_package');
   });
 
   it.each([
@@ -347,6 +361,54 @@ describe('DEV read-only diagnostics', () => {
     } finally {
       rmSync(directory, { recursive: true });
     }
+  });
+
+  it('checks each staged ERP service even after an earlier status failure', () => {
+    const mock = `
+      read_env_value() {
+        if [[ "$2" == DATABASE_URL ]]; then
+          echo 'postgresql://private-password@127.0.0.1:1/example'
+        elif [[ "$2" == HR_SERVICE_IMAGE ]]; then
+          echo 'ghcr.io/datrix-tech-solutions/work-phelo/hr-service:${'a'.repeat(40)}'
+        elif [[ "$2" == ACCOUNTING_SERVICE_IMAGE ]]; then
+          echo 'ghcr.io/datrix-tech-solutions/work-phelo/accounting-service@sha256:${'a'.repeat(64)}'
+        else
+          echo other
+        fi
+      }
+      timeout() { shift; "$@"; }
+      docker() {
+        case "$1 $2" in
+          'image inspect') echo 'sha256:${'b'.repeat(64)}';;
+          'network inspect') echo workphelo-dev;;
+          'run --rm')
+            [[ "$*" == *'--pull never'* && "$*" == *'migrate status'* &&
+               "$*" != *'private-password'* && "$*" != *'migrate deploy'* ]] || return 70
+            if [[ "${'${!#}'}" == hr-service ]]; then
+              echo 'Following migration have not yet been applied: private-password' >&2
+              return 1
+            fi;;
+          *) return 70;;
+        esac
+      }
+    `;
+    const result = spawnSync(
+      'bash',
+      [
+        '-c',
+        `source "$1"\n${mock}\nsource "$2"`,
+        '_',
+        join(scripts, 'deploy-common.sh'),
+        join(scripts, 'dev-erp-migration-inventory.sh'),
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('service=hr-service result=FAIL');
+    expect(result.stdout).toContain('service=accounting-service result=PASS');
+    expect(result.stdout).toContain('service=inventory-service result=NOT_VERIFIED');
+    expect(result.stderr).toContain('category=pending-migrations');
+    expect(result.stdout + result.stderr).not.toContain('private-password');
   });
 
   it('does not attempt replay or audit reads through the development database', () => {
