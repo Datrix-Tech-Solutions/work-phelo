@@ -890,10 +890,14 @@ migration_status_category() (
     category=database-connectivity-or-tls
   elif printf '%s\n' "$output" | grep -E '^(Error:[[:space:]]*)?P(1003|1010|1012|1013|1014)([^[:alnum:]_]|$)|^Error: Could not load .+schema' >/dev/null; then
     category=database-url-schema-or-access
-  elif printf '%s\n' "$output" | grep -E '^Following migration\(s\) have failed:|^The migrations recorded in the database diverge|^The migration history is not in sync|^The migration table is missing|^Your local migration history and the migrations table|^(Error:[[:space:]]*)?P(3005|3009|3015|3018|3021)([^[:alnum:]_]|$)' >/dev/null; then
+  elif printf '%s\n' "$output" | grep -E '^Following migration(s|\(s\))? have failed:|^The migrations recorded in the database diverge|^The migration history is not in sync|^The migration table is missing|^Your local migration history and the migrations table|^(Error:[[:space:]]*)?P(3005|3009|3015|3018|3021)([^[:alnum:]_]|$)' >/dev/null; then
     category=migration-history
-  elif printf '%s\n' "$output" | grep -E '^Following migration\(s\) have not yet been applied:|^There are pending migrations' >/dev/null; then
+  elif printf '%s\n' "$output" | grep -Ex 'The current database is not managed by Prisma Migrate\.' >/dev/null; then
+    category=migration-history-not-initialized
+  elif printf '%s\n' "$output" | grep -E '^Following migration(s|\(s\))? have not yet been applied:|^There are pending migrations' >/dev/null; then
     category=pending-migrations
+  elif printf '%s\n' "$output" | grep -E '^Error: Schema engine error:' >/dev/null; then
+    category=schema-engine-error
   else
     category=unclassified
   fi

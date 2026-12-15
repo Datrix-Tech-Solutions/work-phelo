@@ -224,3 +224,17 @@ code and the final category. A failed attempt propagates its nonzero exit
 to the workflow. A zero exit without a complete marker sequence is also a
 failure. The initialization check makes no database
 request. The sole database command remains `migrate status`.
+
+When staged and running Auth can be compared, the candidate inventory reports
+only whether their exact `DATABASE_URL` values match. It compares
+one-use keyed digests in memory. A difference does not identify which URL
+component differs. Neither URL nor either digest is logged.
+
+After a nonzero status exit, the candidate can gather additional evidence
+with its packaged Prisma Client. It sets and verifies a read-only transaction,
+checks the `w_auth` namespace, and reads only migration names and completion
+flags in `w_auth._prisma_migrations`. It reports safe categories for
+connectivity, permissions, and migration metadata. No business or
+employee rows are queried. `NAMES_MATCH` checks the recorded set of migration
+names and completion state. It does not compare checksums, prove that
+migration contents match, or overrule a nonzero `migrate status` exit.
