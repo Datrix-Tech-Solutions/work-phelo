@@ -874,3 +874,37 @@ validate_environment_boundaries() {
     ;;
   esac
 }
+
+# stdout/stderr from Prisma can include the full connection URL. Only emit a
+# fixed classification and the original command's numeric exit status.
+report_migration_status() (
+  set +x
+  local service="$1" output status category
+  shift
+  [[ "$service" =~ ^[a-z][a-z-]*-service$ ]] || return 1
+  if output="$("$@" 2>&1)"; then
+    return 0
+  else
+    status=$?
+  fi
+
+  if [[ "$status" == 124 || "$status" == 137 ]]; then
+    category=timed-out-or-terminated
+  elif [[ "$status" == 126 || "$status" == 127 ]]; then
+    category=command-unavailable
+  elif grep -Eq '^(Error:[[:space:]]*)?P1000\b' <<< "$output"; then
+    category=database-authentication
+  elif grep -Eq '^(Error:[[:space:]]*)?P(1001|1002|1011|1017)\b' <<< "$output"; then
+    category=database-connectivity-or-tls
+  elif grep -Eq '^(Error:[[:space:]]*)?P(1003|1010|1012|1013|1014)\b|^Error: Could not load .+schema' <<< "$output"; then
+    category=database-url-schema-or-access
+  elif grep -Eq '^Following migration\(s\) have failed:|^The migrations recorded in the database diverge|^The migration history is not in sync|^The migration table is missing|^Your local migration history and the migrations table|^(Error:[[:space:]]*)?P(3005|3009|3015|3018|3021)\b' <<< "$output"; then
+    category=migration-history
+  elif grep -Eq '^Following migration\(s\) have not yet been applied:|^There are pending migrations' <<< "$output"; then
+    category=pending-migrations
+  else
+    category=unclassified
+  fi
+  printf 'migration_status service=%s result=fail exit=%d category=%s\n' "$service" "$status" "$category" >&2
+  return "$status"
+)
