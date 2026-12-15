@@ -15,6 +15,12 @@ describe('DEV read-only diagnostics', () => {
     ['Error: P1012: schema validation', 'database-url-schema-or-access'],
     ['Following migration(s) have failed:', 'migration-history'],
     ['Following migration(s) have not yet been applied:', 'pending-migrations'],
+    ['Following migration have not yet been applied:', 'pending-migrations'],
+    ['Following migrations have not yet been applied:', 'pending-migrations'],
+    ['Following migration have failed:', 'migration-history'],
+    ['Following migrations have failed:', 'migration-history'],
+    ['The current database is not managed by Prisma Migrate.', 'migration-history-not-initialized'],
+    ['Error: Schema engine error:', 'schema-engine-error'],
     ['unrecognized host error', 'unclassified'],
   ])('classifies %s and discards both command streams', (message, category) => {
     const result = spawnSync(
@@ -200,6 +206,12 @@ describe('DEV read-only diagnostics', () => {
           'network inspect')
             if [[ "$MODE" == network-mismatch ]]; then echo elsewhere
             else echo workphelo-dev; fi;;
+          'ps --no-trunc') echo '${'a'.repeat(64)}';;
+          'exec ${'a'.repeat(64)}')
+            export DATABASE_URL='postgresql://private-user:private-password@private-host/test'
+            if [[ "$MODE" != success ]]; then DATABASE_URL+="?schema=other"; fi
+            shift 2
+            "$@";;
           'create --pull')
             case "$MODE" in *-mismatch) return 70;; esac
             [[ "$*" == *'--pull never'* && "$*" == *'--env DATABASE_URL --env'* &&
@@ -226,6 +238,9 @@ describe('DEV read-only diagnostics', () => {
               echo 'auth_candidate_stage=migrate-status result=PASS'
             else
               echo 'auth_candidate_stage=migrate-status result=FAIL'
+              echo 'auth_candidate_db_read_only=PASS'
+              echo 'auth_candidate_db_history=PENDING'
+              echo 'auth_candidate_db_history=private-password'
               echo 'auth_candidate_failure=database-connectivity-or-tls'
               return 8
             fi;;
@@ -252,8 +267,13 @@ describe('DEV read-only diagnostics', () => {
     if (mode.endsWith('mismatch')) expect(result.stdout).not.toContain('container-process');
     if (mode === 'incomplete-success')
       expect(result.stdout).not.toContain('migrate-status result=PASS');
-    if (mode === 'matching-candidate')
+    if (mode === 'matching-candidate') {
       expect(result.stdout).toContain('migrate-status result=FAIL');
+      expect(result.stdout).toContain('auth_candidate_database_url=DIFFERENT');
+      expect(result.stdout).toContain('auth_candidate_db_read_only=PASS');
+      expect(result.stdout).toContain('auth_candidate_db_history=PENDING');
+    }
+    if (mode === 'success') expect(result.stdout).toContain('auth_candidate_database_url=MATCH');
   });
 
   it.each([
