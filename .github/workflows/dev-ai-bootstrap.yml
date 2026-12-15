@@ -13,6 +13,10 @@ on:
       auth_candidate_digest:
         description: Optional staged Auth candidate sha256 registry digest
         type: string
+      migration_inventory:
+        description: Include exact Auth migration metadata and staged ERP status checks
+        type: boolean
+        default: false
   push:
     branches: [dev]
     paths:
@@ -51,6 +55,7 @@ jobs:
           DEV_HOST_FINGERPRINT: ${{ vars.DEV_AI_BOOTSTRAP_SSH_FINGERPRINT }}
           DEV_SSH_KEY: ${{ secrets.DEV_SSH_KEY }}
           OWN_LEAVE_READINESS: ${{ github.event_name == 'workflow_dispatch' && inputs.own_leave_readiness }}
+          MIGRATION_INVENTORY: ${{ github.event_name == 'workflow_dispatch' && inputs.migration_inventory }}
           AUTH_CANDIDATE_SHA: ${{ inputs.auth_candidate_sha }}
           AUTH_CANDIDATE_DIGEST: ${{ inputs.auth_candidate_digest }}
           RECONCILE_ATTEMPT: ${{ vars.DEV_AI_INVENTORY_MODE == 'reconcile-attempt' }}
@@ -73,6 +78,11 @@ jobs:
             [[ "$AUTH_CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
             [[ "$AUTH_CANDIDATE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
           fi
+          ssh_timeout=150s
+          if [[ "$MIGRATION_INVENTORY" == true ]]; then
+            [[ "$OWN_LEAVE_READINESS" == true && -n "$AUTH_CANDIDATE_SHA$AUTH_CANDIDATE_DIGEST" ]] || exit 1
+            ssh_timeout=250s
+          fi
           umask 077
           directory="$(mktemp -d "$RUNNER_TEMP/dev-ai-inventory.XXXXXX")"
           trap 'rm -f "$directory/identity" "$directory/known_hosts"; rmdir "$directory"' EXIT
@@ -92,6 +102,10 @@ jobs:
               cat .github/scripts/deploy-common.sh
               printf '\n'
               cat .github/scripts/dev-own-leave-inventory.sh
+              if [[ "$MIGRATION_INVENTORY" == true ]]; then
+                printf '\nAUTH_MIGRATION_INVENTORY=true\n'
+                cat .github/scripts/dev-erp-migration-inventory.sh
+              fi
               if [[ -n "$AUTH_CANDIDATE_SHA" ]]; then
                 printf '\nAUTH_CANDIDATE_SHA=%q\nAUTH_CANDIDATE_DIGEST=%q\n' "$AUTH_CANDIDATE_SHA" "$AUTH_CANDIDATE_DIGEST"
                 cat .github/scripts/dev-auth-candidate-status.sh
@@ -112,7 +126,7 @@ jobs:
               fi
               cat .github/scripts/dev-ai-bootstrap-inventory.sh
             fi
-          } | timeout 150s ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=10 \
+          } | timeout "$ssh_timeout" ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=10 \
             -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
             -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$directory/known_hosts" \
             -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes \

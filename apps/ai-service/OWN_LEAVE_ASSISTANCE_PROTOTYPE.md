@@ -238,3 +238,29 @@ connectivity, permissions, and migration metadata. No business or
 employee rows are queried. `NAMES_MATCH` checks the recorded set of migration
 names and completion state. It does not compare checksums, prove that
 migration contents match, or overrule a nonzero `migrate status` exit.
+
+### DEV migration inventory before an Auth schema rollout
+
+The read-only inventory also accepts `migration_inventory=true` with the
+readiness mode and exact Auth SHA and registry digest. It reports the
+ordered migration files and recorded attempts with SHA-256 checksums,
+including pending, divergent, incomplete and rolled-back entries. An
+unexpected identifier, incomplete output or nonmatching staged pin leaves
+the inventory unverified. The catalog section checks the named
+AnalyticsReport table and indexes, including invalid indexes or objects
+of the wrong type. Presence alone does not prove a partially applied
+migration can be rerun safely.
+
+The seven other ERP probes check their staged, already-local images in
+the same inventory dispatch. An unavailable image or CLI is an evidence
+gap. The existing ordinary deployment gate remains authoritative and
+requires every service to pass. The inventory issues no schema changes,
+migration repairs or seeds.
+
+For a migration-bearing PR, identify the owning service and migration
+files, review SQL against the verified DEV schema and ledger, and record
+the approved rollout owner and recoverable backup or restore point before
+deploying a candidate that depends on it. Keep recovery mode enabled
+during separately authorized schema work. Apply only the reviewed pending
+set, rerun migration status against the pinned image, and require all ERP
+checks to pass before ordinary DEV rollout.
