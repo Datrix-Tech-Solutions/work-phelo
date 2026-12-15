@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -162,12 +162,20 @@ describe('DEV read-only diagnostics', () => {
     }
   });
 
+  const candidateScript = 'dev-auth-candidate-status.sh';
+
   it.each([
-    ['matching-candidate', 'auth_candidate_status=FAIL'],
-    ['staged-mismatch', 'reason=staged-image-mismatch'],
-    ['digest-mismatch', 'reason=local-digest-mismatch'],
-    ['network-mismatch', 'reason=dev-network-unverified'],
-  ])('runs only the pinned staged Auth candidate (%s)', (mode, expected) => {
+    ['matching-candidate', 8, 'exit=8 category=database-connectivity-or-tls'],
+    ['staged-mismatch', 0, 'reason=staged-image-mismatch'],
+    ['digest-mismatch', 0, 'reason=local-digest-mismatch'],
+    ['network-mismatch', 0, 'reason=dev-network-unverified'],
+    ['creation-failure', 125, 'exit=125 category=container-creation-failed'],
+    ['startup-failure', 128, 'exit=128 category=container-startup-failed'],
+    ['timeout', 124, 'exit=124 category=timed-out-or-terminated'],
+    ['unknown-error', 1, 'exit=1 category=unclassified'],
+    ['incomplete-success', 1, 'exit=0 category=unclassified'],
+    ['success', 0, 'auth_candidate_status=PASS'],
+  ])('reports pinned candidate execution evidence (%s)', (mode, exit, expected) => {
     const mock = `
       export AUTH_CANDIDATE_SHA=${'a'.repeat(40)}
       export AUTH_CANDIDATE_DIGEST=sha256:${'b'.repeat(64)}
@@ -192,13 +200,37 @@ describe('DEV read-only diagnostics', () => {
           'network inspect')
             if [[ "$MODE" == network-mismatch ]]; then echo elsewhere
             else echo workphelo-dev; fi;;
-          'run --rm')
-            [[ "$MODE" == matching-candidate ]] || return 70
+          'create --pull')
+            case "$MODE" in *-mismatch) return 70;; esac
             [[ "$*" == *'--pull never'* && "$*" == *'--env DATABASE_URL --env'* &&
                "$*" == *"@$AUTH_CANDIDATE_DIGEST"* && "$*" == *'migrate status'* &&
                "$*" != *'migrate deploy'* && "$*" != *'private-password'* ]] || return 70
-            echo 'Error: P1001: private-password' >&2
-            return 8;;
+            if [[ "$MODE" == creation-failure ]]; then
+              echo 'private-password' >&2
+              return 125
+            fi
+            echo '${'e'.repeat(64)}';;
+          'start --attach')
+            echo 'untrusted: postgresql://private-user:private-password@private-host/test'
+            case "$MODE" in
+              startup-failure) return 128;;
+              timeout) echo 'auth_candidate_stage=container-process result=PASS'; return 124;;
+              unknown-error) echo 'auth_candidate_stage=container-process result=PASS'; return 1;;
+              incomplete-success) echo 'auth_candidate_stage=migrate-status result=PASS'; return 0;;
+            esac
+            for stage in container-process working-directory node-runtime packaged-cli prisma-initialization; do
+              echo "auth_candidate_stage=$stage result=PASS"
+            done
+            echo 'auth_candidate_stage=migrate-status result=ENTERED'
+            if [[ "$MODE" == success ]]; then
+              echo 'auth_candidate_stage=migrate-status result=PASS'
+            else
+              echo 'auth_candidate_stage=migrate-status result=FAIL'
+              echo 'auth_candidate_failure=database-connectivity-or-tls'
+              return 8
+            fi;;
+          'inspect --format') if [[ "$MODE" == startup-failure ]]; then echo startup-error; fi;;
+          'rm -f') [[ "$3" == '${'e'.repeat(64)}' ]];;
           *) return 70;;
         esac
       }
@@ -210,16 +242,91 @@ describe('DEV read-only diagnostics', () => {
         `source "$1"\n${mock}\nsource "$2"`,
         '_',
         join(scripts, 'deploy-common.sh'),
-        join(scripts, 'dev-auth-candidate-status.sh'),
+        join(scripts, candidateScript),
       ],
       { encoding: 'utf8', env: { ...process.env, MODE: mode } },
     );
-    expect(result.status).toBe(0);
+    expect(result.status).toBe(exit);
     expect(result.stdout).toContain(expected);
     expect(result.stdout + result.stderr).not.toMatch(/private-user|private-password|private-host/);
+    if (mode.endsWith('mismatch')) expect(result.stdout).not.toContain('container-process');
+    if (mode === 'incomplete-success')
+      expect(result.stdout).not.toContain('migrate-status result=PASS');
     if (mode === 'matching-candidate')
-      expect(result.stderr).toContain('exit=8 category=database-connectivity-or-tls');
-    else expect(result.stderr).toBe('');
+      expect(result.stdout).toContain('migrate-status result=FAIL');
+  });
+
+  it.each([
+    ['directory', 1, 'working-directory-mismatch'],
+    ['missing-package', 127, 'missing-executable-or-file'],
+    ['initialization', 6, 'prisma-cli-initialization-failed'],
+    ['status', 7, 'database-connectivity-or-tls'],
+    ['unknown-status', 9, 'unclassified'],
+    ['success', 0, 'migrate-status result=PASS'],
+  ])('checks real shell worker boundaries with a disposable CLI (%s)', (mode, exit, outcome) => {
+    const directory = mkdtempSync(join(realpathSync(tmpdir()), 'auth-probe-worker-'));
+    try {
+      const pkg = join(directory, 'node_modules/prisma');
+      mkdirSync(join(pkg, 'build'), { recursive: true });
+      mkdirSync(join(directory, 'prisma/migrations'), { recursive: true });
+      writeFileSync(join(directory, 'prisma/schema.prisma'), 'synthetic schema');
+      if (mode !== 'missing-package') {
+        writeFileSync(join(pkg, 'package.json'), '{"version":"5.22.0"}');
+        writeFileSync(
+          join(pkg, 'build/index.js'),
+          `
+          const args = process.argv.slice(2).join(' ');
+          if (args === 'migrate status --help') {
+            if (process.env.DATABASE_URL) process.exit(50);
+            if (process.env.MODE === 'initialization') process.exit(6);
+          } else if (args === 'migrate status --schema ' + process.cwd() + '/prisma/schema.prisma') {
+            if (!process.env.DATABASE_URL) process.exit(51);
+            if (process.env.MODE === 'status') {
+              console.error('Error: P1001: private-password');
+              process.exit(7);
+            }
+            if (process.env.MODE === 'unknown-status') {
+              console.error('private-password');
+              console.log('auth_candidate_stage=migrate-status result=PASS');
+              process.exit(9);
+            }
+          } else process.exit(52);
+        `,
+        );
+      }
+      const classifier = spawnSync(
+        'bash',
+        [
+          '-c',
+          'source "$1"; declare -f migration_status_category',
+          '_',
+          join(scripts, 'deploy-common.sh'),
+        ],
+        { encoding: 'utf8' },
+      ).stdout;
+      const worker = read(candidateScript)
+        .split("<<'WORKER'\n")[1]
+        .split('\nWORKER\n')[0]
+        .replaceAll('/app/apps/auth-service', directory)
+        .replaceAll('/app/node_modules/prisma', join(directory, 'fallback'));
+      const result = spawnSync('sh', ['-c', classifier + '\n' + worker], {
+        cwd: mode === 'directory' ? tmpdir() : directory,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          MODE: mode,
+          DATABASE_URL: 'postgresql://private-password@127.0.0.1:1/test',
+        },
+      });
+      expect(result.status).toBe(exit);
+      expect(result.stdout).toContain(
+        mode === 'unknown-status' ? 'auth_candidate_failure=unclassified' : outcome,
+      );
+      expect(result.stdout + result.stderr).not.toContain('private-password');
+      if (mode !== 'success') expect(result.stdout).not.toContain('migrate-status result=PASS');
+    } finally {
+      rmSync(directory, { recursive: true });
+    }
   });
 
   it('does not attempt replay or audit reads through the development database', () => {

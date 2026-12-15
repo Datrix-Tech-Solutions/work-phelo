@@ -202,3 +202,25 @@ If the staged tag, local digest or network no longer matches, the result
 is `NOT_VERIFIED`. This verifies the packaged CLI against current staged
 configuration. Even a pass cannot reconstruct historical configuration
 or rule out a failure in the original deployment's npm or Compose launch.
+
+The candidate probe reports separate execution boundaries:
+
+| Stage                                  | Evidence                                                                                                                          |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `image-identity`                       | The staged tag and archived digest resolve to the same local image.                                                               |
+| `container-creation`                   | Docker returned a valid disposable container ID.                                                                                  |
+| `container-process`                    | The fixed shell in the container emitted its first marker.                                                                        |
+| `working-directory` and `node-runtime` | The image directory matched the Auth workdir and a Node 20 subprocess exited successfully.                                        |
+| `packaged-cli`                         | The CLI, package metadata, schema and migrations directory were readable or present as applicable, and Prisma was exactly 5.22.0. |
+| `prisma-initialization`                | The packaged `migrate status --help` command completed successfully with the database URL removed.                                |
+| `migrate-status`                       | `ENTERED` records the handoff to the status command. `PASS` requires exit zero, and `FAIL` requires an observed nonzero CLI exit. |
+
+Docker creation and attach have separate deadlines. The probe removes its
+disposable container on exit. A failure before the shell marker is classified
+as startup failure only when Docker records a startup error. Unknown failures
+remain unclassified. CLI output is held inside the probe and reduced to fixed
+categories. The host prints only allowlisted stage markers, the attach exit
+code and the final category. A failed attempt propagates its nonzero exit
+to the workflow. A zero exit without a complete marker sequence is also a
+failure. The initialization check makes no database
+request. The sole database command remains `migrate status`.
