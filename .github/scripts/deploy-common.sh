@@ -892,6 +892,8 @@ report_migration_status() (
     category=timed-out-or-terminated
   elif [[ "$status" == 126 || "$status" == 127 ]]; then
     category=command-unavailable
+  elif grep -Fxq 'Error: candidate-packaged-prisma-version-mismatch' <<< "$output"; then
+    category=packaged-prisma-version-mismatch
   elif grep -Eq '^(Error:[[:space:]]*)?P1000\b' <<< "$output"; then
     category=database-authentication
   elif grep -Eq '^(Error:[[:space:]]*)?P(1001|1002|1011|1017)\b' <<< "$output"; then

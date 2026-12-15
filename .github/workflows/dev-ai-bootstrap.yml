@@ -7,6 +7,12 @@ on:
         description: Report DEV own-leave and Auth readiness (read-only)
         type: boolean
         default: false
+      auth_candidate_sha:
+        description: Optional staged Auth candidate commit (requires digest below)
+        type: string
+      auth_candidate_digest:
+        description: Optional staged Auth candidate sha256 registry digest
+        type: string
   push:
     branches: [dev]
     paths:
@@ -45,6 +51,8 @@ jobs:
           DEV_HOST_FINGERPRINT: ${{ vars.DEV_AI_BOOTSTRAP_SSH_FINGERPRINT }}
           DEV_SSH_KEY: ${{ secrets.DEV_SSH_KEY }}
           OWN_LEAVE_READINESS: ${{ github.event_name == 'workflow_dispatch' && inputs.own_leave_readiness }}
+          AUTH_CANDIDATE_SHA: ${{ inputs.auth_candidate_sha }}
+          AUTH_CANDIDATE_DIGEST: ${{ inputs.auth_candidate_digest }}
           RECONCILE_ATTEMPT: ${{ vars.DEV_AI_INVENTORY_MODE == 'reconcile-attempt' }}
           ATTEMPT_AUDIT: ${{ vars.DEV_AI_INVENTORY_MODE == 'attempt-audit' }}
           EGRESS_ONLY: ${{ (github.run_attempt > 1 || github.event_name == 'workflow_dispatch') && vars.DEV_AI_INVENTORY_MODE == 'egress' && vars.AI_DEV_LIVE_PILOT_ENABLED == 'false' }}
@@ -60,6 +68,11 @@ jobs:
           [[ "$DEV_HOST_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]] || exit 1
           [[ "$DEV_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || exit 1
           [[ -n "$DEV_SSH_KEY" ]] || exit 1
+          if [[ -n "$AUTH_CANDIDATE_SHA$AUTH_CANDIDATE_DIGEST" ]]; then
+            [[ "$OWN_LEAVE_READINESS" == true ]] || exit 1
+            [[ "$AUTH_CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
+            [[ "$AUTH_CANDIDATE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          fi
           umask 077
           directory="$(mktemp -d "$RUNNER_TEMP/dev-ai-inventory.XXXXXX")"
           trap 'rm -f "$directory/identity" "$directory/known_hosts"; rmdir "$directory"' EXIT
@@ -79,6 +92,10 @@ jobs:
               cat .github/scripts/deploy-common.sh
               printf '\n'
               cat .github/scripts/dev-own-leave-inventory.sh
+              if [[ -n "$AUTH_CANDIDATE_SHA" ]]; then
+                printf '\nAUTH_CANDIDATE_SHA=%q\nAUTH_CANDIDATE_DIGEST=%q\n' "$AUTH_CANDIDATE_SHA" "$AUTH_CANDIDATE_DIGEST"
+                cat .github/scripts/dev-auth-candidate-status.sh
+              fi
             elif [[ "$RECONCILE_ATTEMPT" == true ]]; then
               cat .github/scripts/dev-ai-reconcile-attempt.sh
             elif [[ "$ATTEMPT_AUDIT" == true ]]; then

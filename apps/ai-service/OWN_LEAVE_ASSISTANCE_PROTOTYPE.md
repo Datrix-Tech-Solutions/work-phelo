@@ -188,3 +188,17 @@ authentication, connectivity or TLS, URL or schema or access, migration
 history, pending migrations, unavailable tooling, or unclassified errors.
 Check the same candidate image if the running Auth image reports a
 different result. Keep `DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS=true`.
+
+If the running Auth image passes while the failed deployment candidate is
+unclassified, the readiness workflow can also probe the staged candidate.
+Provide the failed image's full build commit as `auth_candidate_sha` and
+its archived registry digest as `auth_candidate_digest`. The probe checks
+that the staged Compose tag still matches and that the tag and digest
+identify the same already-local image. It uses the current staged DEV
+Auth database URL and existing DEV network, starts only the packaged
+Prisma 5.22.0 `migrate status` CLI, and prints fixed diagnostics. It does
+not start Auth, pull an image, install Prisma, or modify the database.
+If the staged tag, local digest or network no longer matches, the result
+is `NOT_VERIFIED`. This verifies the packaged CLI against current staged
+configuration. Even a pass cannot reconstruct historical configuration
+or rule out a failure in the original deployment's npm or Compose launch.
