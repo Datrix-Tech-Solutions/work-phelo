@@ -139,3 +139,52 @@ and absence of telemetry, and separate ability to disable the capability.
 Do not replace normal HR, Gateway or Auth release gates. No deployment,
 migration, configuration change, real employee read or provider operation
 is part of the local prototype.
+
+## Read-only hosted readiness inventory
+
+After the workflow change has been reviewed and merged, dispatch **DEV AI
+bootstrap inventory** on the `dev` ref with **Report DEV own-leave and Auth
+readiness (read-only)** selected. This selects an exclusive code path.
+It reads Docker state, runs fixed health and Redis metadata probes, and
+checks migration status on the **running** Auth image using its installed CLI.
+It does not call the own-leave endpoint or sample HR rows, claim a nonce,
+provision Redis, reconcile attempts, install software, or change deployment
+settings. A status result from the running Auth image does not establish
+the result for a different deployment candidate.
+
+The report enumerates running Compose replicas on the pinned DEV host.
+A successful Gateway health probe is one request to the ordinary HR
+service name. It does not prove routing to all HR replicas. Clock samples
+use the DEV host clock as a reference and account for probe duration.
+They do not establish external time synchronization. Runtime feature
+gates are evaluated using each image's installed config module.
+An image without that module's feature gate reports `NOT_VERIFIED`.
+
+The HR Replay Redis probe verifies the authenticated identity, pinned
+server process, memory policy and exact epoch marker without using Lua
+or writing keys. Its cross-replica comparison is emitted as a verdict only.
+For the ERP queue Redis, `ACL DRYRUN` can demonstrate that the default
+user would be allowed to write the replay marker, without performing
+the write. Neither a positive read probe nor a denied dry-run establishes
+complete ACL isolation. Redis failover, restart, credential rotation,
+concurrent claims on the intended topology, and proof draining need a
+separate synthetic rehearsal. Do not use AI admission Redis.
+
+A persistent mount result checks Docker mount type and writability.
+It does not establish survivability across host replacement. A capacity
+snapshot is not monitoring. Before a pilot, approve retention and an
+auditable rotation procedure. A starting proposal is 30 days for
+pseudonymous events, an append-only collector, restricted read access
+for designated HR Security reviewers, no balance data, and alerts before
+the local file reaches its 1 MiB limit or the volume runs low. Establish
+behavior on disk exhaustion and rotation in a disposable test. An HR
+`ready` event confirms computation and audit persistence. It does not
+confirm that Gateway reauthorized and delivered the response.
+
+The ordinary DEV recovery migration gate still runs each existing
+`migrate status` command and stops on a nonzero exit. Only the original
+exit status and a fixed category are printed. Categories cover database
+authentication, connectivity or TLS, URL or schema or access, migration
+history, pending migrations, unavailable tooling, or unclassified errors.
+Check the same candidate image if the running Auth image reports a
+different result. Keep `DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS=true`.
