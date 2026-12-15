@@ -162,6 +162,66 @@ describe('DEV read-only diagnostics', () => {
     }
   });
 
+  it.each([
+    ['matching-candidate', 'auth_candidate_status=FAIL'],
+    ['staged-mismatch', 'reason=staged-image-mismatch'],
+    ['digest-mismatch', 'reason=local-digest-mismatch'],
+    ['network-mismatch', 'reason=dev-network-unverified'],
+  ])('runs only the pinned staged Auth candidate (%s)', (mode, expected) => {
+    const mock = `
+      export AUTH_CANDIDATE_SHA=${'a'.repeat(40)}
+      export AUTH_CANDIDATE_DIGEST=sha256:${'b'.repeat(64)}
+      read_env_value() {
+        if [[ "$2" == AUTH_SERVICE_IMAGE ]]; then
+          if [[ "$MODE" == staged-mismatch ]]; then echo unrelated; else
+            echo ghcr.io/datrix-tech-solutions/work-phelo/auth-service:$AUTH_CANDIDATE_SHA
+          fi
+        else
+          echo 'postgresql://private-user:private-password@private-host/test'
+        fi
+      }
+      timeout() { shift; "$@"; }
+      docker() {
+        case "$1 $2" in
+          'image inspect')
+            if [[ "$MODE" == digest-mismatch && "$5" == *@* ]]; then
+              echo 'sha256:${'d'.repeat(64)}'
+            else
+              echo 'sha256:${'c'.repeat(64)}'
+            fi;;
+          'network inspect')
+            if [[ "$MODE" == network-mismatch ]]; then echo elsewhere
+            else echo workphelo-dev; fi;;
+          'run --rm')
+            [[ "$MODE" == matching-candidate ]] || return 70
+            [[ "$*" == *'--pull never'* && "$*" == *'--env DATABASE_URL --env'* &&
+               "$*" == *"@$AUTH_CANDIDATE_DIGEST"* && "$*" == *'migrate status'* &&
+               "$*" != *'migrate deploy'* && "$*" != *'private-password'* ]] || return 70
+            echo 'Error: P1001: private-password' >&2
+            return 8;;
+          *) return 70;;
+        esac
+      }
+    `;
+    const result = spawnSync(
+      'bash',
+      [
+        '-c',
+        `source "$1"\n${mock}\nsource "$2"`,
+        '_',
+        join(scripts, 'deploy-common.sh'),
+        join(scripts, 'dev-auth-candidate-status.sh'),
+      ],
+      { encoding: 'utf8', env: { ...process.env, MODE: mode } },
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(expected);
+    expect(result.stdout + result.stderr).not.toMatch(/private-user|private-password|private-host/);
+    if (mode === 'matching-candidate')
+      expect(result.stderr).toContain('exit=8 category=database-connectivity-or-tls');
+    else expect(result.stderr).toBe('');
+  });
+
   it('does not attempt replay or audit reads through the development database', () => {
     expect(inventory).not.toMatch(
       /migrate (deploy|dev|reset)|prisma db|readFileSync|\/leave\/|fetch\(.+openai|\.eval\(/,
