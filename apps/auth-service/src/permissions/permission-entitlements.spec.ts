@@ -140,4 +140,21 @@ describe('permission entitlements', () => {
       }),
     ).toBe(false);
   });
+
+  it.each(['entries', 'locks', 'programmes', 'finances', 'approvals'])(
+    'needs the HR Time Sheet feature for timesheet.%s',
+    (name) => {
+      const resource = { name: `timesheet.${name}`, module: 'HR' };
+      const moduleConfig = { hr: true };
+      expect(
+        isResourceEnabledForTenant(resource, {
+          moduleConfig,
+          featureConfig: { hr: { timesheet: true } },
+        }),
+      ).toBe(true);
+      expect(isResourceEnabledForTenant(resource, { moduleConfig })).toBe(
+        false,
+      );
+    },
+  );
 });

@@ -60,6 +60,45 @@ type PermissionGrant = {
   resource: PermissionResourceWithId;
 };
 
+/** The active permission resources belonging to a module. */
+export function moduleResourceWhere(module: string, resourcePrefix?: string) {
+  return {
+    module,
+    isActive: true,
+    ...(resourcePrefix ? { name: { startsWith: resourcePrefix } } : {}),
+  };
+}
+
+/** Users holding at least one of those permissions, through a role or a direct grant. */
+export function holdsModuleAccess(
+  resource: ReturnType<typeof moduleResourceWhere>,
+  now: Date,
+) {
+  return {
+    OR: [
+      {
+        userPermissions: {
+          some: {
+            isActive: true,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+            resource,
+          },
+        },
+      },
+      {
+        permissionSets: {
+          some: {
+            permissionSet: {
+              isActive: true,
+              resources: { some: { resource } },
+            },
+          },
+        },
+      },
+    ],
+  };
+}
+
 @Injectable()
 export class PermissionsService {
   constructor(
@@ -544,37 +583,10 @@ export class PermissionsService {
     resourcePrefix?: string,
   ) {
     const now = new Date();
-    const moduleResource = {
-      module,
-      isActive: true,
-      ...(resourcePrefix ? { name: { startsWith: resourcePrefix } } : {}),
-    };
+    const moduleResource = moduleResourceWhere(module, resourcePrefix);
 
     const users = await this.prisma.user.findMany({
-      where: {
-        tenantId,
-        OR: [
-          {
-            userPermissions: {
-              some: {
-                isActive: true,
-                OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-                resource: moduleResource,
-              },
-            },
-          },
-          {
-            permissionSets: {
-              some: {
-                permissionSet: {
-                  isActive: true,
-                  resources: { some: { resource: moduleResource } },
-                },
-              },
-            },
-          },
-        ],
-      },
+      where: { tenantId, ...holdsModuleAccess(moduleResource, now) },
       select: {
         id: true,
         email: true,

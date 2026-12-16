@@ -1,4 +1,22 @@
-import { Module } from '@/components/organisms/shared/ModuleConfiguration';
+export interface ModuleOption {
+  key: string;
+  label: string;
+  description: string;
+  enabled?: boolean;
+}
+
+export interface Module {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  options?: ModuleOption[];
+  /** Only one option can be enabled at a time; enabling one switches the others off. */
+  exclusive?: boolean;
+  /** Listed ahead of its release: it cannot be switched on. */
+  comingSoon?: boolean;
+}
 
 export const DEFAULT_MODULES: Module[] = [
   {
@@ -42,6 +60,11 @@ export const DEFAULT_MODULES: Module[] = [
         key: 'time',
         label: 'Time Clock',
         description: 'Clock in/out and attendance tracking',
+      },
+      {
+        key: 'timesheet',
+        label: 'Time Sheet',
+        description: 'Log time against programmes, approvals and billing',
       },
       {
         key: 'scheduling',
@@ -121,5 +144,14 @@ export const DEFAULT_MODULES: Module[] = [
         description: 'Track items, stock levels and movements',
       },
     ],
+  },
+  {
+    id: 'ai',
+    key: 'ai',
+    name: 'AI Module',
+    description: 'AI assistance across WorkPhelo',
+    enabled: false,
+    options: [],
+    comingSoon: true,
   },
 ];

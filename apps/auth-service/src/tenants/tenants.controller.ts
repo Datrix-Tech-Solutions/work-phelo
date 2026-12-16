@@ -163,6 +163,17 @@ export class TenantsController {
     return this.lifecycle.getTenantUsers(id);
   }
 
+  @Get(':id/module-user-counts')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Count the users of each module — SuperAdmin only' })
+  @ApiParam({ name: 'id', description: 'Tenant UUID' })
+  @ApiResponse({ status: 200, description: 'Counts retrieved successfully' })
+  getModuleUserCounts(@Param('id') id: string) {
+    return this.config.getModuleUserCounts(id);
+  }
+
   @Get(':id/audit')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SUPER_ADMIN')

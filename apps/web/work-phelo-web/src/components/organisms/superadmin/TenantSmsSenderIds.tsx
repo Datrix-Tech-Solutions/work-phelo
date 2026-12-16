@@ -17,6 +17,7 @@ import { useToast } from '@/hooks/useToast';
 import { apiErrorMessage } from '@/lib/apiError';
 import { formatDate } from '@/lib/formatters';
 import type { SmsSenderIdentity, SmsSenderIdentityStatus } from '@/types/marketing';
+import { cardClass } from '@/lib/utils';
 
 const STATUS_VARIANT: Record<SmsSenderIdentityStatus, BadgeProps['variant']> = {
   APPROVED: 'success',
@@ -122,7 +123,7 @@ export function TenantSmsSenderIds({ tenantId }: { tenantId: string }) {
   }
 
   return (
-    <section className="rounded-card border border-gray-200 bg-white">
+    <section className={cardClass()}>
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
         <div>
           <h3 className="text-sm font-semibold text-gray-900">SMS Sender IDs</h3>
