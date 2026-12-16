@@ -716,6 +716,47 @@ model MarketingAppointment {
   @@schema("marketing")
 }
 
+/// The calendar provider a user's appointments are copied into.
+enum MarketingCalendarProvider {
+  GOOGLE
+  MICROSOFT
+
+  @@schema("marketing")
+}
+
+/// One user's connected calendar (one per user per tenant). Tokens are stored encrypted.
+model MarketingCalendarConnection {
+  id             String                    @id @default(uuid())
+  tenantId       String
+  userId         String
+  provider       MarketingCalendarProvider
+  accountEmail   String?
+  accessToken    String
+  refreshToken   String
+  tokenExpiresAt DateTime
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+
+  @@unique([tenantId, userId])
+  @@schema("marketing")
+}
+
+/// The event an appointment became in one user's calendar, so it is updated rather than duplicated.
+model MarketingCalendarEvent {
+  id              String                    @id @default(uuid())
+  tenantId        String
+  appointmentId   String
+  userId          String
+  provider        MarketingCalendarProvider
+  externalEventId String
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+
+  @@unique([appointmentId, userId])
+  @@index([tenantId, userId])
+  @@schema("marketing")
+}
+
 model MarketingTransportOfficer {
   id              String    @id @default(uuid())
   tenantId        String

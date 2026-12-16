@@ -17,6 +17,12 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // Returning from Google or Microsoft is a cross-site navigation, which strict cookies are not
+  // sent with. The page's own API call is still authenticated.
+  if (pathname === '/calendar/callback') {
+    return NextResponse.next();
+  }
+
   // Allow accept-invite, reset-password, and forgot-password routes
   if (
     pathname.includes('/accept-invite') ||

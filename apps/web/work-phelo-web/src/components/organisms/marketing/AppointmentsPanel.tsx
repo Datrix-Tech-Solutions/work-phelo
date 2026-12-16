@@ -7,12 +7,14 @@ import {
   ClipboardCheck,
   ChevronLeft,
   ChevronRight,
+  RefreshCw,
 } from 'lucide-react';
 import { cn, cardClass } from '@/lib/utils';
 import { Button } from '@/components/atoms/Button';
 import { Calendar } from '@/components/atoms/Calendar';
 import { AppointmentTimeline } from '@/components/molecules/marketing/AppointmentTimeline';
 import { AppointmentDayList } from '@/components/molecules/marketing/AppointmentDayList';
+import { CalendarSyncModal } from '@/components/organisms/marketing/CalendarSyncModal';
 import { useAppointments } from '@/hooks/marketing/useAppointments';
 import { CALENDAR_APPOINTMENT_STATUSES, LIVE_APPOINTMENT_STATUSES } from '@/lib/appointments';
 import type { Appointment, AppointmentStatus } from '@/types/marketing';
@@ -36,6 +38,7 @@ export function AppointmentsPanel({ onNew, onSelectAppointment }: Props) {
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
   const [selectedDate, setSelectedDate] = useState<string | undefined>();
+  const [syncOpen, setSyncOpen] = useState(false);
 
   const monthStart = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-01`;
   const monthEnd = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(
@@ -145,6 +148,10 @@ export function AppointmentsPanel({ onNew, onSelectAppointment }: Props) {
               )}
             </button>
           </div>
+          <Button size="sm" variant="secondary" className="gap-2" onClick={() => setSyncOpen(true)}>
+            <RefreshCw className="w-4 h-4" />
+            Sync
+          </Button>
           <Button size="sm" onClick={() => onNew(view === 'calendar' ? selectedDate : undefined)}>
             New Appointment
           </Button>
@@ -221,6 +228,8 @@ export function AppointmentsPanel({ onNew, onSelectAppointment }: Props) {
           </div>
         </div>
       )}
+
+      <CalendarSyncModal isOpen={syncOpen} onClose={() => setSyncOpen(false)} />
     </div>
   );
 }

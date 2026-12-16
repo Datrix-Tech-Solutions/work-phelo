@@ -100,6 +100,7 @@ describe('AppointmentsService', () => {
   };
   const directory = { moduleUsers: jest.fn() };
   const notifier = { requested: jest.fn(), reviewed: jest.fn() };
+  const calendar = { appointmentChanged: jest.fn() };
   let service: AppointmentsService;
 
   beforeEach(() => {
@@ -123,6 +124,7 @@ describe('AppointmentsService', () => {
       prisma as never,
       directory as never,
       notifier as never,
+      calendar as never,
     );
   });
 

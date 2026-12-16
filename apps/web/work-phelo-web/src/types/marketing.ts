@@ -1918,3 +1918,17 @@ export interface TargetReportFilters {
   branches: { id: string; name: string }[];
   departments: { id: string; name: string }[];
 }
+
+export type CalendarProvider = 'GOOGLE' | 'MICROSOFT';
+
+export interface CalendarConnection {
+  provider: CalendarProvider;
+  accountEmail: string | null;
+  connectedAt: string;
+}
+
+export interface CalendarStatus {
+  connection: CalendarConnection | null;
+  /** Which providers the server has been set up for. */
+  providers: Record<CalendarProvider, boolean>;
+}
