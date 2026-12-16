@@ -411,6 +411,68 @@ describe('DEV read-only diagnostics', () => {
     expect(result.stdout + result.stderr).not.toContain('private-password');
   });
 
+  it.each([
+    { staged: 'wrong-stage', image: 'match', result: 'staged-image-mismatch' },
+    { staged: 'match', image: 'wrong-image', result: 'local-digest-mismatch' },
+    { staged: 'match', image: 'match', result: 'hr_checksum_summary' },
+  ])('requires the exact staged and local HR image before reading checksums: %j', (testCase) => {
+    const sha = 'a'.repeat(40);
+    const digest = 'b'.repeat(64);
+    const id = 'c'.repeat(64);
+    const worker = `
+      set -euo pipefail
+      HR_CANDIDATE_SHA=$1 HR_CANDIDATE_DIGEST=sha256:$2
+      read_env_value() {
+        case "$2" in
+          HR_SERVICE_IMAGE) echo "ghcr.io/datrix-tech-solutions/work-phelo/hr-service:${testCase.staged === 'match' ? sha : 'wrong'}";;
+          DATABASE_URL) echo 'postgresql://private-password@127.0.0.1:1/disposable?schema=hr';;
+        esac
+      }
+      timeout() { shift; "$@"; }
+      docker() {
+        case "$1 $2" in
+          'image inspect')
+            if [[ "$*" == *'@sha256:'* ]]; then echo 'sha256:${testCase.image === 'match' ? id : digest}';
+            else echo 'sha256:${id}'; fi;;
+          'network inspect') echo workphelo-dev;;
+          'run --rm')
+            [[ "$*" == *'--pull never --read-only'* && "$*" == *'--env DATABASE_URL'* &&
+               "$*" == *'--entrypoint node sha256:${id}'* && "$*" != *'private-password'* ]] || return 70
+            local body
+            body=$(cat)
+            [[ "$body" == *'SET TRANSACTION READ ONLY'* && "$body" == *'FROM "hr"."_prisma_migrations"'* &&
+               "$body" != *'migrate deploy'* && "$body" != *'SELECT *'* ]] || return 71
+            echo 'raw credential private-password'
+            echo 'hr_checksum_read_only=PASS'
+            echo 'hr_checksum_catalog field=agreement_fks result=PASS'
+            echo 'hr_checksum_row migration=20260520120000_company_agreement_signing_mvp result=MISMATCH stored=${digest} packaged=${id}'
+            echo 'hr_checksum_summary completed=2 packaged=2 mismatches=1 line_endings=0 duplicate=0 pending=0 incomplete=0 rolled_back=0';;
+          *) return 72;;
+        esac
+      }
+      source "$3"
+    `;
+    const result = spawnSync(
+      'bash',
+      ['-c', worker, '_', sha, digest, join(scripts, 'dev-erp-migration-inventory.sh')],
+      { encoding: 'utf8' },
+    );
+    const pinned = testCase.result === 'hr_checksum_summary';
+    expect(result.status).toBe(pinned ? 0 : 1);
+    expect(result.stdout).toContain(testCase.result);
+    expect(result.stdout + result.stderr).not.toContain('private-password');
+    expect(result.stdout.includes('hr_checksum_row migration=20260520120000')).toBe(pinned);
+  });
+
+  it('uses a separate pinned HR branch of the existing DEV workflow', () => {
+    const workflow = readFileSync(join(root, '.github/workflows/dev-ai-bootstrap.yml'), 'utf8');
+    expect(workflow).toContain('HR_CANDIDATE_SHA: ${{ inputs.hr_candidate_sha }}');
+    expect(workflow).toContain('HR_CANDIDATE_DIGEST: ${{ inputs.hr_candidate_digest }}');
+    expect(workflow).toMatch(
+      /if \[\[ -n "\$HR_CANDIDATE_SHA" \]\]; then[\s\S]+?cat \.github\/scripts\/dev-erp-migration-inventory.sh\n\s+elif/,
+    );
+  });
+
   it('does not attempt replay or audit reads through the development database', () => {
     expect(inventory).not.toMatch(
       /migrate (deploy|dev|reset)|prisma db|readFileSync|\/leave\/|fetch\(.+openai|\.eval\(/,
