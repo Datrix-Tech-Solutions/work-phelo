@@ -38,6 +38,13 @@ case "$recovery_skip_migrations_and_seeds" in
   false|true) ;;
   *) die "Invalid DEV recovery flag" ;;
 esac
+erp_migration_mode="${DEV_ERP_MIGRATION_MODE:-verify}"
+case "$erp_migration_mode" in verify|auto|auto-first) ;; *) die "Invalid DEV ERP migration mode" ;; esac
+auth_seed="${DEV_AUTH_SEED_ENABLED:-false}"
+hr_seed="${DEV_HR_SEED_ENABLED:-false}"
+for seed_flag in "$auth_seed" "$hr_seed"; do
+  case "$seed_flag" in true|false) ;; *) die "Invalid DEV seed flag" ;; esac
+done
 [[ "$requested_ai_live" == false || "$requested_ai_live" == true ]] || die "Invalid DEV AI live flag"
 full_deploy=false
 [[ -f "$COMPOSE_ENV_FILE" ]] || full_deploy=true
@@ -567,24 +574,40 @@ fi
 log "✓ Infrastructure services healthy"
 
 section "Database Migrations"
-if [[ "$recovery_skip_migrations_and_seeds" == true ]]; then
-  for service in auth-service hr-service notification-service subscription-service marketing-service reinsurance-service accounting-service inventory-service; do
+erp_services=(auth-service hr-service notification-service subscription-service marketing-service reinsurance-service accounting-service inventory-service)
+if [[ "$ai_live" == true || "$maintenance_off" == true || "$erp_migration_mode" == verify ]]; then
+  for service in "${erp_services[@]}"; do
     if ! report_migration_status "$service" docker_compose run --rm --no-deps "$service" sh -c \
       "npx prisma@5.22.0 migrate status --schema /app/apps/$service/prisma/schema.prisma"; then
       die "DEV recovery cannot verify applied migrations for $service"
     fi
   done
-  log "DEV recovery: skipped database migrations"
+  log "DEV verification: skipped database migrations"
 else
-  docker_compose run --rm auth-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/auth-service/prisma/schema.prisma"
-  docker_compose run --rm hr-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/hr-service/prisma/schema.prisma"
-  docker_compose run --rm notification-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/notification-service/prisma/schema.prisma"
-  docker_compose run --rm subscription-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/subscription-service/prisma/schema.prisma" || true
-  docker_compose run --rm marketing-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/marketing-service/prisma/schema.prisma"
-  docker_compose run --rm reinsurance-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/reinsurance-service/prisma/schema.prisma"
-  docker_compose run --rm accounting-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/accounting-service/prisma/schema.prisma"
-  docker_compose run --rm inventory-service sh -c "npx prisma@5.22.0 migrate deploy --schema /app/apps/inventory-service/prisma/schema.prisma"
-  log "✓ Migrations complete"
+  [[ "${DEV_ERP_DB_TARGET_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] ||
+    die "Missing DEV ERP database target binding"
+  if [[ "$erp_migration_mode" == auto-first ]]; then
+    [[ "$auth_seed" == false && "$hr_seed" == false ]] ||
+      die "First automatic DEV migration requires both seeds disabled"
+  fi
+  # Check all histories before starting any writes. Each apply checks its own
+  # history again, and the final phase verifies every service before rollout.
+  for phase in preflight apply verify; do
+    for service in "${erp_services[@]}"; do
+      if [[ "$erp_migration_mode" == auto-first && "$phase" == apply && "$service" != auth-service ]]; then
+        continue
+      fi
+      if ! docker_compose run --rm --no-deps -T \
+        -e DEV_ERP_DB_TARGET_SHA256="$DEV_ERP_DB_TARGET_SHA256" \
+        -e DEV_ERP_MIGRATION_MODE="$erp_migration_mode" \
+        -v "$DEPLOY_PATH/.github/scripts/dev-erp-migrations.cjs:/reviewed/dev-erp-migrations.cjs:ro" \
+        -v "$DEPLOY_PATH/.github/scripts/dev-ai-shared-database-target.cjs:/reviewed/dev-ai-shared-database-target.cjs:ro" \
+        "$service" node /reviewed/dev-erp-migrations.cjs "$service" "$phase"; then
+        die "DEV ERP migration $phase failed for $service"
+      fi
+    done
+  done
+  log "✓ DEV ERP migrations verified"
 fi
 
 section "Deploy"
@@ -641,28 +664,34 @@ wait_for_container_health api-gateway
 wait_for_container_health nextjs
 
 section "Database Seed"
-if [[ "$recovery_skip_migrations_and_seeds" == true ]]; then
-  log "DEV recovery: skipped database seed"
+if [[ "$ai_live" == true || "$maintenance_off" == true ]]; then
+  log "Guarded DEV AI rollout: skipped database seeds"
 else
-  if docker_compose_exec \
-    -e SUPER_ADMIN_EMAIL="${SUPER_ADMIN_EMAIL}" \
-    -e SUPER_ADMIN_PASSWORD="${SUPER_ADMIN_PASSWORD}" \
-    -e NODE_ENV=development \
-    auth-service \
-    node /app/apps/auth-service/dist/prisma/seed.js; then
-    log "✓ Auth seed complete"
-  else
-    log "✗ Auth seed FAILED: database not seeded with super admin user"
-    exit 1
+  if [[ "$auth_seed" == true ]]; then
+    if docker_compose_exec \
+      -e SUPER_ADMIN_EMAIL="${SUPER_ADMIN_EMAIL}" \
+      -e SUPER_ADMIN_PASSWORD="${SUPER_ADMIN_PASSWORD}" \
+      -e NODE_ENV=development \
+      auth-service \
+      node /app/apps/auth-service/dist/prisma/seed.js; then
+      log "✓ Auth seed complete"
+    else
+      log "✗ Auth seed FAILED: database not seeded with super admin user"
+      exit 1
+    fi
   fi
-
-  if docker_compose_exec \
-    -e NODE_ENV=development \
-    hr-service \
-    node /app/apps/hr-service/dist/prisma/seed.js; then
-    log "✓ HR seed complete"
-  else
-    log "⚠ HR seed FAILED: demo employees not seeded (non-fatal)"
+  if [[ "$hr_seed" == true ]]; then
+    if docker_compose_exec \
+      -e NODE_ENV=development \
+      hr-service \
+      node /app/apps/hr-service/dist/prisma/seed.js; then
+      log "✓ HR seed complete"
+    else
+      log "⚠ HR seed FAILED: demo employees not seeded (non-fatal)"
+    fi
+  fi
+  if [[ "$auth_seed" == false && "$hr_seed" == false ]]; then
+    log "DEV Auth and HR seeds disabled"
   fi
 fi
 
