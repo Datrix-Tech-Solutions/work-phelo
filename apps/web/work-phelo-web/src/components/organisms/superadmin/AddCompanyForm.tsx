@@ -132,28 +132,30 @@ function AddCompanyInner({
           error={errors.name}
           placeholder="eg; Companyname Corp Ltd"
         />
-        <SearchSelect
-          label="Company Size"
-          placeholder="Select size range"
-          options={COMPANY_SIZE_OPTIONS}
-          value={size}
-          onChange={(v) => {
-            setSize(v);
-            setValue('size', v);
-          }}
-          error={errors.size?.message}
-        />
-        <SearchSelect
-          label="Select Industry"
-          placeholder="Industry"
-          options={INDUSTRY_OPTIONS}
-          value={industry}
-          onChange={(v) => {
-            setIndustry(v);
-            setValue('industry', v);
-            if (v !== 'Other') setValue('customIndustry', undefined);
-          }}
-        />
+        <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+          <SearchSelect
+            label="Company Size"
+            placeholder="Select size range"
+            options={COMPANY_SIZE_OPTIONS}
+            value={size}
+            onChange={(v) => {
+              setSize(v);
+              setValue('size', v);
+            }}
+            error={errors.size?.message}
+          />
+          <SearchSelect
+            label="Select Industry"
+            placeholder="Industry"
+            options={INDUSTRY_OPTIONS}
+            value={industry}
+            onChange={(v) => {
+              setIndustry(v);
+              setValue('industry', v);
+              if (v !== 'Other') setValue('customIndustry', undefined);
+            }}
+          />
+        </div>
         {industry === 'Other' && (
           <FormField
             label="Please specify industry"
@@ -162,54 +164,60 @@ function AddCompanyInner({
             placeholder="eg; Space Tourism"
           />
         )}
-        <SearchSelect
-          label="Country"
-          placeholder="Select country"
-          options={COUNTRY_OPTIONS}
-          value={country}
-          onChange={handleCountryChange}
-        />
+        <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+          <SearchSelect
+            label="Country"
+            placeholder="Select country"
+            options={COUNTRY_OPTIONS}
+            value={country}
+            onChange={handleCountryChange}
+          />
 
-        <FormField
-          label="Address"
-          registration={register('address')}
-          placeholder="eg; 12 Independence Ave, Accra"
-        />
+          <FormField
+            label="Address"
+            registration={register('address')}
+            placeholder="eg; 12 Independence Ave, Accra"
+          />
+        </div>
       </FormSection>
 
       {/* Administrator Information */}
       <FormSection title="Administrator Information">
-        <FormField
-          label="First Name"
-          registration={register('firstName', { required: 'First name is required' })}
-          error={errors.firstName}
-          placeholder="eg; Daniel"
-        />
-        <FormField
-          label="Last Name"
-          registration={register('lastName', { required: 'Last name is required' })}
-          error={errors.lastName}
-          placeholder="eg; Asante"
-        />
-        <PhoneInput
-          label="Contact"
-          placeholder="00 000 0000"
-          value={phone}
-          onChange={(v) => {
-            setPhone(v);
-            setValue('phone', v);
-          }}
-        />
-        <FormField
-          label="Email Address"
-          registration={register('email', {
-            required: 'Email is required',
-            pattern: { value: /^[^\s@]+@[^\s@]+\.[^\s@]+$/, message: 'Invalid email' },
-          })}
-          error={errors.email}
-          type="email"
-          placeholder="eg; name@companydomain.com"
-        />
+        <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+          <FormField
+            label="First Name"
+            registration={register('firstName', { required: 'First name is required' })}
+            error={errors.firstName}
+            placeholder="eg; Daniel"
+          />
+          <FormField
+            label="Last Name"
+            registration={register('lastName', { required: 'Last name is required' })}
+            error={errors.lastName}
+            placeholder="eg; Asante"
+          />
+        </div>
+        <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+          <PhoneInput
+            label="Contact"
+            placeholder="00 000 0000"
+            value={phone}
+            onChange={(v) => {
+              setPhone(v);
+              setValue('phone', v);
+            }}
+          />
+          <FormField
+            label="Email Address"
+            registration={register('email', {
+              required: 'Email is required',
+              pattern: { value: /^[^\s@]+@[^\s@]+\.[^\s@]+$/, message: 'Invalid email' },
+            })}
+            error={errors.email}
+            type="email"
+            placeholder="eg; name@companydomain.com"
+          />
+        </div>
       </FormSection>
     </SidePanel>
   );

@@ -7,6 +7,7 @@ import { useUpdateLabels } from '@/hooks/useModuleConfig';
 import { useToast } from '@/hooks/useToast';
 import { apiErrorMessage } from '@/lib/apiError';
 import { buildModuleLabels, DEFAULT_PROJECT_LABEL } from '@/lib/moduleLabels';
+import { cardClass } from '@/lib/utils';
 
 const MAX_LENGTH = 30;
 const NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} &'-]*$/u;
@@ -48,7 +49,7 @@ export function TenantProjectsLabel({ tenantId, savedName }: TenantProjectsLabel
   }
 
   return (
-    <section className="rounded-card border border-gray-200 bg-white">
+    <section className={cardClass()}>
       <div className="border-b border-gray-100 px-5 py-4">
         <h3 className="text-sm font-semibold text-gray-900">Projects name</h3>
         <p className="mt-0.5 text-sm text-gray-500">
@@ -56,10 +57,10 @@ export function TenantProjectsLabel({ tenantId, savedName }: TenantProjectsLabel
           Leave blank to use &quot;{DEFAULT_PROJECT_LABEL}&quot;.
         </p>
       </div>
-      <div className="flex flex-col gap-4 px-5 py-4">
+      <div className="flex flex-col gap-2 px-5 py-1">
         <div className="max-w-sm">
           <Input
-            label="Name"
+            label={`Name`}
             value={name}
             maxLength={MAX_LENGTH + 10}
             placeholder={DEFAULT_PROJECT_LABEL}

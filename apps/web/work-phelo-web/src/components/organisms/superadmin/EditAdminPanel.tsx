@@ -2,10 +2,9 @@
 
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
-import { SidePanel } from '@/components/organisms/shared/SidePanel';
+import { Modal } from '@/components/organisms/shared/Modal';
 import { Button } from '@/components/atoms/Button';
 import { FormField } from '@/components/molecules/shared/FormField';
-import { FormSection } from '@/components/atoms/FormSection';
 import { useUpdateTenantAdmin } from '@/hooks/useTenants';
 import { useToast } from '@/hooks/useToast';
 
@@ -61,35 +60,38 @@ export function EditAdminPanel({
   };
 
   return (
-    <SidePanel
+    <Modal
       isOpen={isOpen}
       onClose={onClose}
       title={admin ? 'Update Administrator' : 'Assign Administrator'}
       description="Set the administrator for this company."
+      width="max-w-lg"
       footer={
-        <div className="flex justify-end gap-3">
+        <>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button isLoading={isPending} loadingText="Saving..." onClick={handleSubmit(onSubmit)}>
             Save Changes
           </Button>
-        </div>
+        </>
       }
     >
-      <FormSection title="Administrator Details">
-        <FormField
-          label="First Name"
-          registration={register('firstName', { required: 'First name is required' })}
-          error={errors.firstName}
-          placeholder="eg; Daniel"
-        />
-        <FormField
-          label="Last Name"
-          registration={register('lastName', { required: 'Last name is required' })}
-          error={errors.lastName}
-          placeholder="eg; Asante"
-        />
+      <div className="flex flex-col gap-1 pt-4">
+        <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+          <FormField
+            label="First Name"
+            registration={register('firstName', { required: 'First name is required' })}
+            error={errors.firstName}
+            placeholder="eg; Daniel"
+          />
+          <FormField
+            label="Last Name"
+            registration={register('lastName', { required: 'Last name is required' })}
+            error={errors.lastName}
+            placeholder="eg; Asante"
+          />
+        </div>
         <FormField
           label="Email Address"
           type="email"
@@ -100,7 +102,7 @@ export function EditAdminPanel({
           error={errors.email}
           placeholder="eg; name@companydomain.com"
         />
-      </FormSection>
-    </SidePanel>
+      </div>
+    </Modal>
   );
 }

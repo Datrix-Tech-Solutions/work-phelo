@@ -60,7 +60,14 @@ export interface AuditLog {
   userId?: string;
   userEmail?: string;
   userRole?: string;
-  changes?: { before?: Record<string, unknown>; after?: Record<string, unknown> };
+  changes?: {
+    before?: Record<string, unknown>;
+    after?: Record<string, unknown>;
+    /** Company settings entries list what changed instead of before and after. */
+    type?: string;
+    modules?: string[];
+    changes?: string[];
+  };
   ipAddress?: string;
   userAgent?: string;
   status?: 'SUCCESS' | 'FAILURE';

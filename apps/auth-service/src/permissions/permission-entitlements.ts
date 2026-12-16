@@ -35,6 +35,26 @@ const RESOURCE_ENTITLEMENTS: Record<string, ResourceEntitlement> = {
     moduleKey: 'hr',
     featurePath: ['hr', 'recruitment'],
   },
+  'timesheet.entries': {
+    moduleKey: 'hr',
+    featurePath: ['hr', 'timesheet'],
+  },
+  'timesheet.locks': {
+    moduleKey: 'hr',
+    featurePath: ['hr', 'timesheet'],
+  },
+  'timesheet.programmes': {
+    moduleKey: 'hr',
+    featurePath: ['hr', 'timesheet'],
+  },
+  'timesheet.finances': {
+    moduleKey: 'hr',
+    featurePath: ['hr', 'timesheet'],
+  },
+  'timesheet.approvals': {
+    moduleKey: 'hr',
+    featurePath: ['hr', 'timesheet'],
+  },
   'marketing.crm-settings': {
     moduleKey: 'marketing',
   },

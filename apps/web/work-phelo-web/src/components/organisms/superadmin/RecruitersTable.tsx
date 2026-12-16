@@ -13,12 +13,19 @@ import {
   useTenants,
   useVerifyRecruiter,
 } from '@/hooks/useTenants';
+import { RowsPerPageSelect } from '@/components/organisms/superadmin/RowsPerPageSelect';
+import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
 import { toCompany } from '@/lib/tenantRows';
 import type { Company } from '@/types/tenant';
 
-const PAGE_SIZE = 7;
+const DEFAULT_PAGE_SIZE = 15;
+
+const STATUS_OPTIONS = [
+  { value: 'ACTIVE', label: 'Active' },
+  { value: 'SUSPENDED', label: 'Blocked' },
+];
 
 const COLUMNS: Column<Company>[] = [
   {
@@ -64,6 +71,7 @@ export function RecruitersTable() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [pending, setPending] = useState<Pending | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -94,8 +102,8 @@ export function RecruitersTable() {
     return rows;
   }, [recruiters, search, filter]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const pageData = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const pageData = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   const fail = (fallback: string) => (err: unknown) => toast.error(extractError(err, fallback));
 
@@ -152,14 +160,22 @@ export function RecruitersTable() {
           setPage(1);
         }}
         onRowClick={(row) => setSelectedId(row.id)}
-        filterOptions={[
-          { value: 'ACTIVE', label: 'Active' },
-          { value: 'SUSPENDED', label: 'Blocked' },
-        ]}
-        onFilter={(v) => {
-          setFilter(v);
-          setPage(1);
-        }}
+        extraFilters={
+          <div className="w-44">
+            <SearchSelect
+              size="sm"
+              placeholder="Status"
+              allLabel="All statuses"
+              showAllOption
+              options={STATUS_OPTIONS}
+              value={filter}
+              onChange={(v) => {
+                setFilter(v);
+                setPage(1);
+              }}
+            />
+          </div>
+        }
         rowActions={(row) => [
           { label: 'View', onClick: () => setSelectedId(row.id) },
           {
@@ -180,6 +196,16 @@ export function RecruitersTable() {
           },
         ]}
         emptyMessage="No recruiters have signed up on the careers site yet"
+        noInternalScroll
+        toolbarTrailing={
+          <RowsPerPageSelect
+            value={pageSize}
+            onChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+          />
+        }
         currentPage={page}
         totalPages={totalPages}
         onPageChange={setPage}

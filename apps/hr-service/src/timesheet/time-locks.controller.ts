@@ -5,6 +5,8 @@ import { RequestUser } from '@work-phelo/types';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ModuleGuard } from '../auth/guards/module.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { FeatureGuard } from '../auth/guards/feature.guard';
+import { RequireFeature } from '../auth/decorators/feature.decorator';
 import { RequireModule } from '../auth/decorators/module.decorator';
 import { PermissionExempt } from '../auth/decorators/permissions.decorator';
 import { TimeLocksService } from './time-locks.service';
@@ -14,8 +16,9 @@ type Req_ = Request & { user: RequestUser };
 
 @ApiTags('Time Sheet locks')
 @Controller('timesheet/locks')
-@UseGuards(JwtAuthGuard, ModuleGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, ModuleGuard, FeatureGuard, PermissionsGuard)
 @RequireModule('hr')
+@RequireFeature('hr', 'timesheet')
 @ApiBearerAuth('access-token')
 export class TimeLocksController {
   constructor(private readonly locks: TimeLocksService) {}

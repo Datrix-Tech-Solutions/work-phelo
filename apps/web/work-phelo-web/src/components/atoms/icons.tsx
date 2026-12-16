@@ -22,6 +22,8 @@ import {
 
   // Time & Status
   Clock,
+  ClipboardClock,
+  Sparkles,
   PartyPopper,
 
   // People
@@ -185,6 +187,7 @@ export const ModuleIcons = {
   marketing: Activity,
   accounting: DollarSign,
   operations: Handshake,
+  ai: Sparkles,
   recruitment: UserPlus,
 
   // ── HR features (mirror hr-nav.tsx exactly) ───────────────────────────
@@ -195,6 +198,7 @@ export const ModuleIcons = {
   leave: CalendarRange,
   appraisal: Trophy,
   timeclock: Timer,
+  timesheet: ClipboardClock,
   scheduling: CalendarCheck,
   projects: ClipboardList,
   payroll: CircleDollarSign,
@@ -215,6 +219,7 @@ export const MODULE_COLORS: Record<string, string> = {
   marketing: 'var(--module-marketing)',
   accounting: 'var(--module-accounting)',
   operations: 'var(--module-operations)',
+  ai: 'var(--module-ai, #7c3aed)',
 };
 
 /** Which module each HR feature belongs to — for inheriting the right color */
@@ -226,6 +231,7 @@ export const FEATURE_MODULE: Record<string, string> = {
   leave: 'hr',
   appraisal: 'hr',
   timeclock: 'hr',
+  timesheet: 'hr',
   scheduling: 'hr',
   projects: 'hr',
   payroll: 'hr',
