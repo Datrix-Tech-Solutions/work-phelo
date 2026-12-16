@@ -573,10 +573,29 @@ if [[ "$ai_live" == true ]]; then
 fi
 log "✓ Infrastructure services healthy"
 
+
 section "Database Migrations"
+verify_subscription_scaffold() {
+  local phase="$1"
+  local args=(run --rm --no-deps -T)
+  if [[ "$erp_migration_mode" != verify && "$ai_live" != true && "$maintenance_off" != true ]]; then
+    args+=(-e "DEV_ERP_DB_TARGET_SHA256=$DEV_ERP_DB_TARGET_SHA256")
+  fi
+  docker_compose "${args[@]}" \
+    -e "DEV_ERP_MIGRATION_MODE=$erp_migration_mode" \
+    -v "$DEPLOY_PATH/.github/scripts/dev-erp-migrations.cjs:/reviewed/dev-erp-migrations.cjs:ro" \
+    -v "$DEPLOY_PATH/.github/scripts/dev-ai-shared-database-target.cjs:/reviewed/dev-ai-shared-database-target.cjs:ro" \
+    -v "$DEPLOY_PATH/apps/subscription-service/prisma:/reviewed/subscription-prisma:ro" \
+    auth-service node /reviewed/dev-erp-migrations.cjs --subscription-scaffold "$phase"
+}
+
 erp_services=(auth-service hr-service notification-service subscription-service marketing-service reinsurance-service accounting-service inventory-service)
 if [[ "$ai_live" == true || "$maintenance_off" == true || "$erp_migration_mode" == verify ]]; then
   for service in "${erp_services[@]}"; do
+    if [[ "$service" == subscription-service ]]; then
+      verify_subscription_scaffold verify || die "DEV Subscription scaffold verification failed"
+      continue
+    fi
     if ! report_migration_status "$service" docker_compose run --rm --no-deps "$service" sh -c \
       "npx prisma@5.22.0 migrate status --schema /app/apps/$service/prisma/schema.prisma"; then
       die "DEV recovery cannot verify applied migrations for $service"
@@ -595,6 +614,10 @@ else
   for phase in preflight apply verify; do
     for service in "${erp_services[@]}"; do
       if [[ "$erp_migration_mode" == auto-first && "$phase" == apply && "$service" != auth-service ]]; then
+        continue
+      fi
+      if [[ "$service" == subscription-service ]]; then
+        verify_subscription_scaffold "$phase" || die "DEV Subscription scaffold $phase failed"
         continue
       fi
       if ! docker_compose run --rm --no-deps -T \

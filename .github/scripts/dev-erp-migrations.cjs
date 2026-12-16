@@ -187,6 +187,69 @@ function runCli(cli, schemaPath, args, category, timeout) {
   if (result.status !== 0) reject(category);
 }
 
+
+// Subscription is an intentionally model-free scaffold. Use the already-generated
+// Auth Prisma Client solely for read-only catalog validation; never run Prisma
+// migrations or generate a placeholder client for Subscription.
+const subscriptionSchema = "generator client {\n  provider        = \"prisma-client-js\"\n  previewFeatures = [\"multiSchema\"]\n}\n\ndatasource db {\n  provider = \"postgresql\"\n  url      = env(\"DATABASE_URL\")\n  schemas  = [\"billing\"]\n}\n";
+const subscriptionSchemaPath = '/reviewed/subscription-prisma/schema.prisma';
+
+function assertSubscriptionScaffoldFiles() {
+  if (readFileSync(subscriptionSchemaPath, 'utf8') !== subscriptionSchema ||
+      existsSync('/reviewed/subscription-prisma/migrations'))
+    reject('unexpected-subscription-scaffold-files');
+}
+
+async function inspectSubscriptionDatabase(client, target) {
+  return client.$transaction(async (tx) => {
+    await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+    const [facts] = await tx.$queryRaw`
+      SELECT current_database()::text AS database,
+        current_schema()::text AS schema,
+        current_setting('transaction_read_only') = 'on' AS read_only,
+        to_regnamespace('billing') IS NOT NULL AS billing_exists,
+        to_regclass('public._prisma_migrations') IS NOT NULL AS public_ledger_exists,
+        (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'billing') AS relations,
+        (SELECT count(*)::int FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+          WHERE n.nspname = 'billing') AS types,
+        (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'billing') AS functions
+    `;
+    if (!facts?.read_only || facts.database !== target.database ||
+        facts.schema !== target.ledgerSchema || !facts.billing_exists ||
+        !facts.public_ledger_exists || facts.relations !== 0 ||
+        facts.types !== 0 || facts.functions !== 0)
+      reject('unexpected-subscription-database-state');
+    const ledger = await tx.$queryRawUnsafe(
+      'SELECT migration_name, finished_at IS NOT NULL AS finished, ' +
+      'rolled_back_at IS NOT NULL AS rolled_back FROM "public"."_prisma_migrations" LIMIT 2',
+    );
+    if (ledger.length !== 1 ||
+        ledger[0].migration_name !== '20260924160000_add_marketing_crm_settings_foundation' ||
+        !ledger[0].finished || ledger[0].rolled_back)
+      reject('unexpected-subscription-public-ledger');
+  }, { maxWait: 4000, timeout: 12000 });
+}
+
+async function verifySubscriptionScaffold(phase) {
+  if (!['preflight', 'apply', 'verify'].includes(phase))
+    reject('invalid-service-or-environment');
+  assertSubscriptionScaffoldFiles();
+  const env = { ...process.env };
+  // A read-only verify rollout receives no external digest. An automatic
+  // migration rollout must still have the independently verified digest.
+  if (env.DEV_ERP_MIGRATION_MODE === 'verify' && !env.DEV_ERP_DB_TARGET_SHA256)
+    env.DEV_ERP_DB_TARGET_SHA256 = databaseTarget(env.DATABASE_URL);
+  const target = validateTarget('auth-service', env);
+  const { PrismaClient } = require('/app/apps/auth-service/prisma/generated/client');
+  const client = new PrismaClient({ log: [], errorFormat: 'minimal' });
+  try { await inspectSubscriptionDatabase(client, target); }
+  finally { await client.$disconnect(); }
+  console.log('dev_erp_migration service=subscription-service phase=' + phase +
+    ' pending_before=0 scaffold_verified=true');
+}
+
 async function main(service, action) {
   const target = validateTarget(service, process.env);
   if (!['preflight', 'apply', 'verify'].includes(action)) reject('invalid-service-or-environment');
@@ -250,6 +313,9 @@ if (require.main === module) {
     'packaged-prisma-unavailable',
     'migration-deploy-failed',
     'migration-status-failed',
+    'unexpected-subscription-scaffold-files',
+    'unexpected-subscription-database-state',
+    'unexpected-subscription-public-ledger',
     'unexpected-first-rollout-pending-migrations',
     'unexpected-first-rollout-auth-history',
     'first-rollout-auth-checksum-mismatch',
@@ -265,7 +331,9 @@ if (require.main === module) {
       process.exitCode = 1;
     }
   } else {
-    main(process.argv[2], process.argv[3]).catch((error) => {
+    (process.argv[2] === '--subscription-scaffold' && process.argv.length === 4
+      ? verifySubscriptionScaffold(process.argv[3])
+      : main(process.argv[2], process.argv[3])).catch((error) => {
       console.error(
         'DEV ERP migration failed: ' +
           (safe.has(error.message) ? error.message : 'migration-preflight-unverified'),
@@ -275,4 +343,5 @@ if (require.main === module) {
   }
 }
 
-module.exports = { validateTarget, readPackage, pendingCount, inspectDatabase };
+module.exports = { validateTarget, readPackage, pendingCount, inspectDatabase,
+  inspectSubscriptionDatabase, assertSubscriptionScaffoldFiles };
