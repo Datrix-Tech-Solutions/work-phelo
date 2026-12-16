@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AssigneesModule } from './assignees/assignees.module';
+import { CalendarModule } from './calendar/calendar.module';
 import { CampaignsModule } from './campaigns/campaigns.module';
 import { ClientsModule } from './clients/clients.module';
 import { FleetModule } from './fleet/fleet.module';
@@ -28,6 +29,7 @@ import { TransportOfficersModule } from './transport-officers/transport-officers
     CampaignsModule,
     FleetModule,
     AppointmentsModule,
+    CalendarModule,
     RequestsModule,
     SalesTargetsModule,
     DashboardModule,

@@ -2,92 +2,49 @@
 
 'use client';
 
-import { use, useMemo, useState } from 'react';
-import {
-  useTenant,
-  useTenantUsers,
-  useTenantAudit,
-  useResendInvite,
-  useTenantBranding,
-} from '@/hooks/useTenants';
+import { use, useState } from 'react';
+import { useTenant, useTenantUsers, useResendInvite, useTenantBranding } from '@/hooks/useTenants';
 import { useToast } from '@/hooks/useToast';
+import type { TenantUser } from '@/types/tenant';
 import { useQueryClient } from '@tanstack/react-query';
-import { useUpdateModules, useUpdateFeatures } from '@/hooks/useModuleConfig';
 import Link from 'next/link';
-import { CompanyHeader } from '@/components/organisms/shared/CompanyHeader';
-import { CompanyInfoCard } from '@/components/organisms/shared/CompanyInfoCard';
-import { ModuleConfiguration, Module } from '@/components/organisms/shared/ModuleConfiguration';
+import { Icons } from '@/components/atoms/icons';
+import { EmployeeDetailSkeleton } from '@/components/molecules/hr/employees/employeeDetailSkeleton';
+import { CompanyBanner } from '@/components/organisms/superadmin/CompanyBanner';
+import { CompanyInformationTab } from '@/components/organisms/superadmin/CompanyInformationTab';
 import { TenantAuditTable } from '@/components/organisms/superadmin/TenantAuditTable';
 import { EditCompanyPanel } from '@/components/organisms/superadmin/EditCompanyPanel';
 import { EditAdminPanel } from '@/components/organisms/superadmin/EditAdminPanel';
 import { TenantModuleConfigurationTab } from '@/components/organisms/superadmin/TenantModuleConfigurationTab';
-import { DEFAULT_MODULES } from '@/lib/ModuleDefaults';
-import { Icons } from '@/components/atoms/icons';
 
-const TAB_LABELS = {
-  information: 'Information',
-  configuration: 'Module Configuration',
-  activities: 'Recent Activities',
-} as const;
+const TABS = [
+  { key: 'information', label: 'Information' },
+  { key: 'configuration', label: 'Module Configuration' },
+  { key: 'activities', label: 'Recent Activities' },
+];
+
+type TabKey = 'information' | 'configuration' | 'activities';
 
 export default function CompanyDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
 
   const [editCompanyOpen, setEditCompanyOpen] = useState(false);
   const [editAdminOpen, setEditAdminOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'information' | 'configuration' | 'activities'>(
-    'information',
-  );
+  const [activeTab, setActiveTab] = useState<TabKey>('information');
 
   const { data: tenant, isLoading: tenantLoading, error: tenantError } = useTenant(id);
   const { data: users = [] } = useTenantUsers(id);
-  const { data: auditData } = useTenantAudit(id);
   const { data: branding } = useTenantBranding(id);
 
   const queryClient = useQueryClient();
-  const updateModules = useUpdateModules(id);
-  const updateFeatures = useUpdateFeatures(id);
   const { mutate: resendInvite, isPending: isResendingInvite } = useResendInvite();
   const toast = useToast();
 
-  const admin = (
-    users as {
-      id?: string;
-      _id?: string;
-      role: string;
-      firstName: string;
-      lastName: string;
-      status: string;
-      email: string;
-    }[]
-  )
+  const admin = (users as (TenantUser & { _id?: string })[])
     .map((u) => ({ ...u, id: u.id ?? u._id ?? '' }))
     .find((u) => u.role === 'TENANT_ADMIN');
 
-  const moduleConfig = (tenant?.moduleConfig as Record<string, boolean>) ?? {};
-  const featureConfig = (tenant?.featureConfig as Record<string, Record<string, boolean>>) ?? {};
-
-  const modules: Module[] = useMemo(
-    () =>
-      DEFAULT_MODULES.map((m) => ({
-        ...m,
-        enabled: moduleConfig[m.key] ?? false,
-        options: m.options?.map((o) => ({
-          ...o,
-          enabled: featureConfig[m.key]?.[o.key] ?? false,
-        })),
-      })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [JSON.stringify(moduleConfig), JSON.stringify(featureConfig)],
-  );
-
-  const auditLogs = auditData?.logs ?? [];
-
-  if (tenantLoading) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-sm text-gray-400">Loading…</div>
-    );
-  }
+  if (tenantLoading) return <EmployeeDetailSkeleton />;
 
   if (tenantError || !tenant) {
     return (
@@ -102,123 +59,62 @@ export default function CompanyDetailPage({ params }: { params: Promise<{ id: st
     );
   }
 
+  const invitePending = admin && ['PENDING', 'PENDING_VERIFICATION'].includes(admin.status);
+
   return (
-    <main className="flex-1 min-h-0 overflow-hidden w-full px-6 py-6 flex flex-col gap-5">
-      {/* Breadcrumb */}
-      <nav className="flex items-center gap-2 text-sm text-gray-400 shrink-0">
+    <main className="flex-1 min-h-0 overflow-hidden w-full flex flex-col">
+      <nav className="flex items-center gap-2 px-6 pt-4 pb-3 text-sm text-gray-400 shrink-0">
         <Link href="/dashboard" className="hover:text-gray-700 transition-colors">
-          Dashboard
+          Companies
         </Link>
-        <Icons.ChevronRight className="w-4 h-4" />
+        <Icons.ChevronRight className="w-5 h-5" />
         <span className="text-gray-700 font-medium">{tenant.name}</span>
       </nav>
 
-      <CompanyHeader
-        id={tenant.id}
-        name={tenant.name}
-        slug={tenant.slug}
-        status={tenant.status}
-        onResendInvite={
-          admin && ['PENDING', 'PENDING_VERIFICATION'].includes(admin.status)
-            ? () =>
-                resendInvite(id, {
-                  onSuccess: () => toast.success('Invite resent successfully'),
-                  onError: () => toast.error('Failed to resend invite'),
-                })
-            : undefined
-        }
-        isResendingInvite={isResendingInvite}
-      />
-
-      {/* Tabs */}
-      <div className="flex gap-1 shrink-0 border-b border-gray-200">
-        {(['information', 'configuration', 'activities'] as const).map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={`px-4 py-2 text-sm font-medium capitalize transition-colors border-b-2 -mb-px ${
-              activeTab === tab
-                ? 'border-brand text-brand'
-                : 'border-transparent text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            {TAB_LABELS[tab]}
-          </button>
-        ))}
+      <div className="px-6 pb-4 shrink-0 relative z-20">
+        <CompanyBanner
+          tenant={tenant}
+          logoUrl={branding?.appLogo.readUrl ?? undefined}
+          onEdit={() => setEditCompanyOpen(true)}
+          tabs={TABS}
+          activeTab={activeTab}
+          onTabChange={(tab) => setActiveTab(tab as TabKey)}
+        />
       </div>
 
-      {activeTab === 'information' && (
-        <div className="grid grid-cols-[2fr_2fr] gap-5 flex-1 min-h-0">
-          <CompanyInfoCard
-            id={tenant.id}
-            name={tenant.name}
-            slug={tenant.slug}
-            size={tenant.size}
-            industry={tenant.industry}
-            location={tenant.country}
-            address={tenant.address}
-            contact={tenant.phone}
-            logoUrl={branding?.appLogo.readUrl ?? undefined}
-            admin={
-              admin
-                ? {
-                    name: `${admin.firstName} ${admin.lastName}`,
-                    status: admin.status,
-                    email: admin.email,
-                  }
-                : undefined
-            }
-            onEditCompany={() => setEditCompanyOpen(true)}
-            onEditAdmin={() => setEditAdminOpen(true)}
-            onResendInvite={
-              admin && ['PENDING', 'PENDING_VERIFICATION'].includes(admin.status)
-                ? () =>
-                    resendInvite(id, {
-                      onSuccess: () => toast.success('Invite resent successfully'),
-                      onError: () => toast.error('Failed to resend invite'),
-                    })
-                : undefined
-            }
-            isResendingInvite={isResendingInvite}
-          />
-          <ModuleConfiguration
-            modules={modules}
-            onToggle={(moduleId, enabled) => {
-              updateModules.mutate({ [moduleId]: enabled });
-            }}
-            onSave={(updatedModules) => {
-              updatedModules.forEach((m) => {
-                if (m.options && m.enabled) {
-                  const features = Object.fromEntries(
-                    m.options.map((o) => [
-                      o.key,
-                      (o as { key: string; enabled?: boolean }).enabled ?? false,
-                    ]),
-                  );
-                  updateFeatures.mutate({ module: m.key, features });
-                }
-              });
-            }}
-          />
-        </div>
-      )}
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        {/* Extra top room for the logo that hangs below the banner. */}
+        <div className="h-full flex flex-col px-6 pt-8 pb-6">
+          {activeTab === 'information' && (
+            <CompanyInformationTab
+              tenant={tenant}
+              admin={admin}
+              onEditAdmin={() => setEditAdminOpen(true)}
+              onResendInvite={
+                invitePending
+                  ? () =>
+                      resendInvite(id, {
+                        onSuccess: () => toast.success('Invite resent successfully'),
+                        onError: () => toast.error('Failed to resend invite'),
+                      })
+                  : undefined
+              }
+              isResendingInvite={isResendingInvite}
+            />
+          )}
 
-      {activeTab === 'configuration' && (
-        <div className="flex-1 min-h-0">
-          <TenantModuleConfigurationTab
-            tenantId={tenant.id}
-            marketingEnabled={moduleConfig.marketing ?? false}
-            projectsEnabled={Boolean(moduleConfig.hr && featureConfig.hr?.projects)}
-            projectsLabel={tenant.labelConfig?.projects ?? ''}
-          />
-        </div>
-      )}
+          {/* Stays mounted so unsaved switches survive a look at another tab. */}
+          <div className={activeTab === 'configuration' ? undefined : 'hidden'}>
+            <TenantModuleConfigurationTab tenant={tenant} />
+          </div>
 
-      {activeTab === 'activities' && (
-        <div className="flex-1 min-h-0">
-          <TenantAuditTable logs={auditLogs} />
+          {activeTab === 'activities' && (
+            <div className="flex-1 min-h-0 flex flex-col">
+              <TenantAuditTable tenantId={tenant.id} />
+            </div>
+          )}
         </div>
-      )}
+      </div>
 
       <EditCompanyPanel
         isOpen={editCompanyOpen}

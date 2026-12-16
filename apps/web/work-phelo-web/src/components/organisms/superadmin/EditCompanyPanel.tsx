@@ -114,32 +114,36 @@ export function EditCompanyPanel({ isOpen, onClose, tenant }: EditCompanyPanelPr
           error={errors.name}
           placeholder="eg; Companyname Corp Ltd"
         />
-        <SearchSelect
-          label="Company Size"
-          placeholder="Select size range"
-          options={COMPANY_SIZE_OPTIONS}
-          value={size}
-          onChange={(v) => setValue('size', v)}
-        />
-        <SearchSelect
-          label="Industry"
-          placeholder="Select industry"
-          options={INDUSTRY_OPTIONS}
-          value={industry}
-          onChange={(v) => setValue('industry', v)}
-        />
-        <SearchSelect
-          label="Country"
-          placeholder="Select country"
-          options={COUNTRY_OPTIONS}
-          value={country}
-          onChange={handleCountryChange}
-        />
-        <FormField
-          label="Address"
-          registration={register('address')}
-          placeholder="eg; 123 Main Street, Accra"
-        />
+        <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+          <SearchSelect
+            label="Company Size"
+            placeholder="Select size range"
+            options={COMPANY_SIZE_OPTIONS}
+            value={size}
+            onChange={(v) => setValue('size', v)}
+          />
+          <SearchSelect
+            label="Industry"
+            placeholder="Select industry"
+            options={INDUSTRY_OPTIONS}
+            value={industry}
+            onChange={(v) => setValue('industry', v)}
+          />
+        </div>
+        <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+          <SearchSelect
+            label="Country"
+            placeholder="Select country"
+            options={COUNTRY_OPTIONS}
+            value={country}
+            onChange={handleCountryChange}
+          />
+          <FormField
+            label="Address"
+            registration={register('address')}
+            placeholder="eg; 123 Main Street, Accra"
+          />
+        </div>
         <PhoneInput
           label="Contact"
           placeholder="00 000 0000"

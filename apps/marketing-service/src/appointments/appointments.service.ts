@@ -15,6 +15,7 @@ import {
 } from '../../prisma/generated/client';
 import { MarketingCrmSettingsPermission } from '../crm-settings/crm-settings.permissions';
 import { PrismaService } from '../prisma/prisma.service';
+import { CalendarSyncService } from '../calendar/calendar-sync.service';
 import { AppointmentNotifier } from './appointment-notifier.service';
 import { AuthDirectoryClient, ModuleUser } from './auth-directory.client';
 import {
@@ -48,6 +49,7 @@ export class AppointmentsService {
     private readonly prisma: PrismaService,
     private readonly directory: AuthDirectoryClient,
     private readonly notifier: AppointmentNotifier,
+    private readonly calendar: CalendarSyncService,
   ) {}
 
   async list(user: RequestUser, query: QueryAppointmentsDto = {}) {
@@ -149,6 +151,7 @@ export class AppointmentsService {
     });
     // Tell the approvers (best-effort, not awaited so the booking returns straight away).
     void this.notifier.requested(row, user.id);
+    void this.calendar.appointmentChanged(row.tenantId, row.id);
     return this.respond(user.tenantId, row);
   }
 
@@ -185,6 +188,7 @@ export class AppointmentsService {
         ...(dto.comment !== undefined ? { comment: dto.comment || null } : {}),
       },
     });
+    void this.calendar.appointmentChanged(row.tenantId, row.id);
     return this.respond(user.tenantId, row);
   }
 
@@ -217,6 +221,7 @@ export class AppointmentsService {
       },
     });
     void this.notifier.reviewed(row, user.id, 'APPROVED');
+    void this.calendar.appointmentChanged(row.tenantId, row.id);
     return this.respond(user.tenantId, row);
   }
 
@@ -233,6 +238,7 @@ export class AppointmentsService {
       },
     });
     void this.notifier.reviewed(row, user.id, 'REJECTED');
+    void this.calendar.appointmentChanged(row.tenantId, row.id);
     return this.respond(user.tenantId, row);
   }
 
@@ -251,6 +257,7 @@ export class AppointmentsService {
       where: { id },
       data: { status: Status.CANCELLED, cancelledAt: new Date() },
     });
+    void this.calendar.appointmentChanged(row.tenantId, row.id);
     return this.respond(user.tenantId, row);
   }
 

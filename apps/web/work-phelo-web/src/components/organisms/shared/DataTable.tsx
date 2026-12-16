@@ -86,6 +86,8 @@ interface DataTableProps<T extends { id: string | number }> {
   currentPage: number;
   totalPages: number;
   onPageChange: (page: number) => void;
+  /** The table is as tall as its rows and the page scrolls (default). Pass false to make it
+   *  fill the height available and scroll its rows inside. */
   noInternalScroll?: boolean;
   sortState?: SortState;
   onSort?: (key: string) => void;
@@ -229,7 +231,7 @@ export function DataTable<T extends { id: string | number }>({
   currentPage,
   totalPages,
   onPageChange,
-  noInternalScroll = false,
+  noInternalScroll = true,
   sortState,
   onSort,
 }: DataTableProps<T>) {

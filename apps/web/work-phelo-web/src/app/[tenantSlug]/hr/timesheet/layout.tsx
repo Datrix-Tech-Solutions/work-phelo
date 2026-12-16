@@ -1,6 +1,7 @@
 'use client';
 
-import { use, useState } from 'react';
+import { use, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/auth.store';
 import { useNavRailStore } from '@/store/navRail.store';
 import { TopNav } from '@/components/organisms/shared/TopNav';
@@ -32,11 +33,20 @@ export default function TimesheetLayout({
 
   const [collapsed, setCollapsed] = useState(true);
 
+  const router = useRouter();
+  const enabled = Boolean(user?.featureConfig?.hr?.timesheet);
+  useEffect(() => {
+    if (user !== null && !enabled) router.replace(`/${tenantSlug}/hr/home`);
+  }, [user, enabled, router, tenantSlug]);
+
   const { groups } = useTimesheetSidebarGroups(tenantSlug);
 
   // Parked, icon-only HR rail — same as the one shown from Accounting/Operations/Payroll.
   const hasVisitedHr = useNavRailStore((s) => s.hasVisitedHr);
   const parkedHrGroups = useHrSidebarGroups(tenantSlug, 'hr');
+
+  // Keeps the pages, and their requests, from loading for a company without the feature.
+  if (!enabled) return null;
 
   return (
     <AppBackground className="h-dvh overflow-hidden flex flex-col layout-hr">

@@ -50,6 +50,8 @@ import { SourceEventsNotifier } from './source-transactions/source-events.notifi
 import { SourceProvisioningService } from './source-transactions/source-provisioning.service';
 import { SourceTransactionsService } from './source-transactions/source-transactions.service';
 import { TaxObligationsService } from './tax-obligations.service';
+import { TaxRemindersCron } from './tax-reminders.cron';
+import { TaxRemindersService } from './tax-reminders.service';
 import { TransactionTypeRulesController } from './transaction-type-rules.controller';
 import { TransactionTypeRulesService } from './transaction-type-rules.service';
 
@@ -107,6 +109,8 @@ import { TransactionTypeRulesService } from './transaction-type-rules.service';
     SourceTransactionsService,
     SourceTypesService,
     TaxObligationsService,
+    TaxRemindersService,
+    TaxRemindersCron,
     TransactionTypeRulesService,
   ],
   exports: [

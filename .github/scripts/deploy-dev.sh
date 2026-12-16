@@ -410,6 +410,8 @@ write_erp_env_file "${DEPLOY_PATH}/apps/reinsurance-service/.env.dev" \
   "REINSURANCE_TENANT_PROFILE_CACHE_TTL_SECONDS=${REINSURANCE_TENANT_PROFILE_CACHE_TTL_SECONDS}"
 
 write_erp_env_file "${DEPLOY_PATH}/apps/accounting-service/.env.dev" \
+  "AUTH_SERVICE_URL=http://auth-service:4001" \
+  "NOTIFICATION_SERVICE_URL=http://notification-service:4004" \
   "PORT=4008" \
   "DEPLOY_ENV=${DEPLOY_ENV}" \
   "NODE_ENV=production" \

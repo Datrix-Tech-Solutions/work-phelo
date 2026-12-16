@@ -22,6 +22,8 @@ import {
   renderResignationSubmittedTemplate,
   renderSchedulePublishedTemplate,
   renderShiftSwapTemplate,
+  renderTaxReminderTemplate,
+  type TaxReminderEmailLine,
   renderTenantAdminWelcomeEmailTemplate,
   renderTerminationNoticeTemplate,
   renderTimeCorrectionTemplate,
@@ -285,6 +287,42 @@ export class EmailService {
       );
       return false;
     }
+  }
+
+  async sendTaxReminderEmail(
+    to: string,
+    data: {
+      recipientFirstName: string;
+      companyName: string;
+      tenantSlug: string;
+      dueToday: boolean;
+      lines: TaxReminderEmailLine[];
+    },
+    idempotencyKey: string,
+  ): Promise<boolean> {
+    return this.send(
+      to,
+      `${data.dueToday ? 'Tax due today' : 'Tax payment reminder'} — ${data.companyName}`,
+      renderTaxReminderTemplate({
+        recipientFirstName: this.escapeHtml(data.recipientFirstName),
+        companyName: this.escapeHtml(data.companyName),
+        dueToday: data.dueToday,
+        taxPageUrl: this.sanitizeUrl(
+          new URL(
+            `/${encodeURIComponent(data.tenantSlug)}/accounting/settings/tax-types`,
+            this.frontendBaseUrl,
+          ).toString(),
+        ),
+        lines: data.lines.map((line) => ({
+          code: this.escapeHtml(line.code),
+          name: this.escapeHtml(line.name),
+          period: this.escapeHtml(line.period),
+          dueDate: this.escapeHtml(line.dueDate),
+          amount: this.escapeHtml(line.amount),
+        })),
+      }),
+      idempotencyKey,
+    );
   }
 
   async sendEmailVerificationOtp(

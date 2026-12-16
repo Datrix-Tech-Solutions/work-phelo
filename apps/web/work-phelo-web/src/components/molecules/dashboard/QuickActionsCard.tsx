@@ -22,6 +22,7 @@ import { QuickActionsPanel } from '@/components/atoms/QuickActionsPanel';
 import { ModuleIcons, MODULE_COLORS } from '@/components/atoms/icons';
 import { useTabUsage } from '@/hooks/useTabUsage';
 import { useProjectLabels } from '@/hooks/useModuleLabels';
+import { useAuthStore } from '@/store/auth.store';
 import { usePermission } from '@/hooks/hr/usePermission';
 import { Permission } from '@/lib/permissionMap';
 
@@ -77,6 +78,7 @@ export function QuickActionsCard({
   const canAppraisals = usePermission(Permission.READ_APPRAISALS);
   const canLeave = usePermission(Permission.READ_ALL_LEAVES);
   const canProjects = usePermission(Permission.READ_PROJECTS);
+  const hasTimesheet = useAuthStore((s) => Boolean(s.user?.featureConfig?.hr?.timesheet));
   const canAssets = usePermission(Permission.READ_ASSETS);
   const [expanded, setExpanded] = useState(false);
 
@@ -174,7 +176,7 @@ export function QuickActionsCard({
         icon: Timer,
         color: '#db2777',
         onClick: goTo('timesheet'),
-        allowed: true,
+        allowed: hasTimesheet,
       },
       {
         key: 'manage-assets',
@@ -212,6 +214,7 @@ export function QuickActionsCard({
     canAppraisals,
     canLeave,
     canProjects,
+    hasTimesheet,
     canAssets,
     modules,
     onModule,
