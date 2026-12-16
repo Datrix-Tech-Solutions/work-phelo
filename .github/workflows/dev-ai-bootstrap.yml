@@ -17,6 +17,12 @@ on:
         description: Include exact Auth migration metadata and staged ERP status checks
         type: boolean
         default: false
+      hr_candidate_sha:
+        description: Staged HR commit for the read-only HR checksum inventory
+        type: string
+      hr_candidate_digest:
+        description: Archived registry digest for the staged HR commit
+        type: string
   push:
     branches: [dev]
     paths:
@@ -58,6 +64,8 @@ jobs:
           MIGRATION_INVENTORY: ${{ github.event_name == 'workflow_dispatch' && inputs.migration_inventory }}
           AUTH_CANDIDATE_SHA: ${{ inputs.auth_candidate_sha }}
           AUTH_CANDIDATE_DIGEST: ${{ inputs.auth_candidate_digest }}
+          HR_CANDIDATE_SHA: ${{ inputs.hr_candidate_sha }}
+          HR_CANDIDATE_DIGEST: ${{ inputs.hr_candidate_digest }}
           RECONCILE_ATTEMPT: ${{ vars.DEV_AI_INVENTORY_MODE == 'reconcile-attempt' }}
           ATTEMPT_AUDIT: ${{ vars.DEV_AI_INVENTORY_MODE == 'attempt-audit' }}
           EGRESS_ONLY: ${{ (github.run_attempt > 1 || github.event_name == 'workflow_dispatch') && vars.DEV_AI_INVENTORY_MODE == 'egress' && vars.AI_DEV_LIVE_PILOT_ENABLED == 'false' }}
@@ -83,6 +91,10 @@ jobs:
             [[ "$OWN_LEAVE_READINESS" == true && -n "$AUTH_CANDIDATE_SHA$AUTH_CANDIDATE_DIGEST" ]] || exit 1
             ssh_timeout=250s
           fi
+          if [[ -n "$HR_CANDIDATE_SHA$HR_CANDIDATE_DIGEST" ]]; then
+            [[ "$OWN_LEAVE_READINESS" != true && "$MIGRATION_INVENTORY" != true && -z "$AUTH_CANDIDATE_SHA$AUTH_CANDIDATE_DIGEST" ]] || exit 1
+            [[ "$HR_CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ && "$HR_CANDIDATE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          fi
           umask 077
           directory="$(mktemp -d "$RUNNER_TEMP/dev-ai-inventory.XXXXXX")"
           trap 'rm -f "$directory/identity" "$directory/known_hosts"; rmdir "$directory"' EXIT
@@ -91,13 +103,17 @@ jobs:
           printf '%s\n' "$DEV_SSH_KEY" > "$directory/identity"
           printf '%s %s\n' "$DEV_HOST" "$DEV_HOST_KEY" > "$directory/known_hosts"
           unset DEV_SSH_KEY
-          if [[ "$OWN_LEAVE_READINESS" != true && "$RECONCILE_ATTEMPT" != true && "$ATTEMPT_AUDIT" != true && "$PROVISION_REDIS" == true ]]; then
+          if [[ -z "$HR_CANDIDATE_SHA" && "$OWN_LEAVE_READINESS" != true && "$RECONCILE_ATTEMPT" != true && "$ATTEMPT_AUDIT" != true && "$PROVISION_REDIS" == true ]]; then
             for setting in BOOTSTRAP_REDIS_IMAGE BOOTSTRAP_REDIS_URL BOOTSTRAP_REDIS_ADMIN BOOTSTRAP_ADMISSION_HMAC; do
               [[ -n "${!setting}" ]] || exit 1
             done
           fi
           {
-            if [[ "$OWN_LEAVE_READINESS" == true ]]; then
+            if [[ -n "$HR_CANDIDATE_SHA" ]]; then
+              cat .github/scripts/deploy-common.sh
+              printf '\nHR_CANDIDATE_SHA=%q\nHR_CANDIDATE_DIGEST=%q\n' "$HR_CANDIDATE_SHA" "$HR_CANDIDATE_DIGEST"
+              cat .github/scripts/dev-erp-migration-inventory.sh
+            elif [[ "$OWN_LEAVE_READINESS" == true ]]; then
               printf 'set -euo pipefail\n'
               cat .github/scripts/deploy-common.sh
               printf '\n'
