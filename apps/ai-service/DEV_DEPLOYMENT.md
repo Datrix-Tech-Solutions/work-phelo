@@ -632,3 +632,50 @@ For browser acceptance, sign in separately to two expressly enrolled test tenant
 and check eligibility, the reviewed suggestions, and isolated saved history.
 Verify an unenrolled tenant and an unapproved user do not receive suggestions.
 Comparing statuses and opening history do not require submitting a prompt.
+
+### Ordinary DEV ERP migrations and seed controls
+
+The recovery flag was added to avoid ERP migration and seed writes during
+DEV recovery. Recovery later gained an applied-migration status check, so
+a candidate with a pending migration stopped before application rollout.
+The ordinary DEV migration mode now has its own setting.
+
+- `DEV_ERP_MIGRATION_MODE` defaults to `verify`. Set it to `auto` in the
+  GitHub `dev` environment after reviewing this workflow and the first
+  pending migration set. Leave `DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS=true`
+  for the guarded AI live and maintenance workflow requirements. Those
+  guarded runs always check status and skip ERP writes.
+- Set `DEV_ERP_DB_TARGET_SHA256` from the independently verified shared
+  DEV database connection reference. Compute the fingerprint privately
+  with `databaseTarget` from
+  `.github/scripts/dev-ai-shared-database-target.cjs` and set only the digest
+  as a DEV variable. The fingerprint includes the database, endpoint and
+  pooler project where applicable. The running deployment validates this
+  binding against each service's connection before any migrations.
+- Leave `DEV_AUTH_SEED_ENABLED` and `DEV_HR_SEED_ENABLED` unset or set to
+  `false`. They are separate, explicit seed opt-ins for ordinary DEV.
+  Auth's seed can update an existing admin password or tenant status. HR's
+  seed can relink existing employee records.
+
+In automatic mode, preflight all eight ERP service images before any
+migration. Check the connected database, expected service schema and
+Prisma migration ledger in a read-only transaction. Subscription retains
+its existing default ledger namespace and its billing model schema.
+Reject failed attempts, missing or divergent ledgers, and modified applied
+SQL. Apply pending migrations in service order using each image's packaged
+Prisma 5.22 CLI. Recheck the ledger and Prisma status before service
+rollout. Database credentials and raw CLI diagnostics stay out of the
+migration output. A failed apply can leave earlier service migrations
+committed. Inspect the ledger before resuming from a failure.
+
+For the first rollout, use the reviewed read-only inventory with the
+actual staged Auth SHA and its archived registry digest. Confirm the
+sole pending migration is `20261212100000_add_analytics_reports`, its SQL
+checksum matches the reviewed file, the named objects are absent, and
+all other ERP images pass status. Enable auto mode only after approval,
+then run the ordinary DEV candidate with both seeds disabled. Verify
+Auth has 36 completed migration records, the new table and indexes exist,
+all eight status checks pass, the required services are healthy, and the
+guarded AI state is preserved. Keep migration-bearing PRs explicit about
+SQL effects and rollout order. Use status-only mode to suspend automatic
+migrations during recovery.

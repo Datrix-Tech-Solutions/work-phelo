@@ -1224,7 +1224,7 @@ describe('DEV eligibility-only deployment contract', () => {
     );
   });
 
-  it('preserves historical workflow structure, migration/seed blocks and existing health checks', () => {
+  it('preserves guarded rollout controls, the Compose configuration and existing health checks', () => {
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
     expect(workflow).toContain('needs.detect-changes.outputs.changed');
@@ -1245,23 +1245,16 @@ describe('DEV eligibility-only deployment contract', () => {
           .replace(/^ {2}ai_admission_data:\n {4}name: workphelo-dev-ai-admission-data\n/m, ''),
       ),
     ).toBe('2b80ffb0815397b3e20771bc179e411edc0ff1a3022e889ddfc96a617185acf8');
-    const normalDatabaseBlock = (section: string, next: string) => {
-      const block = script.split(`section "${section}"`)[1].split(`section "${next}"`)[0];
-      expect(block).toContain('if [[ "$recovery_skip_migrations_and_seeds" == true ]]; then');
-      const normal = block.split('\nelse\n')[1].replace(/\nfi\n\n$/, '');
-      return '\n' + normal.replace(/^ {2}/gm, '') + '\n\n';
-    };
-    const recoveryMigrationCheck = script
+    const migrationBlock = script
       .split('section "Database Migrations"')[1]
-      .split('\nelse\n')[0];
-    expect(recoveryMigrationCheck).toContain('prisma@5.22.0 migrate status');
-    expect(recoveryMigrationCheck).not.toContain('migrate deploy');
-    expect(hash(normalDatabaseBlock('Database Migrations', 'Deploy'))).toBe(
-      'fef009e7b7f442b49269363530a6d36662344e6fe561aa3fdf9cb3111753dd85',
-    );
-    expect(hash(normalDatabaseBlock('Database Seed', 'Reachability'))).toBe(
-      '2a57559423e9f7c74b29aa77be46cb367c71a5acdd43a64be110a92b5085a6f1',
-    );
+      .split('section "Deploy"')[0];
+    const verificationBlock = migrationBlock.split('\nelse\n')[0];
+    expect(verificationBlock).toContain('prisma@5.22.0 migrate status');
+    expect(verificationBlock).not.toContain('migrate deploy');
+    expect(migrationBlock).toContain('for phase in preflight apply verify');
+    expect(migrationBlock).toContain('DEV_ERP_DB_TARGET_SHA256');
+    expect(script).toContain('auth_seed="${DEV_AUTH_SEED_ENABLED:-false}"');
+    expect(script).toContain('hr_seed="${DEV_HR_SEED_ENABLED:-false}"');
     expect(script).toContain('DEV AI live rollout requires ERP migration and seed recovery mode');
     expect(workflow).toContain(
       'DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS: ${{ vars.DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS }}',
