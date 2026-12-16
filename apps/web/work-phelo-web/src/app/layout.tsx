@@ -10,6 +10,7 @@ import { NavigationLoader } from '@/components/molecules/shared/NavigationLoader
 import { AutoHideScrollbars } from '@/components/molecules/shared/AutoHideScrollbars';
 import { FloatingButton } from '@/components/molecules/shared/FloatingButton';
 import { ClientWonCelebration } from '@/components/organisms/shared/ClientWonCelebration';
+import { TaxReminderPopup } from '@/components/organisms/accounting/TaxReminderPopup';
 import { appFont } from '@/lib/fonts';
 
 export const metadata: Metadata = {
@@ -39,6 +40,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <QueryProvider>
             <AuthProvider>{children}</AuthProvider>
             <FloatingButton />
+            <TaxReminderPopup />
             <ClientWonCelebration />
           </QueryProvider>
           <ToastContainer />

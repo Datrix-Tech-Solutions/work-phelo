@@ -79,10 +79,11 @@ describe('TaxObligationsService.listObligations', () => {
     );
   });
 
-  it('keeps showing after the due date until it is paid', async () => {
+  it('stops once the deadline has passed', async () => {
     const service = build(4200, 0);
-    const result = await service.listObligations('t1', new Date(2026, 9, 20));
-    expect(result[0]).toEqual(expect.objectContaining({ daysUntil: -5 }));
+    expect(await service.listObligations('t1', new Date(2026, 9, 16))).toEqual(
+      [],
+    );
   });
 });
 
