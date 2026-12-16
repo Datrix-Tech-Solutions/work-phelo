@@ -36,6 +36,13 @@ describe('ordinary DEV migration and seed controls', () => {
         log() { :; }
         report_migration_status() { shift; "$@"; }
         docker_compose() {
+          if [[ "$*" == *"--subscription-scaffold"* ]]; then
+            local phase="\${@: -1}"
+            if [[ "$DEV_ERP_MIGRATION_MODE" == verify || "$TEST_LIVE" == true || "$TEST_MAINTENANCE" == true ]]; then echo status;
+            else printf '%s/subscription-service\n' "$phase"; fi
+            [[ "$phase/subscription-service" != "$FAIL_AT" ]]
+            return
+          fi
           if [[ "$*" == *"migrate status"* ]]; then
             echo status
             return
@@ -274,4 +281,45 @@ it('rejects wrong target pins, divergent and failed histories, and modified migr
   );
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
+});
+
+it('keeps the model-free Subscription exception fail-closed', () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      `
+    const assert = require('node:assert/strict');
+    const { inspectSubscriptionDatabase } = require('./.github/scripts/dev-erp-migrations.cjs');
+    const target = { database: 'postgres', ledgerSchema: 'w_auth' };
+    const facts = { database: 'postgres', schema: 'w_auth', read_only: true,
+      billing_exists: true, public_ledger_exists: true, relations: 0, types: 0, functions: 0 };
+    const ledger = [{ migration_name: '20260924160000_add_marketing_crm_settings_foundation',
+      finished: true, rolled_back: false }];
+    const check = (f = facts, rows = ledger) => inspectSubscriptionDatabase({
+      $transaction: (fn) => fn({
+        $executeRaw: async ([sql]) => assert.equal(sql, 'SET TRANSACTION READ ONLY'),
+        $queryRaw: async () => [f],
+        $queryRawUnsafe: async () => rows,
+      }),
+    }, target);
+    (async () => {
+      await check();
+      for (const altered of [
+        { read_only: false }, { schema: 'public' }, { billing_exists: false },
+        { public_ledger_exists: false }, { relations: 1 }, { types: 1 }, { functions: 1 },
+      ]) await assert.rejects(check({ ...facts, ...altered }), /unexpected-subscription-database-state/);
+      for (const bad of [[], [{ ...ledger[0], finished: false }],
+        [{ ...ledger[0], migration_name: 'unexpected' }], [ledger[0], ledger[0]]])
+        await assert.rejects(check(facts, bad), /unexpected-subscription-public-ledger/);
+    })().catch((e) => { console.error(e); process.exitCode = 1; });
+  `,
+    ],
+    { cwd: root, encoding: 'utf8' },
+  );
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe('');
+  expect(deploy).toContain('verify_subscription_scaffold verify');
+  expect(deploy).toContain('verify_subscription_scaffold "$phase"');
+  expect(workflow).toContain('apps/subscription-service/prisma/schema.prisma');
 });
