@@ -26,7 +26,7 @@ export class TaxObligationsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * The taxes that are due to be paid and still owe something, for the payment reminders.
+   * The taxes coming due that still owe something, for the payment reminders.
    *
    * What is owed is read from the ledger, on the tax type's payable account: what had built up by the
    * end of the last finished period, less what has been paid down since. So a payment counts however it
@@ -49,7 +49,9 @@ export class TaxObligationsService {
         config.fiscalYearStartMonth,
       );
       const due = dueDateFor(period.end, schedule);
+      // From the reminder day up to and including the deadline; nothing once it has passed.
       if (daysBetween(remindFrom(due, schedule), now) < 0) continue;
+      if (daysBetween(now, due) < 0) continue;
 
       const outstanding = await this.outstandingForPeriod(
         tenantId,

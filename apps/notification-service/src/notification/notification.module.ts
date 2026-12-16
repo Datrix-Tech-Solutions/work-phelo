@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { NotificationService } from './notification.service';
 import { NotificationHandler } from './notification.handler';
+import { InternalTaxRemindersController } from './internal-tax-reminders.controller';
+import { TaxReminderService } from './tax-reminder.service';
 import {
   EmployeeAccessInviteHandler,
   EmployeeAccessInviteService,
@@ -16,9 +18,14 @@ import { MarketingRabbitPublisher } from '../messaging/marketing-rabbit.publishe
 
 @Module({
   imports: [InAppNotificationsModule],
-  controllers: [NotificationHandler, EmployeeAccessInviteHandler],
+  controllers: [
+    NotificationHandler,
+    EmployeeAccessInviteHandler,
+    InternalTaxRemindersController,
+  ],
   providers: [
     NotificationService,
+    TaxReminderService,
     EmployeeAccessInviteService,
     EmailService,
     SmsService,
