@@ -9,6 +9,10 @@ const { bindAiConnection, databaseTarget } = require('./dev-ai-shared-database-t
 
 const firstMigration = '20261212100000_add_analytics_reports';
 const firstChecksum = '1ddbf9885992c77cd10d2b5ea9efe935a33f607d7b60d0f8de6d0a9ae4ae5562';
+const coordinatedMarketing = Object.freeze([
+  { name: '20261216090000_add_marketing_calendar_connections', checksum: '5b553fe3fb74830e6807fb8e495fb34fc858401b93802f35eda9134a1458fd8e' },
+  { name: '20261216100000_add_marketing_calendar_events', checksum: 'a7468c89f302c0cb7463a202226ab4f58bfe2e422786c0e36cc997c85436fcf5' },
+]);
 
 const schemas = {
   'auth-service': 'w_auth',
@@ -121,6 +125,75 @@ function assertFirstHistory(service, action, packaged, ledger, pending) {
   if (packaged[35].checksum !== firstChecksum) reject('first-rollout-auth-checksum-mismatch');
 }
 
+function assertCoordinatedHistory(service, action, packaged, ledger, pending) {
+  if (service !== 'auth-service' && service !== 'marketing-service') {
+    if (pending !== 0) reject('unexpected-coordinated-pending-migrations');
+    return;
+  }
+  if (ledger.some((row) => !row.finished || row.rolled_back))
+    reject('unexpected-coordinated-history');
+  if (service === 'auth-service') {
+    if (packaged.length !== 36 || packaged[35].name !== firstMigration ||
+        packaged[35].checksum !== firstChecksum ||
+        ledger.length !== 36 - pending || ![0, 1].includes(pending))
+      reject('unexpected-coordinated-auth-history');
+  } else {
+    if (packaged.length !== 45 ||
+        coordinatedMarketing.some((expected, i) =>
+          packaged[43 + i].name !== expected.name ||
+          packaged[43 + i].checksum !== expected.checksum) ||
+        ledger.length !== 45 - pending || ![0, 1, 2].includes(pending))
+      reject('unexpected-coordinated-marketing-history');
+  }
+  if (action === 'verify' && pending !== 0)
+    reject('unexpected-coordinated-verification-state');
+}
+
+// Catalog state must correspond exactly to the applied prefix. This permits
+// resuming after Auth or the first Marketing migration finished, but rejects
+// unrecorded objects, tampered indexes, and out-of-order schema changes.
+async function assertCoordinatedMarketingCatalog(tx, pending) {
+  const [objects] = await tx.$queryRaw`
+    WITH objects AS (
+      SELECT to_regclass('marketing."MarketingCalendarConnection"') AS connection,
+        to_regclass('marketing."MarketingCalendarConnection_pkey"') AS connection_pk,
+        to_regclass('marketing."MarketingCalendarConnection_tenantId_userId_key"') AS connection_unique,
+        to_regclass('marketing."MarketingCalendarEvent"') AS event,
+        to_regclass('marketing."MarketingCalendarEvent_pkey"') AS event_pk,
+        to_regclass('marketing."MarketingCalendarEvent_appointmentId_userId_key"') AS event_unique,
+        to_regclass('marketing."MarketingCalendarEvent_tenantId_userId_idx"') AS event_index
+    )
+    SELECT
+      to_regtype('marketing."MarketingCalendarProvider"') IS NULL AS enum_absent,
+      (SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+         FROM pg_enum e JOIN pg_type t ON t.oid=e.enumtypid
+         JOIN pg_namespace n ON n.oid=t.typnamespace
+         WHERE n.nspname='marketing' AND t.typname='MarketingCalendarProvider') AS enum_values,
+      connection IS NULL AND connection_pk IS NULL AND connection_unique IS NULL AS connection_absent,
+      (EXISTS (SELECT 1 FROM pg_class WHERE oid=connection AND relkind='r')
+       AND (SELECT count(*)=2 FROM pg_index
+         WHERE indrelid=connection AND indisvalid AND indisready
+         AND ((indexrelid=connection_pk AND indisprimary) OR
+              (indexrelid=connection_unique AND indisunique AND NOT indisprimary)))) AS connection_installed,
+      event IS NULL AND event_pk IS NULL AND event_unique IS NULL AND event_index IS NULL AS event_absent,
+      (EXISTS (SELECT 1 FROM pg_class WHERE oid=event AND relkind='r')
+       AND (SELECT count(*)=3 FROM pg_index
+         WHERE indrelid=event AND indisvalid AND indisready
+         AND ((indexrelid=event_pk AND indisprimary) OR
+              (indexrelid=event_unique AND indisunique AND NOT indisprimary) OR
+              (indexrelid=event_index AND NOT indisunique)))) AS event_installed
+    FROM objects
+  `;
+  const enumInstalled = JSON.stringify(objects?.enum_values) ===
+    JSON.stringify(['GOOGLE', 'MICROSOFT']);
+  const valid = pending === 2
+    ? objects?.enum_absent && objects.connection_absent && objects.event_absent
+    : pending === 1
+      ? enumInstalled && objects?.connection_installed && objects.event_absent
+      : enumInstalled && objects?.connection_installed && objects.event_installed;
+  if (!valid) reject('unexpected-coordinated-marketing-objects');
+}
+
 async function inspectDatabase(client, target, packaged, firstRollout) {
   return client.$transaction(
     async (tx) => {
@@ -149,7 +222,11 @@ async function inspectDatabase(client, target, packaged, firstRollout) {
       const pending = pendingCount(packaged, entries);
       if (firstRollout) {
         const { service, action } = firstRollout;
-        assertFirstHistory(service, action, packaged, entries, pending);
+        if (firstRollout.mode === 'auto-coordinated')
+          assertCoordinatedHistory(service, action, packaged, entries, pending);
+        else assertFirstHistory(service, action, packaged, entries, pending);
+        if (firstRollout.mode === 'auto-coordinated' && service === 'marketing-service')
+          await assertCoordinatedMarketingCatalog(tx, pending);
         if (service === 'auth-service') {
           const [objects] = await tx.$queryRaw`
             WITH analytics AS (
@@ -168,7 +245,8 @@ async function inspectDatabase(client, target, packaged, firstRollout) {
                   OR (indexrelid = tenant_updated AND NOT indisunique))) AS installed
             FROM analytics
           `;
-          if (!(action === 'verify' ? objects?.installed : objects?.absent))
+          if (!((firstRollout.mode === 'auto-coordinated' ? pending === 0 : action === 'verify')
+            ? objects?.installed : objects?.absent))
             reject('unexpected-first-rollout-analytics-objects');
         }
       }
@@ -276,8 +354,9 @@ async function main(service, action) {
       : join(directory, 'prisma/generated/client');
   const { PrismaClient } = fromImage(clientPath);
   const client = new PrismaClient({ log: [], errorFormat: 'minimal' });
-  const firstRollout =
-    process.env.DEV_ERP_MIGRATION_MODE === 'auto-first' ? { service, action } : undefined;
+  const mode = process.env.DEV_ERP_MIGRATION_MODE;
+  const firstRollout = ['auto-first', 'auto-coordinated'].includes(mode)
+    ? { service, action, mode } : undefined;
   let pending;
   try {
     pending = await inspectDatabase(client, target, readPackage(directory), firstRollout);
@@ -320,6 +399,12 @@ if (require.main === module) {
     'unexpected-first-rollout-auth-history',
     'first-rollout-auth-checksum-mismatch',
     'unexpected-first-rollout-analytics-objects',
+    'unexpected-coordinated-pending-migrations',
+    'unexpected-coordinated-history',
+    'unexpected-coordinated-auth-history',
+    'unexpected-coordinated-marketing-history',
+    'unexpected-coordinated-verification-state',
+    'unexpected-coordinated-marketing-objects',
   ]);
   if (process.argv.length === 3 && process.argv[2] === '--verify-shared-target') {
     try {
@@ -344,4 +429,5 @@ if (require.main === module) {
 }
 
 module.exports = { validateTarget, readPackage, pendingCount, inspectDatabase,
-  inspectSubscriptionDatabase, assertSubscriptionScaffoldFiles };
+  inspectSubscriptionDatabase, assertSubscriptionScaffoldFiles,
+  assertCoordinatedHistory, assertCoordinatedMarketingCatalog };

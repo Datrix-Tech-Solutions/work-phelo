@@ -457,7 +457,7 @@ jobs:
 
       - name: Verify the shared DEV target for ERP migrations
         if: |
-          (vars.DEV_ERP_MIGRATION_MODE == 'auto' || vars.DEV_ERP_MIGRATION_MODE == 'auto-first') &&
+          (vars.DEV_ERP_MIGRATION_MODE == 'auto' || vars.DEV_ERP_MIGRATION_MODE == 'auto-first' || vars.DEV_ERP_MIGRATION_MODE == 'auto-coordinated') &&
           !inputs.ai_live &&
           !(github.event_name == 'push' && vars.DEV_AI_MAINTENANCE_REVISION == github.sha)
         # Only the host can identify an implicitly armed AI-only rollout.
