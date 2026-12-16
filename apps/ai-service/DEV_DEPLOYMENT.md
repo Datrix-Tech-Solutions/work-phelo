@@ -640,18 +640,18 @@ DEV recovery. Recovery later gained an applied-migration status check, so
 a candidate with a pending migration stopped before application rollout.
 The ordinary DEV migration mode now has its own setting.
 
-- `DEV_ERP_MIGRATION_MODE` defaults to `verify`. Set it to `auto` in the
-  GitHub `dev` environment after reviewing this workflow and the first
-  pending migration set. Leave `DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS=true`
+- `DEV_ERP_MIGRATION_MODE` defaults to `verify`. Use `auto-first` in the
+  GitHub `dev` environment for the first approved AnalyticsReport rollout,
+  then set it to `auto` after verifying the result.
+  Leave `DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS=true`
   for the guarded AI live and maintenance workflow requirements. Those
   guarded runs always check status and skip ERP writes.
-- Set `DEV_ERP_DB_TARGET_SHA256` from the independently verified shared
-  DEV database connection reference. Compute the fingerprint privately
-  with `databaseTarget` from
-  `.github/scripts/dev-ai-shared-database-target.cjs` and set only the digest
-  as a DEV variable. The fingerprint includes the database, endpoint and
-  pooler project where applicable. The running deployment validates this
-  binding against each service's connection before any migrations.
+- The runner computes the target privately from `DEV_DATABASE_URL` and
+  verifies it against the independently provisioned restricted
+  `DEV_AI_DATABASE_URL` (`pilot_app`, schema `ai`). The helpers also check
+  the pooler project and matching TLS settings. Only the fingerprint is
+  passed to the ERP migration runner, which checks each service connection
+  against it. No environment variable for a manually copied digest is needed.
 - Leave `DEV_AUTH_SEED_ENABLED` and `DEV_HR_SEED_ENABLED` unset or set to
   `false`. They are separate, explicit seed opt-ins for ordinary DEV.
   Auth's seed can update an existing admin password or tenant status. HR's
@@ -668,14 +668,14 @@ rollout. Database credentials and raw CLI diagnostics stay out of the
 migration output. A failed apply can leave earlier service migrations
 committed. Inspect the ledger before resuming from a failure.
 
-For the first rollout, use the reviewed read-only inventory with the
-actual staged Auth SHA and its archived registry digest. Confirm the
-sole pending migration is `20261212100000_add_analytics_reports`, its SQL
-checksum matches the reviewed file, the named objects are absent, and
-all other ERP images pass status. Enable auto mode only after approval,
-then run the ordinary DEV candidate with both seeds disabled. Verify
-Auth has 36 completed migration records, the new table and indexes exist,
-all eight status checks pass, the required services are healthy, and the
-guarded AI state is preserved. Keep migration-bearing PRs explicit about
-SQL effects and rollout order. Use status-only mode to suspend automatic
-migrations during recovery.
+For the first rollout, confirm the reviewed staged Auth image and archive
+digest with the read-only inventory. The ordinary pipeline in `auto-first`
+requires 35 clean Auth migration records and
+`20261212100000_add_analytics_reports` as the only pending migration across
+all eight services. It verifies the exact SQL checksum and absence of the
+table and named indexes, rechecks Auth before applying, and confirms 36
+completed Auth records and all four catalog objects before service rollout.
+Both seeds must be off. Confirm all eight status checks, required service
+health and AI continuity before switching to `auto`. If the first rollout
+fails after any writes, re-inventory before choosing the next action. Use
+status-only mode to suspend automatic migrations during recovery.

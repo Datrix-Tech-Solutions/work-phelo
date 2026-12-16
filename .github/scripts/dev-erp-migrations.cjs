@@ -2,10 +2,13 @@
 
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { existsSync, readFileSync, readdirSync } = require('node:fs');
+const { appendFileSync, existsSync, readFileSync, readdirSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { join } = require('node:path');
-const { databaseTarget } = require('./dev-ai-shared-database-target.cjs');
+const { bindAiConnection, databaseTarget } = require('./dev-ai-shared-database-target.cjs');
+
+const firstMigration = '20261212100000_add_analytics_reports';
+const firstChecksum = '1ddbf9885992c77cd10d2b5ea9efe935a33f607d7b60d0f8de6d0a9ae4ae5562';
 
 const schemas = {
   'auth-service': 'w_auth',
@@ -20,6 +23,13 @@ const schemas = {
 
 function reject(category) {
   throw new Error(category);
+}
+
+function verifySharedDevTarget(env) {
+  // The independently provisioned AI runtime connection must reference the
+  // same endpoint, database and pooler project with its own restricted role.
+  bindAiConnection(env.DATABASE_URL, env.DEV_AI_DATABASE_URL, 'pilot_app');
+  return databaseTarget(env.DATABASE_URL);
 }
 
 function validateTarget(service, env) {
@@ -64,7 +74,12 @@ function readPackage(directory) {
       if (!/^[0-9]{14}_[a-zA-Z0-9_-]{1,100}$/.test(name)) reject('invalid-packaged-migration');
       const sql = readFileSync(join(migrations, name, 'migration.sql'));
       const lf = sql.toString('utf8').replace(/\r\n/g, '\n');
-      return { name, checksums: new Set([hash(sql), hash(lf), hash(lf.replace(/\n/g, '\r\n'))]) };
+      const checksum = hash(sql);
+      return {
+        name,
+        checksum,
+        checksums: new Set([checksum, hash(lf), hash(lf.replace(/\n/g, '\r\n'))]),
+      };
     });
 }
 
@@ -89,7 +104,24 @@ function pendingCount(packaged, ledger) {
   return packaged.length - applied.size;
 }
 
-async function inspectDatabase(client, target, packaged) {
+function assertFirstHistory(service, action, packaged, ledger, pending) {
+  if (service !== 'auth-service') {
+    if (pending !== 0) reject('unexpected-first-rollout-pending-migrations');
+    return;
+  }
+  const verified = action === 'verify';
+  if (
+    packaged.length !== 36 ||
+    packaged[35].name !== firstMigration ||
+    ledger.length !== (verified ? 36 : 35) ||
+    ledger.some((row) => !row.finished || row.rolled_back) ||
+    pending !== (verified ? 0 : 1)
+  )
+    reject('unexpected-first-rollout-auth-history');
+  if (packaged[35].checksum !== firstChecksum) reject('first-rollout-auth-checksum-mismatch');
+}
+
+async function inspectDatabase(client, target, packaged, firstRollout) {
   return client.$transaction(
     async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
@@ -114,7 +146,33 @@ async function inspectDatabase(client, target, packaged) {
           '"."_prisma_migrations" LIMIT 1001',
       );
       if (entries.length > 1000) reject('migration-history-limit-exceeded');
-      return pendingCount(packaged, entries);
+      const pending = pendingCount(packaged, entries);
+      if (firstRollout) {
+        const { service, action } = firstRollout;
+        assertFirstHistory(service, action, packaged, entries, pending);
+        if (service === 'auth-service') {
+          const [objects] = await tx.$queryRaw`
+            WITH analytics AS (
+              SELECT to_regclass('w_auth."AnalyticsReport"') AS report,
+                to_regclass('w_auth."AnalyticsReport_pkey"') AS primary_key,
+                to_regclass('w_auth."AnalyticsReport_tenantId_name_key"') AS tenant_name,
+                to_regclass('w_auth."AnalyticsReport_tenantId_updatedAt_idx"') AS tenant_updated
+            )
+            SELECT report IS NULL AND primary_key IS NULL
+                AND tenant_name IS NULL AND tenant_updated IS NULL AS absent,
+              EXISTS (SELECT 1 FROM pg_class WHERE oid = report AND relkind = 'r')
+              AND (SELECT count(*) = 3 FROM pg_index
+                WHERE indrelid = report AND indisvalid AND indisready
+                AND ((indexrelid = primary_key AND indisprimary)
+                  OR (indexrelid = tenant_name AND indisunique AND NOT indisprimary)
+                  OR (indexrelid = tenant_updated AND NOT indisunique))) AS installed
+            FROM analytics
+          `;
+          if (!(action === 'verify' ? objects?.installed : objects?.absent))
+            reject('unexpected-first-rollout-analytics-objects');
+        }
+      }
+      return pending;
     },
     { maxWait: 4000, timeout: 12000 },
   );
@@ -155,9 +213,11 @@ async function main(service, action) {
       : join(directory, 'prisma/generated/client');
   const { PrismaClient } = fromImage(clientPath);
   const client = new PrismaClient({ log: [], errorFormat: 'minimal' });
+  const firstRollout =
+    process.env.DEV_ERP_MIGRATION_MODE === 'auto-first' ? { service, action } : undefined;
   let pending;
   try {
-    pending = await inspectDatabase(client, target, readPackage(directory));
+    pending = await inspectDatabase(client, target, readPackage(directory), firstRollout);
   } finally {
     await client.$disconnect();
   }
@@ -190,14 +250,29 @@ if (require.main === module) {
     'packaged-prisma-unavailable',
     'migration-deploy-failed',
     'migration-status-failed',
+    'unexpected-first-rollout-pending-migrations',
+    'unexpected-first-rollout-auth-history',
+    'first-rollout-auth-checksum-mismatch',
+    'unexpected-first-rollout-analytics-objects',
   ]);
-  main(process.argv[2], process.argv[3]).catch((error) => {
-    console.error(
-      'DEV ERP migration failed: ' +
-        (safe.has(error.message) ? error.message : 'migration-preflight-unverified'),
-    );
-    process.exitCode = 1;
-  });
+  if (process.argv.length === 3 && process.argv[2] === '--verify-shared-target') {
+    try {
+      const target = verifySharedDevTarget(process.env);
+      appendFileSync(process.env.GITHUB_OUTPUT, 'target_sha256=' + target + '\n');
+      console.log('DEV ERP shared database target verified');
+    } catch {
+      console.error('DEV ERP shared database target verification failed');
+      process.exitCode = 1;
+    }
+  } else {
+    main(process.argv[2], process.argv[3]).catch((error) => {
+      console.error(
+        'DEV ERP migration failed: ' +
+          (safe.has(error.message) ? error.message : 'migration-preflight-unverified'),
+      );
+      process.exitCode = 1;
+    });
+  }
 }
 
 module.exports = { validateTarget, readPackage, pendingCount, inspectDatabase };

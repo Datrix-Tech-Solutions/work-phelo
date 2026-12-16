@@ -455,6 +455,19 @@ jobs:
           DEV_AI_DATABASE_URL: ${{ secrets.DEV_AI_DATABASE_URL }}
         run: node .github/scripts/dev-ai-shared-database-target.cjs
 
+      - name: Verify the shared DEV target for ERP migrations
+        if: |
+          (vars.DEV_ERP_MIGRATION_MODE == 'auto' || vars.DEV_ERP_MIGRATION_MODE == 'auto-first') &&
+          !inputs.ai_live &&
+          !(github.event_name == 'push' && vars.DEV_AI_MAINTENANCE_REVISION == github.sha)
+        # Only the host can identify an implicitly armed AI-only rollout.
+        # The ordinary migration path requires this step's digest before any writes.
+        continue-on-error: true
+        id: erp_database
+        env:
+          DEV_AI_DATABASE_URL: ${{ secrets.DEV_AI_DATABASE_URL }}
+        run: node .github/scripts/dev-erp-migrations.cjs --verify-shared-target
+
       # ── 10. SSH deploy via extracted script ───────────────────────────────
       # All secrets are injected as env vars; the script lives in .github/scripts/
       # so it is version-controlled and reviewable independently of this workflow.
@@ -465,7 +478,7 @@ jobs:
           DEV_AI_MAINTENANCE_OFF: ${{ github.event_name == 'push' && vars.DEV_AI_MAINTENANCE_REVISION == github.sha }}
           DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS: ${{ vars.DEV_RECOVERY_SKIP_MIGRATIONS_AND_SEEDS }}
           DEV_ERP_MIGRATION_MODE: ${{ vars.DEV_ERP_MIGRATION_MODE }}
-          DEV_ERP_DB_TARGET_SHA256: ${{ vars.DEV_ERP_DB_TARGET_SHA256 }}
+          DEV_ERP_DB_TARGET_SHA256: ${{ steps.erp_database.outputs.target_sha256 }}
           DEV_AUTH_SEED_ENABLED: ${{ vars.DEV_AUTH_SEED_ENABLED }}
           DEV_HR_SEED_ENABLED: ${{ vars.DEV_HR_SEED_ENABLED }}
           AI_DEV_LIVE_PILOT_ENABLED: ${{ vars.AI_DEV_LIVE_PILOT_ENABLED }}

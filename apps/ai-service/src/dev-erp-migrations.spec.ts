@@ -1,9 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const root = join(__dirname, '../../..');
 const deploy = readFileSync(join(root, '.github/scripts/deploy-dev.sh'), 'utf8');
+const workflow = readFileSync(join(root, '.github/workflows/deploy-dev.yml'), 'utf8');
+const runner = join(root, '.github/scripts/dev-erp-migrations.cjs');
 const section = (start: string, end: string) =>
   deploy.split(`section "${start}"`)[1].split(`section "${end}"`)[0];
 const migrate = section('Database Migrations', 'Deploy');
@@ -16,6 +19,7 @@ const services = 'auth hr notification subscription marketing reinsurance accoun
 describe('ordinary DEV migration and seed controls', () => {
   function mockDeploy({
     auto = true,
+    first = false,
     live = false,
     maintenance = false,
     fail = '',
@@ -57,7 +61,7 @@ describe('ordinary DEV migration and seed controls', () => {
         encoding: 'utf8',
         env: {
           PATH: process.env.PATH,
-          DEV_ERP_MIGRATION_MODE: auto ? 'auto' : 'verify',
+          DEV_ERP_MIGRATION_MODE: first ? 'auto-first' : auto ? 'auto' : 'verify',
           DEV_ERP_DB_TARGET_SHA256: 'a'.repeat(64),
           TEST_LIVE: String(live),
           TEST_MAINTENANCE: String(maintenance),
@@ -80,6 +84,26 @@ describe('ordinary DEV migration and seed controls', () => {
       ),
       'deployment',
     ]);
+  });
+
+  it('limits the first rollout to Auth after all preflights and refuses enabled seeds', () => {
+    const result = mockDeploy({ first: true });
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim().split('\n')).toEqual([
+      ...services.map((service) => `preflight/${service}`),
+      'apply/auth-service',
+      ...services.map((service) => `verify/${service}`),
+      'deployment',
+    ]);
+    for (const options of [
+      { fail: 'preflight/hr-service' },
+      { authSeed: 'true' },
+      { hrSeed: 'true' },
+    ]) {
+      const blocked = mockDeploy({ first: true, ...options });
+      expect(blocked.status).toBe(1);
+      expect(blocked.stdout).not.toMatch(/apply\/|deployment|seed\//);
+    }
   });
 
   it.each(['preflight/inventory-service', 'apply/subscription-service', 'verify/auth-service'])(
@@ -118,6 +142,90 @@ describe('ordinary DEV migration and seed controls', () => {
     expect(result.stdout).toContain(expected);
     expect(result.stdout).not.toContain(absent);
   });
+});
+
+it('derives the private workflow output only from matching independently provisioned DEV URLs', () => {
+  const binding = workflow
+    .split('name: Verify the shared DEV target for ERP migrations')[1]
+    .split('name: Deploy via SSH')[0];
+  expect(binding).toContain('secrets.DEV_AI_DATABASE_URL');
+  expect(binding).toContain('--verify-shared-target');
+  expect(workflow).toContain('secrets.DEV_DATABASE_URL');
+  expect(workflow).toContain('steps.erp_database.outputs.target_sha256');
+  expect(workflow).not.toContain('vars.DEV_ERP_DB_TARGET_SHA256');
+  const directory = mkdtempSync(join(tmpdir(), 'wp-target-output-'));
+  try {
+    const output = join(directory, 'digest');
+    const primary = 'postgresql://fixture:fixture-secret@127.0.0.1/dev?sslmode=require';
+    const restricted =
+      'postgresql://pilot_app:pilot-secret@127.0.0.1/dev?schema=ai&sslmode=require';
+    const run = (url: string) =>
+      spawnSync(process.execPath, [runner, '--verify-shared-target'], {
+        encoding: 'utf8',
+        env: { GITHUB_OUTPUT: output, DATABASE_URL: primary, DEV_AI_DATABASE_URL: url },
+      });
+    for (const input of [
+      '',
+      restricted.replace('/dev?', '/other?'),
+      restricted.replace('pilot_app:', 'fixture:'),
+      restricted.replace('pilot-secret', 'fixture-secret'),
+    ]) {
+      const invalid = run(input);
+      expect(invalid.status).toBe(1);
+      expect(invalid.stderr).toBe('DEV ERP shared database target verification failed\n');
+      expect(() => readFileSync(output)).toThrow();
+    }
+    const valid = run(restricted);
+    expect(valid.status).toBe(0);
+    expect(valid.stdout).toBe('DEV ERP shared database target verified\n');
+    expect(readFileSync(output, 'utf8')).toMatch(/^target_sha256=[a-f0-9]{64}\n$/);
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+});
+
+it('rechecks the exact first Auth migration and catalog and rejects pending migrations elsewhere', () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      `
+    const assert = require('node:assert/strict');
+    const { inspectDatabase, readPackage } = require(${JSON.stringify(runner)});
+    const packaged = readPackage('apps/auth-service');
+    assert.equal(packaged.length, 36);
+    const ledger = packaged.map(({ name, checksum }) => ({
+      migration_name: name, checksum, finished: true, rolled_back: false,
+    }));
+    const target = { database: 'dev', schema: 'w_auth', ledgerSchema: 'w_auth' };
+    const check = (action, { entries = ledger.slice(0, 35), objects = { absent: true },
+      migrations = packaged, service = 'auth-service' } = {}) => {
+      const client = { $transaction: (read) => read({
+        $executeRaw: async ([sql]) => assert.equal(sql, 'SET TRANSACTION READ ONLY'),
+        $queryRaw: async ([sql]) => sql.includes('pg_index') ? [objects] :
+          [{ database: 'dev', schema: 'w_auth', read_only: true, owned_schema_exists: true }],
+        $queryRawUnsafe: async () => entries,
+      }) };
+      return inspectDatabase(client, target, migrations, { service, action });
+    };
+    (async () => {
+      assert.equal(await check('preflight'), 1);
+      assert.equal(await check('apply'), 1);
+      await assert.rejects(check('apply', { objects: { absent: false } }), /analytics-objects/);
+      await assert.rejects(check('apply', { entries: ledger }), /unexpected-first-rollout-auth-history/);
+      await assert.rejects(check('preflight', { entries: ledger.slice(0, 34) }), /unexpected-first-rollout-auth-history/);
+      await assert.rejects(check('preflight', { migrations: [...packaged, packaged[35]] }), /unexpected-first-rollout-auth-history/);
+      await assert.rejects(check('apply', { migrations: [...packaged.slice(0, 35), { ...packaged[35], checksum: 'wrong' }] }), /first-rollout-auth-checksum-mismatch/);
+      await assert.rejects(check('preflight', { service: 'hr-service' }), /unexpected-first-rollout-pending-migrations/);
+      await assert.rejects(check('verify', { entries: ledger }), /analytics-objects/);
+      assert.equal(await check('verify', { entries: ledger, objects: { installed: true } }), 0);
+    })().catch((error) => { console.error(error); process.exitCode = 1; });
+  `,
+    ],
+    { cwd: root, encoding: 'utf8' },
+  );
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
 });
 
 it('rejects wrong target pins, divergent and failed histories, and modified migration SQL', () => {
