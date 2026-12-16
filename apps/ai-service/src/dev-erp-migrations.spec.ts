@@ -20,6 +20,7 @@ describe('ordinary DEV migration and seed controls', () => {
   function mockDeploy({
     auto = true,
     first = false,
+    coordinated = false,
     live = false,
     maintenance = false,
     fail = '',
@@ -68,7 +69,13 @@ describe('ordinary DEV migration and seed controls', () => {
         encoding: 'utf8',
         env: {
           PATH: process.env.PATH,
-          DEV_ERP_MIGRATION_MODE: first ? 'auto-first' : auto ? 'auto' : 'verify',
+          DEV_ERP_MIGRATION_MODE: coordinated
+            ? 'auto-coordinated'
+            : first
+              ? 'auto-first'
+              : auto
+                ? 'auto'
+                : 'verify',
           DEV_ERP_DB_TARGET_SHA256: 'a'.repeat(64),
           TEST_LIVE: String(live),
           TEST_MAINTENANCE: String(maintenance),
@@ -81,6 +88,34 @@ describe('ordinary DEV migration and seed controls', () => {
       },
     );
   }
+
+  it('limits the coordinated DEV release to Auth and Marketing and blocks before writes', () => {
+    const run = (options = {}) => {
+      // Uses the same deployment harness as the existing migration policy tests.
+      return mockDeploy({ coordinated: true, ...options });
+    };
+    const ok = run();
+    expect(ok.status).toBe(0);
+    expect(ok.stdout.trim().split('\n')).toEqual([
+      ...services.map((service) => `preflight/${service}`),
+      'apply/auth-service',
+      'apply/marketing-service',
+      ...services.map((service) => `verify/${service}`),
+      'deployment',
+    ]);
+    for (const options of [
+      { fail: 'preflight/marketing-service' },
+      { fail: 'preflight/inventory-service' },
+      { authSeed: 'true' },
+      { hrSeed: 'true' },
+    ]) {
+      const stopped = run(options);
+      expect(stopped.status).toBe(1);
+      expect(stopped.stdout).not.toMatch(/apply\/|deployment|seed\//);
+    }
+    expect(deploy).toContain('"$service" != marketing-service');
+    expect(workflow).toContain("vars.DEV_ERP_MIGRATION_MODE == 'auto-coordinated'");
+  });
 
   it('preflights all services, applies in service order, and verifies before the rollout', () => {
     const result = mockDeploy();
@@ -322,4 +357,59 @@ it('keeps the model-free Subscription exception fail-closed', () => {
   expect(deploy).toContain('verify_subscription_scaffold verify');
   expect(deploy).toContain('verify_subscription_scaffold "$phase"');
   expect(workflow).toContain('apps/subscription-service/prisma/schema.prisma');
+});
+
+it('pins the coordinated release to exact migrations and validates safe resume stages', () => {
+  const run = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      `
+    const assert = require('node:assert/strict');
+    const { readPackage, assertCoordinatedHistory, inspectDatabase } =
+      require('./.github/scripts/dev-erp-migrations.cjs');
+    const auth = readPackage('apps/auth-service');
+    const marketing = readPackage('apps/marketing-service');
+    const ledger = (pkg, n) => pkg.slice(0,n).map(({name,checksum}) => ({
+      migration_name:name, checksum, finished:true, rolled_back:false,
+    }));
+    const check = (service, action, packaged, applied, catalog) => {
+      const target = { database:'postgres', schema: service === 'auth-service' ? 'w_auth' : 'marketing',
+        ledgerSchema: service === 'auth-service' ? 'w_auth' : 'marketing' };
+      return inspectDatabase({ $transaction: (cb) => cb({
+        $executeRaw: async ([sql]) => assert.equal(sql, 'SET TRANSACTION READ ONLY'),
+        $queryRaw: async ([sql]) => sql.includes('pg_index') ? [catalog] :
+          [{ database:'postgres', schema:target.schema, read_only:true, owned_schema_exists:true }],
+        $queryRawUnsafe: async () => applied,
+      }) }, target, packaged, {service, action, mode:'auto-coordinated'});
+    };
+    const absent = { enum_absent:true, connection_absent:true, event_absent:true };
+    const first = { enum_values:['GOOGLE','MICROSOFT'],
+      connection_installed:true, event_absent:true };
+    const final = { ...first, event_installed:true };
+    (async () => {
+      assert.equal(auth.length,36); assert.equal(marketing.length,45);
+      assert.equal(await check('auth-service','preflight',auth,ledger(auth,35),{absent:true}),1);
+      assert.equal(await check('auth-service','preflight',auth,ledger(auth,36),{installed:true}),0);
+      assert.equal(await check('marketing-service','preflight',marketing,ledger(marketing,43),absent),2);
+      assert.equal(await check('marketing-service','preflight',marketing,ledger(marketing,44),first),1);
+      assert.equal(await check('marketing-service','verify',marketing,ledger(marketing,45),final),0);
+      await assert.rejects(check('marketing-service','preflight',marketing,ledger(marketing,44),absent), /marketing-objects/);
+      await assert.rejects(check('marketing-service','verify',marketing,ledger(marketing,44),first), /verification-state/);
+      await assert.rejects(check('marketing-service','preflight',marketing,
+        ledger(marketing,43).map((r,i) => i===0 ? {...r,checksum:'wrong'} : r),absent), /checksum-mismatch/);
+      await assert.rejects(check('marketing-service','preflight',
+        [...marketing,{name:'20261217000000_unreviewed',checksum:'wrong'}],ledger(marketing,43),absent), /marketing-history/);
+      await assert.rejects(check('auth-service','preflight',auth,ledger(auth,35),{installed:true}), /analytics-objects/);
+      await assert.rejects(check('auth-service','verify',auth,ledger(auth,35),{absent:true}), /verification-state/);
+      const bad = {...marketing[44],checksum:'changed'};
+      await assert.rejects(check('marketing-service','preflight',
+        [...marketing.slice(0,44),bad],ledger(marketing,43),absent), /marketing-history/);
+    })().catch(e => {console.error(e);process.exitCode=1});
+  `,
+    ],
+    { cwd: root, encoding: 'utf8' },
+  );
+  expect(run.stderr).toBe('');
+  expect(run.status).toBe(0);
 });

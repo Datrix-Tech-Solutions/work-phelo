@@ -39,7 +39,7 @@ case "$recovery_skip_migrations_and_seeds" in
   *) die "Invalid DEV recovery flag" ;;
 esac
 erp_migration_mode="${DEV_ERP_MIGRATION_MODE:-verify}"
-case "$erp_migration_mode" in verify|auto|auto-first) ;; *) die "Invalid DEV ERP migration mode" ;; esac
+case "$erp_migration_mode" in verify|auto|auto-first|auto-coordinated) ;; *) die "Invalid DEV ERP migration mode" ;; esac
 auth_seed="${DEV_AUTH_SEED_ENABLED:-false}"
 hr_seed="${DEV_HR_SEED_ENABLED:-false}"
 for seed_flag in "$auth_seed" "$hr_seed"; do
@@ -607,16 +607,22 @@ if [[ "$ai_live" == true || "$maintenance_off" == true || "$erp_migration_mode" 
 else
   [[ "${DEV_ERP_DB_TARGET_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] ||
     die "Missing DEV ERP database target binding"
-  if [[ "$erp_migration_mode" == auto-first ]]; then
+  if [[ "$erp_migration_mode" == auto-first || "$erp_migration_mode" == auto-coordinated ]]; then
     [[ "$auth_seed" == false && "$hr_seed" == false ]] ||
-      die "First automatic DEV migration requires both seeds disabled"
+      die "Guarded DEV migration requires both seeds disabled"
   fi
   # Check all histories before starting any writes. Each apply checks its own
   # history again, and the final phase verifies every service before rollout.
   for phase in preflight apply verify; do
     for service in "${erp_services[@]}"; do
-      if [[ "$erp_migration_mode" == auto-first && "$phase" == apply && "$service" != auth-service ]]; then
-        continue
+      if [[ "$phase" == apply ]]; then
+        if [[ "$erp_migration_mode" == auto-first && "$service" != auth-service ]]; then
+          continue
+        fi
+        if [[ "$erp_migration_mode" == auto-coordinated &&
+              "$service" != auth-service && "$service" != marketing-service ]]; then
+          continue
+        fi
       fi
       if [[ "$service" == subscription-service ]]; then
         verify_subscription_scaffold "$phase" || die "DEV Subscription scaffold $phase failed"
