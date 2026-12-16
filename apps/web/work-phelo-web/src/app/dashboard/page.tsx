@@ -6,28 +6,39 @@ import { useState, useMemo } from 'react';
 import { useTenants, useDeleteTenant } from '@/hooks/useTenants';
 import { useLoadingRouter as useRouter } from '@/hooks/useLoadingRouter';
 import { WelcomeBanner } from '@/components/molecules/shared/WelcomeBanner';
-import { StatCard } from '@/components/molecules/shared/StatCard';
+import { KpiCard } from '@/components/molecules/reinsurance/stats/KpiCard';
 import { DataTable, Column } from '@/components/organisms/shared/DataTable';
 import { StatusBadge } from '@/components/molecules/shared/StatusBadge';
 import { Modal } from '@/components/organisms/shared/Modal';
 import { Button } from '@/components/atoms/Button';
 import { AddCompanyForm } from '@/components/organisms/superadmin/AddCompanyForm';
 import { useAuthStore } from '@/store/auth.store';
+import { RowsPerPageSelect } from '@/components/organisms/superadmin/RowsPerPageSelect';
+import { SearchSelect } from '@/components/atoms/SearchSelect';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
 import { Company } from '@/types/tenant';
 import { toCompany } from '@/lib/tenantRows';
 import { TabBar } from '@/components/molecules/shared/TabBar';
+import { CompanyListPanel } from '@/components/organisms/superadmin/CompanyListPanel';
 import { RecruitersTable } from '@/components/organisms/superadmin/RecruitersTable';
 import { Building2, CalendarPlus, ShieldCheck, ShieldX } from 'lucide-react';
 
-/* ── Icons ── */
-const TotalCompaniesIcon = () => <Building2 />;
-const ActiveIcon = () => <ShieldCheck />;
-const InactiveIcon = () => <ShieldX />;
-const CalendarIcon = () => <CalendarPlus />;
+const DEFAULT_PAGE_SIZE = 15;
 
-const PAGE_SIZE = 7;
+type StatList = 'suspended' | 'new';
+
+const STAT_LISTS: Record<StatList, { title: string; empty: string }> = {
+  suspended: { title: 'Suspended Companies', empty: 'No companies are suspended.' },
+  new: { title: 'New This Month', empty: 'No companies joined this month.' },
+};
+
+const STATUS_OPTIONS = [
+  { value: 'ACTIVE', label: 'Active' },
+  { value: 'INACTIVE', label: 'Inactive' },
+  { value: 'SUSPENDED', label: 'Suspended' },
+  { value: 'PENDING', label: 'Pending' },
+];
 
 const TABS = [
   { key: 'companies', label: 'Companies' },
@@ -64,6 +75,7 @@ export default function AdminDashboardPage() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [panelOpen, setPanelOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('companies');
   const [deleteTarget, setDeleteTarget] = useState<Company | null>(null);
@@ -102,31 +114,42 @@ export default function AdminDashboardPage() {
     return data;
   }, [allCompanies, search, filter]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const pageData = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const pageData = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   /* ── Stats ── */
-  const stats = useMemo(
-    () => ({
-      total: allCompanies.length,
-      active: allCompanies.filter((c) => c.status === 'ACTIVE').length,
-      inactive: allCompanies.filter((c) => c.status === 'SUSPENDED').length,
-      newMonth: allCompanies.filter((c) => {
-        const now = new Date();
-        return (
-          c.dateCreated.includes(now.getFullYear().toString()) &&
-          c.dateCreated.includes(now.toLocaleString('en-US', { month: 'short' }))
-        );
-      }).length,
-    }),
+  const suspended = useMemo(
+    () => allCompanies.filter((c) => c.status === 'SUSPENDED'),
     [allCompanies],
   );
+  const newThisMonth = useMemo(() => {
+    const now = new Date();
+    const year = now.getFullYear().toString();
+    const month = now.toLocaleString('en-US', { month: 'short' });
+    return allCompanies.filter(
+      (c) => c.dateCreated.includes(year) && c.dateCreated.includes(month),
+    );
+  }, [allCompanies]);
+  const stats = {
+    total: allCompanies.length,
+    active: allCompanies.filter((c) => c.status === 'ACTIVE').length,
+    inactive: suspended.length,
+    newMonth: newThisMonth.length,
+  };
+
+  // Kept apart from the open state, so the panel keeps its list while it slides shut.
+  const [statList, setStatList] = useState<StatList>('new');
+  const [statOpen, setStatOpen] = useState(false);
+  const openStat = (list: StatList) => {
+    setStatList(list);
+    setStatOpen(true);
+  };
 
   const firstName = user?.firstName ?? 'Admin';
 
   return (
     <>
-      <main className="flex-1 w-full px-6 py-6 flex flex-col gap-6 min-h-0">
+      <main className="flex-1 w-full px-6 py-6 flex flex-col gap-4 min-h-0 overflow-y-auto *:shrink-0">
         {/* Welcome banner */}
         <WelcomeBanner userName={firstName} />
 
@@ -137,31 +160,42 @@ export default function AdminDashboardPage() {
         ) : (
           <>
             {/* Stat cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <StatCard
-                title="Total Companies"
-                value={isLoading ? null : stats.total}
-                icon={<TotalCompaniesIcon />}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <KpiCard
+                label="Total Companies"
+                iconColor="#2a78d6"
+                value={stats.total}
+                icon={Building2}
+                isLoading={isLoading}
               />
-              <StatCard
-                title="Active"
-                value={isLoading ? null : stats.active}
-                icon={<ActiveIcon />}
+              <KpiCard
+                label="Active"
+                iconColor="#10b981"
+                value={stats.active}
+                icon={ShieldCheck}
+                isLoading={isLoading}
               />
-              <StatCard
-                title="Suspended"
-                value={isLoading ? null : stats.inactive}
-                icon={<InactiveIcon />}
+              <KpiCard
+                label="Suspended"
+                iconColor="#ef4444"
+                value={stats.inactive}
+                icon={ShieldX}
+                onClick={() => openStat('suspended')}
+                selected={statOpen && statList === 'suspended'}
+                isLoading={isLoading}
               />
-              <StatCard
-                title="New This Month"
-                value={isLoading ? null : stats.newMonth}
-                icon={<CalendarIcon />}
+              <KpiCard
+                label="New This Month"
+                iconColor="#a855f7"
+                value={stats.newMonth}
+                icon={CalendarPlus}
+                onClick={() => openStat('new')}
+                selected={statOpen && statList === 'new'}
+                isLoading={isLoading}
               />
             </div>
 
             {/* Companies table */}
-            {/* <h2 className="text-xl font-bold text-gray-900">Companies</h2> */}
             <DataTable
               columns={COLUMNS}
               data={pageData}
@@ -172,16 +206,22 @@ export default function AdminDashboardPage() {
                 setPage(1);
               }}
               onRowClick={(row) => router.push(`/dashboard/${row.id}`)}
-              filterOptions={[
-                { value: 'ACTIVE', label: 'Active' },
-                { value: 'INACTIVE', label: 'Inactive' },
-                { value: 'SUSPENDED', label: 'Suspended' },
-                { value: 'PENDING', label: 'Pending' },
-              ]}
-              onFilter={(v) => {
-                setFilter(v);
-                setPage(1);
-              }}
+              extraFilters={
+                <div className="w-44">
+                  <SearchSelect
+                    size="sm"
+                    placeholder="Status"
+                    allLabel="All statuses"
+                    showAllOption
+                    options={STATUS_OPTIONS}
+                    value={filter}
+                    onChange={(v) => {
+                      setFilter(v);
+                      setPage(1);
+                    }}
+                  />
+                </div>
+              }
               onExport={() => console.log('export')}
               actionButton={{ label: 'New Company', onClick: () => setPanelOpen(true) }}
               rowActions={(row) => [
@@ -189,6 +229,15 @@ export default function AdminDashboardPage() {
                 { label: 'Delete', danger: true, onClick: () => setDeleteTarget(row) },
               ]}
               emptyMessage="No companies onboarded"
+              toolbarTrailing={
+                <RowsPerPageSelect
+                  value={pageSize}
+                  onChange={(size) => {
+                    setPageSize(size);
+                    setPage(1);
+                  }}
+                />
+              }
               currentPage={page}
               totalPages={totalPages}
               onPageChange={setPage}
@@ -199,6 +248,15 @@ export default function AdminDashboardPage() {
 
       {/* Add Company side panel */}
       <AddCompanyForm isOpen={panelOpen} onClose={() => setPanelOpen(false)} />
+
+      <CompanyListPanel
+        isOpen={statOpen}
+        onClose={() => setStatOpen(false)}
+        title={STAT_LISTS[statList].title}
+        emptyMessage={STAT_LISTS[statList].empty}
+        companies={statList === 'suspended' ? suspended : newThisMonth}
+        onSelect={(company) => router.push(`/dashboard/${company.id}`)}
+      />
 
       <Modal
         isOpen={!!deleteTarget}

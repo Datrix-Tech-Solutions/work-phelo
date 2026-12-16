@@ -67,7 +67,7 @@ export function ProfileBannerTabs({
   const activeTabStyle: CSSProperties = {
     color: accentColor || 'var(--brand)',
     background:
-      'color-mix(in oklch, var(--module-accent, var(--brand-accent)) 5%, var(--background))',
+      'color-mix(in oklch, var(--module-accent, var(--brand-accent)) 18%, var(--background))',
   };
 
   const tabClass = (isActive: boolean) =>

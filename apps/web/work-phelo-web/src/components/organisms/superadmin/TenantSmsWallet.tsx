@@ -17,6 +17,7 @@ import {
 import { useToast } from '@/hooks/useToast';
 import { apiErrorMessage } from '@/lib/apiError';
 import type { SmsCreditRequest } from '@/types/marketing';
+import { cardClass } from '@/lib/utils';
 
 const MAX_GRANT = 1_000_000;
 
@@ -138,7 +139,7 @@ export function TenantSmsWallet({ tenantId }: { tenantId: string }) {
   const meta = ledger?.meta;
 
   return (
-    <section className="rounded-card border border-gray-200 bg-white">
+    <section className={cardClass()}>
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
         <div>
           <h3 className="text-sm font-semibold text-gray-900">SMS Wallet</h3>

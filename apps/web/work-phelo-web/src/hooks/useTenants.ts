@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Tenant, TenantSource, RegisterTenantPayload, AuditData } from '@/types/tenant';
 
@@ -149,11 +149,16 @@ export function useCurrentTenantUsers(options?: { enabled?: boolean }) {
   });
 }
 
-export function useTenantAudit(id: string) {
+export function useTenantAudit(id: string, page = 1, limit = 20) {
   return useQuery({
-    queryKey: ['tenant-audit', id],
-    queryFn: () => api.get(`/auth/tenants/${id}/audit`).then((r) => r.data),
+    queryKey: ['tenant-audit', id, page, limit],
+    queryFn: () =>
+      api
+        .get<AuditData>(`/auth/tenants/${id}/audit`, { params: { page, limit } })
+        .then((r) => r.data),
     enabled: !!id,
+    // Keeps the current page on screen while the next one loads.
+    placeholderData: keepPreviousData,
   });
 }
 

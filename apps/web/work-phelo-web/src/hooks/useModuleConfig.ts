@@ -1,6 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
+/** Users of each module: every app user for HR, permission holders for the others. */
+export function useTenantModuleUserCounts(tenantId: string) {
+  return useQuery({
+    queryKey: ['tenant', tenantId, 'module-user-counts'],
+    queryFn: () =>
+      api
+        .get<Record<string, number>>(`/auth/tenants/${tenantId}/module-user-counts`)
+        .then((r) => r.data),
+    enabled: Boolean(tenantId),
+  });
+}
+
 export function useUpdateModules(tenantId: string) {
   const qc = useQueryClient();
   return useMutation({

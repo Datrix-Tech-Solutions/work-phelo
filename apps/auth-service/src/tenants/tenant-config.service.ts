@@ -4,6 +4,10 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  holdsModuleAccess,
+  moduleResourceWhere,
+} from '../permissions/permissions.service';
 
 export const REINSURANCE_ACCOUNTING_INTEGRATION =
   'operations.reinsurance->accounting';
@@ -88,6 +92,40 @@ export class TenantConfigService {
     return {
       moduleConfig: (tenant.moduleConfig as Record<string, boolean>) ?? {},
     };
+  }
+
+  /**
+   * How many people use each module. HR is the app itself, so it counts every user; the other
+   * modules count the users holding a permission in them. Deactivated and suspended accounts
+   * are left out.
+   */
+  async getModuleUserCounts(tenantId: string) {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { id: true },
+    });
+    if (!tenant) throw new NotFoundException('Tenant not found');
+
+    const now = new Date();
+    const appUsers = {
+      tenantId,
+      status: { in: ['ACTIVE' as const, 'PENDING_VERIFICATION' as const] },
+    };
+    const withAccess = (module: string) =>
+      this.prisma.user.count({
+        where: {
+          ...appUsers,
+          ...holdsModuleAccess(moduleResourceWhere(module), now),
+        },
+      });
+
+    const [hr, accounting, marketing, operations] = await Promise.all([
+      this.prisma.user.count({ where: appUsers }),
+      withAccess('ACCOUNTING'),
+      withAccess('MARKETING'),
+      withAccess('OPERATIONS'),
+    ]);
+    return { hr, accounting, marketing, operations };
   }
 
   /** Sets display names for module features. A blank value clears the name (falls back to default). */
