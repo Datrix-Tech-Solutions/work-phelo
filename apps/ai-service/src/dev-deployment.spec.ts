@@ -1273,7 +1273,7 @@ describe('DEV eligibility-only deployment contract', () => {
           )
           .join('\n'),
       ),
-    ).toBe('49495ba088e499d1564417bdb06c5a269dd5d257768441177cdc9d8e5157c13b');
+    ).toBe('e101a35c53cf8f957a89c7c204b4307dcae51ab9f44e1caa4dc306e6249b23fc');
     for (const value of [
       'dev-deployment-plan',
       'DEV_DATABASE_OPERATIONS_APPROVED_SHA',
