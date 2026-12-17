@@ -160,9 +160,6 @@ jobs:
               - 'infrastructure/docker-compose.dev.yml'
             auth-service:
               - 'apps/auth-service/**'
-              - '.github/workflows/deploy-dev.yml'
-              - '.github/scripts/deploy-dev.sh'
-              - '.github/scripts/dev-erp-migrations.cjs'
               - 'packages/**'
               - 'package*.json'
               - 'tsconfig*.json'
