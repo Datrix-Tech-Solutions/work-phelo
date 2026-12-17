@@ -1,6 +1,7 @@
 'use client';
 
 import { Button } from '@/components/atoms/Button';
+import { GoogleLogo, MicrosoftLogo } from '@/components/atoms/ProviderLogos';
 import { Modal } from '@/components/organisms/shared/Modal';
 import {
   CALENDAR_PROVIDER_NAMES,
@@ -13,6 +14,11 @@ import { useToast } from '@/hooks/useToast';
 import { CALENDAR_RETURN_KEY } from '@/lib/calendarReturn';
 import { extractError } from '@/lib/extractError';
 import type { CalendarProvider } from '@/types/marketing';
+
+const PROVIDER_TILES = [
+  { provider: 'MICROSOFT', label: 'Outlook', Logo: MicrosoftLogo },
+  { provider: 'GOOGLE', label: 'Gmail', Logo: GoogleLogo },
+] as const;
 
 interface Props {
   isOpen: boolean;
@@ -74,16 +80,12 @@ export function CalendarSyncModal({ isOpen, onClose }: Props) {
             {connection.accountEmail ? ` as ${connection.accountEmail}` : ''}.
           </p>
           <p className="text-sm text-gray-500">
-            {connection.provider === 'MICROSOFT'
-              ? 'New and changed appointments are copied to your calendar. Use Sync now to catch up.'
-              : 'Appointments are not copied to Gmail yet. That is coming next.'}
+            New and changed appointments are copied to your calendar. Use Sync now to catch up.
           </p>
           <div className="flex gap-2">
-            {connection.provider === 'MICROSOFT' && (
-              <Button size="sm" onClick={handleSync} isLoading={sync.isPending}>
-                Sync now
-              </Button>
-            )}
+            <Button size="sm" onClick={handleSync} isLoading={sync.isPending}>
+              Sync now
+            </Button>
             <Button
               size="sm"
               variant="danger"
@@ -95,18 +97,27 @@ export function CalendarSyncModal({ isOpen, onClose }: Props) {
           </div>
         </div>
       ) : (
-        <div className="flex flex-col gap-2">
-          {(['MICROSOFT', 'GOOGLE'] as const).map((provider) => (
-            <Button
-              key={provider}
-              variant="secondary"
-              onClick={() => connect(provider)}
-              disabled={!data.providers[provider] || start.isPending}
-            >
-              Connect {CALENDAR_PROVIDER_NAMES[provider]}
-              {data.providers[provider] ? '' : ' (not set up)'}
-            </Button>
-          ))}
+        <div className="flex justify-center gap-2">
+          {PROVIDER_TILES.map(({ provider, label, Logo }) => {
+            const available = data.providers[provider];
+            return (
+              <button
+                key={provider}
+                type="button"
+                onClick={() => connect(provider)}
+                disabled={!available || start.isPending}
+                className="size-24 flex flex-col items-center justify-center gap-1.5 rounded-input border border-gray-200 bg-gray-50 p-2 text-xs font-medium text-gray-800 shadow-sm transition hover:border-(--module-btn-bg,var(--color-brand)) hover:bg-white hover:shadow-md active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-gray-200 disabled:hover:bg-gray-50 disabled:hover:shadow-sm"
+              >
+                <Logo size={24} />
+                <span>{label}</span>
+                {!available && (
+                  <span className="text-[10px] font-normal leading-none text-gray-500">
+                    Not set up
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
     </Modal>

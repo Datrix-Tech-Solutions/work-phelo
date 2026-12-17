@@ -1,20 +1,15 @@
 import { Injectable } from '@nestjs/common';
+import {
+  CalendarEventInput,
+  CalendarEventsClient,
+} from './calendar-events.client';
 
 const EVENTS_URL = 'https://graph.microsoft.com/v1.0/me/events';
 const TIMEOUT_MS = 10_000;
 
-export interface CalendarEventInput {
-  title: string;
-  description: string;
-  start: Date;
-  end: Date;
-  tentative: boolean;
-}
-
 /** Events in the signed-in user's Outlook calendar, through Microsoft Graph. */
 @Injectable()
-export class OutlookCalendarClient {
-  /** `transactionId` stops a retried create from adding the event twice. */
+export class OutlookCalendarClient implements CalendarEventsClient {
   async create(
     accessToken: string,
     event: CalendarEventInput,
@@ -29,7 +24,6 @@ export class OutlookCalendarClient {
     return body.id;
   }
 
-  /** False when the event is no longer there. */
   async update(
     accessToken: string,
     eventId: string,

@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CalendarOAuthClient } from './calendar-oauth.client';
 import { CalendarSyncService } from './calendar-sync.service';
 import { CalendarTokenCipher } from './calendar-token.cipher';
+import { GoogleCalendarClient } from './google-calendar.client';
 import { OutlookCalendarClient } from './outlook-calendar.client';
 
 const user = { id: 'ama', tenantId: 'tenant-1' } as RequestUser;
@@ -36,6 +37,7 @@ describe('CalendarSyncService', () => {
   const cipher = new CalendarTokenCipher();
   const oauth = new CalendarOAuthClient();
   const outlook = new OutlookCalendarClient();
+  const google = new GoogleCalendarClient();
   const service = new CalendarSyncService(
     {
       marketingAppointment: appointments,
@@ -45,6 +47,7 @@ describe('CalendarSyncService', () => {
     oauth,
     cipher,
     outlook,
+    google,
   );
   let create: jest.SpyInstance;
   let update: jest.SpyInstance;
@@ -129,12 +132,39 @@ describe('CalendarSyncService', () => {
     expect(create).toHaveBeenCalledTimes(count);
   });
 
-  it('does nothing without an Outlook connection', async () => {
+  it('does nothing without a calendar connection', async () => {
     connections.findUnique.mockResolvedValue(null);
     await changed();
-    connect({ provider: 'GOOGLE' });
-    await changed();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('writes to Google Calendar for a Gmail connection', async () => {
+    connect({ provider: 'GOOGLE' });
+    const googleCreate = jest.spyOn(google, 'create').mockResolvedValue('g-ev');
+    await changed();
+    expect(googleCreate).toHaveBeenCalledWith(
+      'access',
+      expect.anything(),
+      'conn-1:appt-1',
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect(events.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          provider: 'GOOGLE',
+          externalEventId: 'g-ev',
+        }) as object,
+      }),
+    );
+  });
+
+  it('adds a new event when the saved one is in the other calendar', async () => {
+    connect({ provider: 'GOOGLE' });
+    events.findUnique.mockResolvedValue(linked); // written to Outlook earlier
+    const googleCreate = jest.spyOn(google, 'create').mockResolvedValue('g');
+    await changed();
+    expect(update).not.toHaveBeenCalled();
+    expect(googleCreate).toHaveBeenCalled();
   });
 
   it('never throws into the booking', async () => {

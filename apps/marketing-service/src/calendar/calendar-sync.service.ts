@@ -16,8 +16,10 @@ import { CalendarOAuthClient } from './calendar-oauth.client';
 import { CalendarTokenCipher } from './calendar-token.cipher';
 import {
   CalendarEventInput,
-  OutlookCalendarClient,
-} from './outlook-calendar.client';
+  CalendarEventsClient,
+} from './calendar-events.client';
+import { GoogleCalendarClient } from './google-calendar.client';
+import { OutlookCalendarClient } from './outlook-calendar.client';
 
 const HOUR_MS = 60 * 60 * 1000;
 /** Refresh a token this long before it expires. */
@@ -31,7 +33,7 @@ type Outcome = 'synced' | 'removed' | 'skipped';
 /**
  * Copies appointments into users' own calendars, one way. The marketer gets the event from the
  * start (tentative until approved); an assigned manager from approval. Rejected and cancelled
- * appointments are removed. Only Outlook is written to so far.
+ * appointments are removed. Works with Outlook and Google Calendar.
  */
 @Injectable()
 export class CalendarSyncService {
@@ -44,6 +46,7 @@ export class CalendarSyncService {
     private readonly oauth: CalendarOAuthClient,
     private readonly cipher: CalendarTokenCipher,
     private readonly outlook: OutlookCalendarClient,
+    private readonly google: GoogleCalendarClient,
   ) {}
 
   /** Best effort and never throws: a calendar problem must not break a booking. */
@@ -78,9 +81,6 @@ export class CalendarSyncService {
     const { tenantId, id: userId } = user;
     const connection = await this.connectionFor(tenantId, userId);
     if (!connection) throw new BadRequestException('Connect a calendar first');
-    if (connection.provider !== Provider.MICROSOFT) {
-      throw new BadRequestException('Gmail events are not available yet');
-    }
     if (!(await this.accessToken(connection))) {
       throw new ConflictException(RECONNECT_MESSAGE);
     }
@@ -125,7 +125,8 @@ export class CalendarSyncService {
   ): Promise<Outcome> {
     const { tenantId, id: appointmentId } = appointment;
     const connection = await this.connectionFor(tenantId, userId);
-    if (connection?.provider !== Provider.MICROSOFT) return 'skipped';
+    if (!connection) return 'skipped';
+    const calendar = this.clientFor(connection.provider);
 
     const key = { appointmentId_userId: { appointmentId, userId } };
     const found = await this.prisma.marketingCalendarEvent.findUnique({
@@ -140,7 +141,7 @@ export class CalendarSyncService {
     if (!token) throw new Error('Calendar access was withdrawn');
 
     if (!wanted) {
-      await this.outlook.delete(token, link.externalEventId);
+      await calendar.delete(token, link.externalEventId);
       await this.prisma.marketingCalendarEvent.deleteMany({
         where: { id: link.id, tenantId },
       });
@@ -148,13 +149,10 @@ export class CalendarSyncService {
     }
 
     const event = toEvent(appointment);
-    if (
-      link &&
-      (await this.outlook.update(token, link.externalEventId, event))
-    ) {
+    if (link && (await calendar.update(token, link.externalEventId, event))) {
       return 'synced';
     }
-    const externalEventId = await this.outlook.create(
+    const externalEventId = await calendar.create(
       token,
       event,
       // A replacement for a deleted event needs no id: reusing it could be refused as a repeat.
@@ -167,6 +165,10 @@ export class CalendarSyncService {
       update: data,
     });
     return 'synced';
+  }
+
+  private clientFor(provider: Provider): CalendarEventsClient {
+    return provider === Provider.GOOGLE ? this.google : this.outlook;
   }
 
   private belongsInCalendar(userId: string, appointment: Appointment) {
