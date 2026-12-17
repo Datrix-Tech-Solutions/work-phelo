@@ -22,7 +22,7 @@ export function Toggle({ enabled, onChange, disabled = false, label }: TogglePro
       className={cn(
         'relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors duration-200',
         disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
-        enabled ? 'bg-green-500' : 'bg-red-300',
+        enabled ? 'bg-green-500' : 'bg-red-500',
       )}
     >
       <span
