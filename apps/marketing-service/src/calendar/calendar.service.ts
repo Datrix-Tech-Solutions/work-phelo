@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
+  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { RequestUser } from '@work-phelo/types';
@@ -23,12 +25,29 @@ interface OAuthState {
 
 /** A user's own calendar connection. Everything is scoped to the caller. */
 @Injectable()
-export class CalendarService {
+export class CalendarService implements OnModuleInit {
+  private readonly logger = new Logger(CalendarService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly oauth: CalendarOAuthClient,
     private readonly cipher: CalendarTokenCipher,
   ) {}
+
+  /** Says at startup why a provider will show as "not set up". Names only, never values. */
+  onModuleInit() {
+    const missing = this.cipher.isConfigured()
+      ? []
+      : ['CALENDAR_TOKEN_ENCRYPTION_KEY (must be 32 bytes as hex or base64)'];
+    for (const provider of Object.values(Provider)) {
+      const names = [...missing, ...this.oauth.missingSettings(provider)];
+      if (names.length) {
+        this.logger.warn(
+          `Calendar sync for ${provider} is off. Missing or invalid: ${names.join(', ')}`,
+        );
+      }
+    }
+  }
 
   async status(user: RequestUser) {
     const row = await this.prisma.marketingCalendarConnection.findUnique({

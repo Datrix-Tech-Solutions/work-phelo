@@ -59,6 +59,16 @@ export interface CalendarGrant {
 export class CalendarOAuthClient {
   private readonly logger = new Logger(CalendarOAuthClient.name);
 
+  /** Names (never values) of the settings a provider still needs. */
+  missingSettings(provider: Provider): string[] {
+    const config = PROVIDERS[provider];
+    return [
+      config.clientIdEnv,
+      config.clientSecretEnv,
+      'CALENDAR_OAUTH_REDIRECT_URL',
+    ].filter((name) => !process.env[name]?.trim());
+  }
+
   isConfigured(provider: Provider): boolean {
     const config = PROVIDERS[provider];
     return Boolean(
