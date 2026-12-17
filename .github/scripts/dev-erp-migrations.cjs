@@ -256,6 +256,61 @@ async function inspectDatabase(client, target, packaged, firstRollout) {
   );
 }
 
+// Conservative DEV auto-migration gate. This is a syntactic allowlist, not a proof
+// of zero data loss. Anything outside this small set requires separate review.
+function assertAutoMigrationSql(directory, packaged, pending) {
+  if (pending === 0) return;
+  const migrations = packaged.slice(packaged.length - pending);
+  for (const migration of migrations) {
+    const file = join(directory, 'prisma/migrations', migration.name, 'migration.sql');
+    const sql = readFileSync(file, 'utf8');
+    // Reject constructs the lightweight scanner cannot interpret safely.
+    if (sql.length > 1024 * 1024 || /\/\*|\*\/|\$\$|\$[A-Za-z_][A-Za-z_0-9]*\$/.test(sql))
+      reject('auto-migration-requires-review');
+    const withoutComments = sql.split('\n').map((line) => {
+      if (/^\s*--/.test(line)) return '';
+      if (line.includes('--')) reject('auto-migration-requires-review');
+      return line;
+    }).join('\n');
+    // Semicolons inside quoted strings/identifiers are legitimate. Distinguish
+    // them, but fail closed on unmatched quotes or unrecognized statements.
+    const statements = [];
+    let current = '', quote = '';
+    for (let i = 0; i < withoutComments.length; i++) {
+      const c = withoutComments[i], next = withoutComments[i + 1];
+      if (quote) {
+        current += c;
+        if (c === quote) {
+          if (next === quote) { current += next; i++; }
+          else quote = '';
+        }
+      } else if (c === "'" || c === '"') {
+        quote = c;
+        current += c;
+      } else if (c === ';') {
+        if (current.trim()) statements.push(current.trim());
+        current = '';
+      } else current += c;
+    }
+    if (quote || current.trim() || statements.length === 0)
+      reject('auto-migration-requires-review');
+    for (const statement of statements) {
+      const s = statement.replace(/\s+/g, ' ').trim();
+      const additive =
+        /^CREATE (?:UNIQUE )?INDEX /i.test(s) ||
+        /^CREATE TABLE /i.test(s) ||
+        /^CREATE TYPE /i.test(s) ||
+        /^CREATE SCHEMA /i.test(s) ||
+        /^ALTER TABLE (?:(?:"[^"]+"|[A-Za-z_][A-Za-z_0-9]*)\.)?(?:"[^"]+"|[A-Za-z_][A-Za-z_0-9]*) ADD (?:COLUMN|CONSTRAINT) /i.test(s) ||
+        /^ALTER TYPE (?:(?:"[^"]+"|[A-Za-z_][A-Za-z_0-9]*)\.)?(?:"[^"]+"|[A-Za-z_][A-Za-z_0-9]*) ADD VALUE /i.test(s);
+      // The deny patterns also catch destructive clauses hidden in an otherwise
+      // additive-looking statement. Approval is required for all ambiguous SQL.
+      const risky = /\b(?:DROP|TRUNCATE|RENAME|ALTER\s+COLUMN|SET\s+NOT\s+NULL|DELETE\s+FROM|UPDATE\s+|INSERT\s+INTO|CREATE\s+OR\s+REPLACE|EXECUTE|CALL|DO\s+|USING\s+)\b/i.test(s);
+      if (!additive || risky) reject('auto-migration-requires-review');
+    }
+  }
+}
+
 function runCli(cli, schemaPath, args, category, timeout) {
   const result = spawnSync(process.execPath, [cli, 'migrate', ...args, '--schema', schemaPath], {
     stdio: 'ignore',
@@ -357,12 +412,17 @@ async function main(service, action) {
   const mode = process.env.DEV_ERP_MIGRATION_MODE;
   const firstRollout = ['auto-first', 'auto-coordinated'].includes(mode)
     ? { service, action, mode } : undefined;
+  const packaged = readPackage(directory);
   let pending;
   try {
-    pending = await inspectDatabase(client, target, readPackage(directory), firstRollout);
+    pending = await inspectDatabase(client, target, packaged, firstRollout);
   } finally {
     await client.$disconnect();
   }
+  // Require review before any database writes in routine DEV auto mode. Run
+  // during the all-service preflight and again just before applying SQL.
+  if (mode === 'auto' && (action === 'preflight' || action === 'apply'))
+    assertAutoMigrationSql(directory, packaged, pending);
   if (action === 'preflight')
     runCli(cli, schemaPath, ['status', '--help'], 'packaged-prisma-unavailable', 15000);
   if (action === 'apply' && pending > 0)
@@ -392,6 +452,7 @@ if (require.main === module) {
     'packaged-prisma-unavailable',
     'migration-deploy-failed',
     'migration-status-failed',
+    'auto-migration-requires-review',
     'unexpected-subscription-scaffold-files',
     'unexpected-subscription-database-state',
     'unexpected-subscription-public-ledger',
@@ -429,5 +490,6 @@ if (require.main === module) {
 }
 
 module.exports = { validateTarget, readPackage, pendingCount, inspectDatabase,
+  assertAutoMigrationSql,
   inspectSubscriptionDatabase, assertSubscriptionScaffoldFiles,
   assertCoordinatedHistory, assertCoordinatedMarketingCatalog };
