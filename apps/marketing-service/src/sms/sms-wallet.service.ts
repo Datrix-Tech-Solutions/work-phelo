@@ -1,3 +1,4 @@
+import { MarketingNotifier } from '../alerts/marketing-notifier.service';
 import {
   BadRequestException,
   ConflictException,
@@ -33,7 +34,10 @@ const PLATFORM_GRANT_MESSAGE =
 
 @Injectable()
 export class SmsWalletService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifier: MarketingNotifier,
+  ) {}
 
   async getBalance(tenantId: string) {
     const wallet = await this.ensureWallet(tenantId);
@@ -128,7 +132,7 @@ export class SmsWalletService {
     dto: FulfillSmsCreditRequestDto,
   ) {
     this.assertSuperAdmin(user);
-    return this.prisma.$transaction(async (tx) => {
+    const decided = await this.prisma.$transaction(async (tx) => {
       const request = await this.claimPendingRequest(tx, user.tenantId, id);
       const credits = dto.credits ?? request.requestedCredits;
       const { entryId } = await this.grantInTransaction(tx, user, {
@@ -148,6 +152,8 @@ export class SmsWalletService {
       });
       return this.toRequest(updated);
     });
+    this.notifyDecision(user, decided);
+    return decided;
   }
 
   async rejectCreditRequest(
@@ -156,7 +162,7 @@ export class SmsWalletService {
     dto: RejectSmsCreditRequestDto,
   ) {
     this.assertSuperAdmin(user);
-    return this.prisma.$transaction(async (tx) => {
+    const decided = await this.prisma.$transaction(async (tx) => {
       const request = await this.claimPendingRequest(tx, user.tenantId, id);
       const updated = await tx.marketingSmsCreditRequest.update({
         where: { id: request.id },
@@ -168,6 +174,35 @@ export class SmsWalletService {
         },
       });
       return this.toRequest(updated);
+    });
+    this.notifyDecision(user, decided);
+    return decided;
+  }
+
+  private notifyDecision(
+    user: RequestUser,
+    request: {
+      id: string;
+      requestedBy: string;
+      status: string;
+      grantedCredits: number | null;
+      rejectionReason: string | null;
+    },
+  ) {
+    if (request.requestedBy === user.id) return;
+    const granted = request.status === 'FULFILLED';
+    void this.notifier.send([request.requestedBy], {
+      tenantId: user.tenantId,
+      key: `sms-credit-request:${request.id}`,
+      type: 'SMS_CREDIT_REQUEST_DECIDED',
+      title: granted ? 'SMS Credits Added' : 'SMS Credit Request Rejected',
+      message: granted
+        ? `${request.grantedCredits} SMS credits were added to your account.`
+        : `Your request for SMS credits was rejected${request.rejectionReason ? `: ${request.rejectionReason}` : '.'}`,
+      link: '/marketing/campaigns',
+      entityType: 'smsCreditRequest',
+      entityId: request.id,
+      priority: granted ? 'NORMAL' : 'HIGH',
     });
   }
 

@@ -33,6 +33,7 @@ import {
   UpdateProspectDto,
   UpdateProspectProductDto,
 } from './dto/update-prospect.dto';
+import { MarketingNotifier } from '../alerts/marketing-notifier.service';
 import { ClientWonNotifier } from './client-won-notifier.service';
 import { MarketingCrmSettingsPermission } from '../crm-settings/crm-settings.permissions';
 
@@ -86,6 +87,7 @@ export class ProspectsService {
     private readonly prisma: PrismaService,
     private readonly assignees: AssigneesService,
     private readonly wonNotifier: ClientWonNotifier,
+    private readonly notifier: MarketingNotifier,
   ) {}
 
   async findOne(user: RequestUser, id: string) {
@@ -299,6 +301,10 @@ export class ProspectsService {
         assignedUserId: newAssignee || existing.assignedUserId,
         actorUserId: user.id,
       });
+    }
+
+    if (newAssignee) {
+      this.notifyAssigned(user, existing, newAssignee);
     }
 
     // Someone who just handed a record on can still see the result of their edit.
@@ -1002,8 +1008,29 @@ export class ProspectsService {
       assignedUserId: created.assignedUserId,
       actorUserId: user.id,
     });
+    this.notifyAssigned(user, created, created.assignedUserId);
 
     return created;
+  }
+
+  /** Not awaited, and nobody is told about a prospect they took on themselves. */
+  private notifyAssigned(
+    user: RequestUser,
+    prospect: { id: string; companyName: string },
+    assigneeId: string,
+  ) {
+    if (assigneeId === user.id) return;
+    void this.notifier.send([assigneeId], {
+      tenantId: user.tenantId,
+      // Timed, so being given the same prospect again later is announced again.
+      key: `prospect-assigned:${prospect.id}:${Date.now()}`,
+      type: 'PROSPECT_ASSIGNED',
+      title: 'Prospect Assigned To You',
+      message: `${prospect.companyName} has been assigned to you.`,
+      link: '/marketing/prospects/all',
+      entityType: 'prospect',
+      entityId: prospect.id,
+    });
   }
 
   private async assertReferences(tenantId: string, dto: CreateProspectDto) {

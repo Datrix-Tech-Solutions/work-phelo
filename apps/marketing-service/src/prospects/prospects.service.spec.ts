@@ -269,6 +269,7 @@ describe('ProspectsService', () => {
       prisma as unknown as PrismaService,
       assignees as unknown as AssigneesService,
       wonNotifier as unknown as ClientWonNotifier,
+      { send: jest.fn() } as never,
     );
   });
 

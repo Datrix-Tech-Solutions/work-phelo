@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AlertsModule } from '../alerts/alerts.module';
 import { AuthModule } from '../auth/auth.module';
 import { MessagingModule } from '../messaging/messaging.module';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -15,7 +16,7 @@ import { CampaignsService } from './campaigns.service';
 import { CampaignSchedulerService } from './campaign-scheduler.service';
 
 @Module({
-  imports: [AuthModule, PrismaModule, SmsModule, MessagingModule],
+  imports: [AlertsModule, AuthModule, PrismaModule, SmsModule, MessagingModule],
   // Segments first, so `campaigns/segments` is never matched by `campaigns/:id`.
   controllers: [
     CampaignSegmentsController,

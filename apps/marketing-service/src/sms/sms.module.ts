@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AlertsModule } from '../alerts/alerts.module';
 import { AuthModule } from '../auth/auth.module';
 import { MessagingModule } from '../messaging/messaging.module';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -14,7 +15,7 @@ import { TenantDomainsService } from './tenant-domains.service';
 import { TenantModulesClient } from './tenant-modules.client';
 
 @Module({
-  imports: [AuthModule, PrismaModule, MessagingModule],
+  imports: [AlertsModule, AuthModule, PrismaModule, MessagingModule],
   controllers: [
     SmsSenderIdentitiesController,
     SmsWalletController,

@@ -165,4 +165,33 @@ describe('AppointmentNotifier', () => {
       expect(sent().map((e) => e.recipientUserId)).toEqual([AMA]);
     });
   });
+
+  describe('due', () => {
+    it('tells the marketer and the manager that it is time', async () => {
+      await expect(
+        notifier.due(appt({ managerUserId: MANAGER })),
+      ).resolves.toBe(true);
+
+      expect(sent()).toEqual([
+        expect.objectContaining({
+          recipientUserId: AMA,
+          type: 'APPOINTMENT_DUE',
+          message:
+            'It is time for your appointment with Accra Brewing Co. (09:00).',
+          eventId: `appointment:appt-1:APPOINTMENT_DUE:${AMA}:2026-10-20:09:00`,
+        }),
+        expect.objectContaining({
+          recipientUserId: MANAGER,
+          message:
+            "It is time for Ama Mensah's appointment with Accra Brewing Co. (09:00).",
+        }),
+      ]);
+    });
+
+    it('reports a failed send', async () => {
+      rabbit.inAppCreateMany.mockRejectedValue(new Error('broker down'));
+
+      await expect(notifier.due(appt())).resolves.toBe(false);
+    });
+  });
 });
