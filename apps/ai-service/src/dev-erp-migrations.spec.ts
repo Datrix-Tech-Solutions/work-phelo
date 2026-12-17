@@ -16,6 +16,16 @@ const services = 'auth hr notification subscription marketing reinsurance accoun
   .split(' ')
   .map((name) => name + '-service');
 
+it('blocks risky SQL before routine DEV auto migration deployment', () => {
+  const result = spawnSync(process.execPath, ['scripts/test-dev-erp-auto-sql-policy.cjs'], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('17 checks passed');
+});
+
 describe('ordinary DEV migration and seed controls', () => {
   function mockDeploy({
     auto = true,
