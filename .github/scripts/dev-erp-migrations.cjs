@@ -305,7 +305,7 @@ function assertAutoMigrationSql(directory, packaged, pending) {
         /^ALTER TYPE (?:(?:"[^"]+"|[A-Za-z_][A-Za-z_0-9]*)\.)?(?:"[^"]+"|[A-Za-z_][A-Za-z_0-9]*) ADD VALUE /i.test(s);
       // The deny patterns also catch destructive clauses hidden in an otherwise
       // additive-looking statement. Approval is required for all ambiguous SQL.
-      const risky = /\b(?:DROP|TRUNCATE|RENAME|ALTER\s+COLUMN|SET\s+NOT\s+NULL|DELETE\s+FROM|UPDATE\s+|INSERT\s+INTO|CREATE\s+OR\s+REPLACE|EXECUTE|CALL|DO\s+|USING\s+)\b/i.test(s);
+      const risky = /\b(?:DROP|TRUNCATE|RENAME|ALTER\s+COLUMN|SET\s+NOT\s+NULL|DELETE\s+FROM|UPDATE\s+|INSERT\s+INTO|CREATE\s+OR\s+REPLACE|EXECUTE|CALL|DO\s+|USING\s+|AS\s+(?:SELECT|WITH|TABLE|EXECUTE)\b)\b/i.test(s);
       if (!additive || risky) reject('auto-migration-requires-review');
     }
   }

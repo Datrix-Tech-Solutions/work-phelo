@@ -23,7 +23,7 @@ it('blocks risky SQL before routine DEV auto migration deployment', () => {
     timeout: 10000,
   });
   expect(result.status).toBe(0);
-  expect(result.stdout).toContain('16 checks passed');
+  expect(result.stdout).toContain('17 checks passed');
 });
 
 describe('ordinary DEV migration and seed controls', () => {

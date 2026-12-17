@@ -16,6 +16,7 @@ try {
     ['ALTER TABLE "hr"."Example" ADD COLUMN "note" TEXT;', true],
     ['ALTER TABLE "hr"."Example" ADD CONSTRAINT "fkey" FOREIGN KEY ("x") REFERENCES "hr"."Parent"("id") ON DELETE CASCADE;', true],
     [`ALTER TYPE "hr"."Status" ADD VALUE 'NEW';`, true],
+    ['CREATE TABLE "hr"."Copied" AS SELECT * FROM "hr"."Employee";', false],
     ['DROP TABLE "hr"."Employee";', false],
     ['ALTER TABLE "hr"."Employee" DROP COLUMN "email";', false],
     ['ALTER TABLE "hr"."Employee" ALTER COLUMN "age" SET NOT NULL;', false],
@@ -33,5 +34,5 @@ try {
     else assert.throws(() => assertAutoMigrationSql(root, [{name}], 1), /auto-migration-requires-review/, sql);
   }
   assert.doesNotThrow(() => assertAutoMigrationSql(root, [{name}], 0));
-  console.log('DEV auto migration SQL policy: 16 checks passed');
+  console.log('DEV auto migration SQL policy: 17 checks passed');
 } finally { rmSync(root, {recursive:true, force:true}); }
