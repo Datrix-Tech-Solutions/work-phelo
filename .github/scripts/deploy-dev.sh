@@ -682,7 +682,9 @@ log "✓ Compose rollout finished"
 section "Container Health"
 wait_for_container_health redis
 wait_for_container_health rabbitmq
-wait_for_container_health auth-service
+# Temporary DEV allowance for the blocking legacy permission backfill.
+# Keep real health verification; remove after startup is refactored.
+wait_for_container_health auth-service 900
 wait_for_container_health hr-service
 wait_for_container_health notification-service
 wait_for_container_health subscription-service
