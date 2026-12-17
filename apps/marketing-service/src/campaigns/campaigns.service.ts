@@ -1,9 +1,11 @@
 import {
   BadRequestException,
+  HttpException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { MarketingNotifier } from '../alerts/marketing-notifier.service';
 import { CampaignDeliveryResultEvent, RequestUser } from '@work-phelo/types';
 import {
   MarketingCampaign,
@@ -126,6 +128,7 @@ export class CampaignsService {
     @Inject(CAMPAIGN_DISPATCHER)
     private readonly dispatcher: CampaignDispatcher,
     private readonly segments: CampaignSegmentsService,
+    private readonly notifier: MarketingNotifier,
   ) {}
 
   async list(user: RequestUser, query: QueryCampaignsDto = {}) {
@@ -516,8 +519,9 @@ export class CampaignsService {
     for (const campaign of dueCampaigns) {
       try {
         await this.dispatchCampaign(campaign.tenantId, campaign.id);
-      } catch {
+      } catch (error) {
         // The scheduler is best-effort; explicit send can retry campaigns that remain pending.
+        await this.notifyNotSent(campaign.tenantId, campaign.id, error);
       }
     }
   }
@@ -586,6 +590,12 @@ export class CampaignsService {
   }
 
   async applyDeliveryResult(result: CampaignDeliveryResultEvent) {
+    const updated = await this.recordDeliveryResult(result);
+    this.notifyFinished(updated);
+    return updated;
+  }
+
+  private async recordDeliveryResult(result: CampaignDeliveryResultEvent) {
     return this.prisma.$transaction(async (tx) => {
       const campaign = await tx.marketingCampaign.findFirst({
         where: {
@@ -979,6 +989,53 @@ export class CampaignsService {
       byCampaign.set(group.campaignId, counts);
     }
     return byCampaign;
+  }
+
+  /** Tells the creator how a campaign ended. Repeat delivery results share one event id. */
+  private notifyFinished(campaign: MarketingCampaign) {
+    const outcome: Partial<Record<MarketingCampaignStatus, string>> = {
+      COMPLETED: 'was sent.',
+      PARTIALLY_COMPLETED: 'was sent, but some messages failed.',
+      FAILED: 'failed: no messages were sent.',
+    };
+    const text = outcome[campaign.status];
+    if (!text || !campaign.createdByUserId) return;
+    void this.notifier.send([campaign.createdByUserId], {
+      tenantId: campaign.tenantId,
+      key: `campaign-finished:${campaign.id}:${campaign.status}`,
+      type: 'CAMPAIGN_FINISHED',
+      title:
+        campaign.status === 'COMPLETED'
+          ? 'Campaign Sent'
+          : 'Campaign Had Failures',
+      message: `"${campaign.name}" ${text}`,
+      link: '/marketing/campaigns',
+      entityType: 'campaign',
+      entityId: campaign.id,
+      priority: campaign.status === 'COMPLETED' ? 'NORMAL' : 'HIGH',
+    });
+  }
+
+  /** A scheduled send that could not start is retried silently, so say so once a day. */
+  private async notifyNotSent(tenantId: string, id: string, error: unknown) {
+    try {
+      const campaign = await this.findOwned(tenantId, id);
+      if (!campaign.createdByUserId) return;
+      const reason = error instanceof HttpException ? ` ${error.message}` : '';
+      await this.notifier.send([campaign.createdByUserId], {
+        tenantId,
+        key: `campaign-not-sent:${id}:${new Date().toISOString().slice(0, 10)}`,
+        type: 'CAMPAIGN_NOT_SENT',
+        title: 'Scheduled Campaign Not Sent',
+        message: `"${campaign.name}" could not be sent.${reason}`,
+        link: '/marketing/campaigns',
+        entityType: 'campaign',
+        entityId: id,
+        priority: 'HIGH',
+      });
+    } catch {
+      // Never let a notification stop the remaining scheduled campaigns.
+    }
   }
 
   private async recalculateCampaignStatus(

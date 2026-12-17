@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
+import { AlertChecksModule } from './alerts/alert-checks.module';
 import { AssigneesModule } from './assignees/assignees.module';
 import { CalendarModule } from './calendar/calendar.module';
 import { CampaignsModule } from './campaigns/campaigns.module';
@@ -20,6 +22,7 @@ import { TransportOfficersModule } from './transport-officers/transport-officers
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ScheduleModule.forRoot(),
     HealthModule,
     PrismaModule,
     CrmSettingsModule,
@@ -36,6 +39,7 @@ import { TransportOfficersModule } from './transport-officers/transport-officers
     ReportsModule,
     SmsModule,
     TransportOfficersModule,
+    AlertChecksModule,
   ],
 })
 export class AppModule {}

@@ -60,7 +60,12 @@ describe('SmsWalletService', () => {
     },
     $transaction: jest.fn(),
   };
-  const service = new SmsWalletService(prisma as never);
+  const service = new SmsWalletService(
+    prisma as never,
+    {
+      send: jest.fn(),
+    } as never,
+  );
 
   beforeEach(() => {
     jest.resetAllMocks();

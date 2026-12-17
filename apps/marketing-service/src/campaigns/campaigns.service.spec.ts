@@ -159,6 +159,7 @@ describe('CampaignsService', () => {
     wallet as never,
     dispatcher as never,
     new CampaignSegmentsService(prisma as never),
+    { send: jest.fn() } as never,
   );
 
   const createdRows = () =>
