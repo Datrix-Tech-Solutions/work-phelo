@@ -12,6 +12,14 @@ export class CalendarTokenCipher {
     return this.key() !== null;
   }
 
+  /** What is wrong with the key, in words that carry no part of it. Null when it is usable. */
+  problem(): string | null {
+    const value = (process.env[CALENDAR_KEY_ENV] ?? '').trim();
+    if (!value) return `${CALENDAR_KEY_ENV} is not set`;
+    if (this.key()) return null;
+    return `${CALENDAR_KEY_ENV} is set but is not a 32-byte key (use 64 hex characters, with no quotes)`;
+  }
+
   encrypt(value: string): string {
     const iv = randomBytes(12);
     const cipher = createCipheriv(ALGORITHM, this.requireKey(), iv);

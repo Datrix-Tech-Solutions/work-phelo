@@ -97,41 +97,27 @@ export function CalendarSyncModal({ isOpen, onClose }: Props) {
           </div>
         </div>
       ) : (
-        <div>
-          <div className="flex justify-center gap-2">
-            {PROVIDER_TILES.map(({ provider, label, Logo }) => {
-              const available = data.providers[provider];
-              return (
-                <button
-                  key={provider}
-                  type="button"
-                  onClick={() => connect(provider)}
-                  disabled={!available || start.isPending}
-                  className="size-24 flex flex-col items-center justify-center gap-1.5 rounded-input border border-gray-200 bg-gray-50 p-2 text-xs font-medium text-gray-800 shadow-sm transition hover:border-(--module-btn-bg,var(--color-brand)) hover:bg-white hover:shadow-md active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-gray-200 disabled:hover:bg-gray-50 disabled:hover:shadow-sm"
-                >
-                  <Logo size={24} />
-                  <span>{label}</span>
-                  {!available && (
-                    <span className="text-[10px] font-normal leading-none text-gray-500">
-                      Not set up
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          {data.setupIssues && (
-            <ul className="mt-3 flex flex-col gap-1 text-xs text-gray-500">
-              {PROVIDER_TILES.filter(({ provider }) => data.setupIssues?.[provider].length).map(
-                ({ provider, label }) => (
-                  <li key={provider}>
-                    <span className="font-medium text-gray-700">{label}</span> is missing:{' '}
-                    {data.setupIssues?.[provider].join(', ')}
-                  </li>
-                ),
-              )}
-            </ul>
-          )}
+        <div className="flex justify-center gap-2">
+          {PROVIDER_TILES.map(({ provider, label, Logo }) => {
+            const available = data.providers[provider];
+            return (
+              <button
+                key={provider}
+                type="button"
+                onClick={() => connect(provider)}
+                disabled={!available || start.isPending}
+                className="size-24 flex flex-col items-center justify-center gap-1.5 rounded-input border border-gray-200 bg-gray-50 p-2 text-xs font-medium text-gray-800 shadow-sm transition hover:border-(--module-btn-bg,var(--color-brand)) hover:bg-white hover:shadow-md active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-gray-200 disabled:hover:bg-gray-50 disabled:hover:shadow-sm"
+              >
+                <Logo size={24} />
+                <span>{label}</span>
+                {!available && (
+                  <span className="text-[10px] font-normal leading-none text-gray-500">
+                    Not set up
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
     </Modal>
