@@ -36,17 +36,26 @@ export class CalendarService implements OnModuleInit {
 
   /** Says at startup why a provider will show as "not set up". Names only, never values. */
   onModuleInit() {
-    const missing = this.cipher.isConfigured()
-      ? []
-      : ['CALENDAR_TOKEN_ENCRYPTION_KEY (must be 32 bytes as hex or base64)'];
     for (const provider of Object.values(Provider)) {
-      const names = [...missing, ...this.oauth.missingSettings(provider)];
+      const names = this.setupIssues(provider);
       if (names.length) {
         this.logger.warn(
           `Calendar sync for ${provider} is off. Missing or invalid: ${names.join(', ')}`,
         );
       }
     }
+  }
+
+  /** What a provider still needs before it can be offered. Names only, never values. */
+  private setupIssues(provider: Provider): string[] {
+    return [
+      ...(this.cipher.isConfigured()
+        ? []
+        : [
+            'CALENDAR_TOKEN_ENCRYPTION_KEY (must be 32 bytes as hex or base64)',
+          ]),
+      ...this.oauth.missingSettings(provider),
+    ];
   }
 
   async status(user: RequestUser) {
@@ -59,6 +68,13 @@ export class CalendarService implements OnModuleInit {
         GOOGLE: this.isAvailable(Provider.GOOGLE),
         MICROSOFT: this.isAvailable(Provider.MICROSOFT),
       },
+      // Only administrators can fix these, so only they are told what is missing.
+      setupIssues: ['SUPER_ADMIN', 'TENANT_ADMIN'].includes(user.role)
+        ? {
+            GOOGLE: this.setupIssues(Provider.GOOGLE),
+            MICROSOFT: this.setupIssues(Provider.MICROSOFT),
+          }
+        : null,
     };
   }
 

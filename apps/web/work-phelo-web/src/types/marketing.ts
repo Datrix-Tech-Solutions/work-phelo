@@ -1931,4 +1931,6 @@ export interface CalendarStatus {
   connection: CalendarConnection | null;
   /** Which providers the server has been set up for. */
   providers: Record<CalendarProvider, boolean>;
+  /** What each provider is missing; only sent to administrators. */
+  setupIssues: Record<CalendarProvider, string[]> | null;
 }
