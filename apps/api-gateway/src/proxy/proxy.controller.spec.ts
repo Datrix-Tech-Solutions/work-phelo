@@ -299,6 +299,41 @@ describe('ProxyController Reinsurance foundation', () => {
     expect(controller.proxyTimeoutMs()).toBe(30_000);
   });
 
+  it.each(['verify-otp', 'resend-otp'])(
+    'forwards login/%s before there is a session',
+    async (step) => {
+      const controller = new ProxyController();
+      const fakeProxyRequest = {
+        setTimeout: jest.fn(),
+        on: jest.fn(),
+        setHeader: jest.fn(),
+        write: jest.fn(),
+        end: jest.fn(),
+        destroy: jest.fn(),
+      };
+      mockCreateProxyRequest(controller, fakeProxyRequest);
+      const path = `/api/v1/auth/login/${step}`;
+      const status = jest.fn().mockReturnValue({ json: jest.fn() });
+
+      await controller.proxy(
+        {
+          path,
+          url: path,
+          headers: {},
+          cookies: {},
+          method: 'POST',
+          body: {},
+          on: jest.fn(),
+          off: jest.fn(),
+        } as never,
+        { status, on: jest.fn(), off: jest.fn() } as never,
+      );
+
+      expect(status).not.toHaveBeenCalled();
+      expect(fakeProxyRequest.end).toHaveBeenCalled();
+    },
+  );
+
   it('returns 504 when the downstream request times out', async () => {
     const controller = new ProxyController();
     let timeoutHandler: (() => void) | undefined;

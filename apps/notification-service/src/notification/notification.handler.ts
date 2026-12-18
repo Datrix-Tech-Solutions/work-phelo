@@ -11,6 +11,7 @@ import { NotificationService } from './notification.service';
 import {
   WithMeta,
   EmailVerificationEvent,
+  LoginOtpEvent,
   InviteUserEvent,
   PasswordResetLinkEvent,
   PasswordResetOtpEvent,
@@ -226,6 +227,27 @@ export class NotificationHandler {
         EventPatterns.NOTIFY_CAMPAIGN_DISPATCH,
         err,
         `tenant=${data.tenantId} | campaign=${data.campaignId} | batch=${data.batchId} | corrId=${data._meta?.correlationId}`,
+      );
+    }
+  }
+
+  @EventPattern('notification.login_otp')
+  async handleLoginOtp(
+    @Payload() data: WithMeta<LoginOtpEvent>,
+    @Ctx() context: RmqContext,
+  ) {
+    this.logger.log(
+      `[notification.login_otp] Received | userId=${data.userId} | corrId=${data._meta?.correlationId}`,
+    );
+    try {
+      await this.notificationService.sendLoginOtp(data);
+      this.ack(context);
+    } catch (err) {
+      this.settleFailure(
+        context,
+        'notification.login_otp',
+        err,
+        `userId=${data.userId} | corrId=${data._meta?.correlationId}`,
       );
     }
   }

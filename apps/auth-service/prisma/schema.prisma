@@ -489,6 +489,7 @@ model User {
   tenantBankAccountsCreated TenantBankAccount[]      @relation("TenantBankAccountCreatedBy")
   tenantBankAccountsUpdated TenantBankAccount[]      @relation("TenantBankAccountUpdatedBy")
   documents                 UserDocument[]
+  loginChallenges           LoginChallenge[]
 
   @@unique([tenantId, email])
   @@schema("w_auth")
@@ -553,6 +554,25 @@ model OtpCode {
 }
 
 // ── SocialAccount ──────────────────────────────────────────────────────────
+
+model LoginChallenge {
+  id             String    @id @default(uuid())
+  userId         String
+  tokenHash      String    @unique
+  codeHash       String
+  sessionVersion Int       @default(0)
+  attempts       Int       @default(0)
+  resendCount    Int       @default(0)
+  expiresAt      DateTime
+  lastSentAt     DateTime
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@schema("w_auth")
+}
 
 model SocialAccount {
   id         String         @id @default(uuid())

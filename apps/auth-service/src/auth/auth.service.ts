@@ -13,6 +13,7 @@ import * as qrcode from 'qrcode';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { LoginCodeService } from './login-code.service';
 import { RabbitMQPublisher } from '../messaging/rabbitmq.publisher';
 import { LoginDto } from './dto/login.dto';
 import { VerifyEmailDto } from './dto/verify-email.dto';
@@ -41,6 +42,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly rabbitmq: RabbitMQPublisher,
     private readonly audit: AuditService,
+    private readonly loginCodes: LoginCodeService,
   ) {}
 
   private async assertManagedEmployeeInviteAccepted(user: {
@@ -294,15 +296,49 @@ export class AuthService {
       return { requiresPasswordReset: true, userId: user.id };
     }
 
-    // MFA check
-    if (user.isMfaEnabled) {
-      return {
-        requiresMfa: true,
-        mfaMethod: user.mfaMethod,
-        userId: user.id,
-      };
+    // Company-wide second step. The careers site is deliberately left out.
+    if (scope !== 'careers' && this.loginCodes.isRequired(tenant)) {
+      return this.loginCodes.start(user, tenant.name);
     }
 
+    return this.issueSession(user, tenant, ipAddress, userAgent, scope);
+  }
+
+  async completeLogin(
+    challengeToken: string,
+    code: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const challenge = await this.loginCodes.verify(challengeToken, code);
+    const user = await this.prisma.user.findUnique({
+      where: { id: challenge.userId },
+      include: { tenant: true },
+    });
+    // The account may have changed since the password was checked.
+    if (
+      !user ||
+      user.status === 'SUSPENDED' ||
+      user.status === 'INACTIVE' ||
+      user.tenant.status !== 'ACTIVE' ||
+      (user.sessionVersion ?? 0) !== challenge.sessionVersion
+    ) {
+      throw new UnauthorizedException('Please sign in again.');
+    }
+    this.checkLockout(user);
+
+    return this.issueSession(user, user.tenant, ipAddress, userAgent);
+  }
+
+  private async issueSession(
+    user: Parameters<AuthService['generateTokens']>[0] & {
+      lastName: string;
+    },
+    tenant: Parameters<AuthService['generateTokens']>[1],
+    ipAddress?: string,
+    userAgent?: string,
+    scope?: TokenScope,
+  ) {
     const { accessToken, refreshToken } = await this.generateTokens(
       user,
       tenant,
@@ -1000,6 +1036,18 @@ export class AuthService {
   }
 
   // ── Social Login ────────────────────────────────────────────────────────
+  private refuseSocialLogin(tenant: {
+    moduleConfig?: unknown;
+    featureConfig?: unknown;
+  }) {
+    // A social sign-in would skip the code.
+    if (this.loginCodes.isRequired(tenant)) {
+      throw new ForbiddenException(
+        'Your company requires you to sign in with your email and password.',
+      );
+    }
+  }
+
   async handleSocialLogin(
     profile: Record<string, unknown>,
     provider: 'GOOGLE' | 'MICROSOFT',
@@ -1020,6 +1068,7 @@ export class AuthService {
 
     if (existing) {
       await this.assertManagedEmployeeInviteAccepted(existing.user);
+      this.refuseSocialLogin(existing.user.tenant);
       const { accessToken, refreshToken } = await this.generateTokens(
         existing.user,
         existing.user.tenant,
@@ -1041,6 +1090,7 @@ export class AuthService {
       );
 
     await this.assertManagedEmployeeInviteAccepted(user);
+    this.refuseSocialLogin(tenant);
 
     await this.prisma.socialAccount.create({
       data: {

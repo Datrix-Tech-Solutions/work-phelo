@@ -19,6 +19,7 @@ import {
   LinkEmployeeIdentityCommand,
   LinkEmployeeIdentityResult,
   EmailVerificationEvent,
+  LoginOtpEvent,
   InviteUserEvent,
   PasswordResetLinkEvent,
   RecruitmentEmployerUpdatedEvent,
@@ -333,6 +334,18 @@ export class RabbitMQPublisher {
     return this.publish(
       this.notificationClient,
       EventPatterns.NOTIFICATION_EMAIL_VERIFICATION,
+      data,
+      correlationId,
+    );
+  }
+
+  notificationLoginOtp(
+    data: LoginOtpEvent,
+    correlationId?: string,
+  ): Promise<void> {
+    return this.publish(
+      this.notificationClient,
+      EventPatterns.NOTIFICATION_LOGIN_OTP,
       data,
       correlationId,
     );

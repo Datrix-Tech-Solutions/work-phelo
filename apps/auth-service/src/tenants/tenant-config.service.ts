@@ -26,7 +26,15 @@ export const LABELLED_FEATURES: Record<
 /**
  * Modules where only one feature can be active at a time. Enabling one switches the others off.
  */
-export const EXCLUSIVE_FEATURE_MODULES = new Set(['operations']);
+export const EXCLUSIVE_FEATURE_MODULES = new Set(['operations', 'security']);
+
+/** Listed in the web app as coming soon, so they cannot be switched on. */
+const UNAVAILABLE_SECURITY_FEATURES = [
+  'authenticatorApp',
+  'smsOtp',
+  'google',
+  'microsoft',
+];
 
 const LABEL_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} &'-]*$/u;
 export const LABEL_MAX_LENGTH = 30;
@@ -303,6 +311,13 @@ export class TenantConfigService {
       throw new BadRequestException(
         `The ${module} module is not enabled for this company.`,
       );
+    }
+
+    if (
+      module === 'security' &&
+      UNAVAILABLE_SECURITY_FEATURES.some((feature) => features[feature])
+    ) {
+      throw new BadRequestException('Only Email OTP is available for now.');
     }
 
     const currentFeatures =

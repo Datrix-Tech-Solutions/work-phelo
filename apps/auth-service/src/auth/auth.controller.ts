@@ -23,6 +23,8 @@ import { RequestUser } from '@work-phelo/types';
 import { AuthService } from './auth.service';
 import { TenantAssetStorageService } from '../tenants/tenant-asset-storage.service';
 import { LoginDto } from './dto/login.dto';
+import { ResendLoginCodeDto, VerifyLoginCodeDto } from './dto/login-code.dto';
+import { LoginCodeService } from './login-code.service';
 import { VerifyMfaDto } from './dto/verify-mfa.dto';
 import { VerifyEmailDto } from './dto/verify-email.dto';
 import { ResendVerificationDto } from './dto/resend-verification.dto';
@@ -61,6 +63,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly assetStorage: TenantAssetStorageService,
+    private readonly loginCodes: LoginCodeService,
   ) {}
 
   @Post('login')
@@ -105,6 +108,47 @@ export class AuthController {
       ...safeResult
     } = result;
     return safeResult;
+  }
+
+  @Post('login/verify-otp')
+  @Throttle(SENSITIVE_AUTH_THROTTLE)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Finish a login with the emailed code' })
+  @ApiResponse({
+    status: 200,
+    description: 'Login successful — tokens set as HTTP-only cookies',
+  })
+  @ApiResponse({ status: 401, description: 'Incorrect code' })
+  @ApiResponse({ status: 410, description: 'Sign-in expired, start again' })
+  async verifyLoginCode(
+    @Body() dto: VerifyLoginCodeDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.authService.completeLogin(
+      dto.challengeToken,
+      dto.code,
+      req.ip,
+      req.headers['user-agent'],
+    );
+    setAuthCookies(res, result.accessToken, result.refreshToken);
+    const {
+      accessToken: _accessToken,
+      refreshToken: _refreshToken,
+      ...safeResult
+    } = result;
+    return safeResult;
+  }
+
+  @Post('login/resend-otp')
+  @Throttle(OTP_SEND_THROTTLE)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Email a fresh sign-in code' })
+  @ApiResponse({ status: 200, description: 'Code sent' })
+  @ApiResponse({ status: 410, description: 'Sign-in expired, start again' })
+  @ApiResponse({ status: 429, description: 'Asked again too soon' })
+  resendLoginCode(@Body() dto: ResendLoginCodeDto) {
+    return this.loginCodes.resend(dto.challengeToken);
   }
 
   @Post('admin/login')

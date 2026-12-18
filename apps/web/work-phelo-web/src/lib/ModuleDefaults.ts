@@ -3,6 +3,8 @@ export interface ModuleOption {
   label: string;
   description: string;
   enabled?: boolean;
+  /** Listed ahead of its release: it cannot be picked. */
+  comingSoon?: boolean;
 }
 
 export interface Module {
@@ -142,6 +144,45 @@ export const DEFAULT_MODULES: Module[] = [
         key: 'inventory',
         label: 'Inventory Management',
         description: 'Track items, stock levels and movements',
+      },
+    ],
+  },
+  {
+    id: 'security',
+    key: 'security',
+    name: 'Security',
+    description: 'Two-factor authentication at sign in',
+    enabled: false,
+    exclusive: true,
+    options: [
+      {
+        key: 'emailOtp',
+        label: 'Email OTP',
+        description: 'A six-digit code sent to the user’s email address',
+      },
+      {
+        key: 'authenticatorApp',
+        label: 'Authenticator App',
+        description: 'A six-digit code from an authenticator app',
+        comingSoon: true,
+      },
+      {
+        key: 'smsOtp',
+        label: 'SMS OTP',
+        description: 'A six-digit code sent to the user’s phone',
+        comingSoon: true,
+      },
+      {
+        key: 'google',
+        label: 'Google',
+        description: 'Confirm it is you with a Google account',
+        comingSoon: true,
+      },
+      {
+        key: 'microsoft',
+        label: 'Microsoft',
+        description: 'Confirm it is you with a Microsoft account',
+        comingSoon: true,
       },
     ],
   },

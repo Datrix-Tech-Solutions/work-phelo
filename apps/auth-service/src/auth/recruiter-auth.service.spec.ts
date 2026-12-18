@@ -293,6 +293,7 @@ describe('RecruiterAuthService', () => {
       jwt,
       rabbitmq as never,
       audit as never,
+      { isRequired: () => false } as never,
     );
     const recruiter = new RecruiterAuthService(
       database as never,
@@ -324,7 +325,9 @@ describe('RecruiterAuthService', () => {
       email: dto.email,
       password: dto.password,
     });
-    const payload = jwt.verify<JwtPayload>(session.accessToken!);
+    const payload = jwt.verify<JwtPayload>(
+      (session as { accessToken: string }).accessToken,
+    );
     expect(payload).toMatchObject({ scope: 'careers' });
     const current = await strategy.validate(payload);
     expect(current.moduleConfig).toEqual({

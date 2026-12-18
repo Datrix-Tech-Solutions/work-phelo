@@ -367,13 +367,15 @@ function ModulePanel({
                 <span
                   className={cn('text-xs font-medium', on ? 'text-green-600' : 'text-gray-400')}
                 >
-                  {module.exclusive
-                    ? on
-                      ? 'Selected'
-                      : 'Not selected'
-                    : on
-                      ? 'Enabled'
-                      : 'Disabled'}
+                  {option.comingSoon
+                    ? 'Coming soon'
+                    : module.exclusive
+                      ? on
+                        ? 'Selected'
+                        : 'Not selected'
+                      : on
+                        ? 'Enabled'
+                        : 'Disabled'}
                 </span>
               );
 
@@ -384,7 +386,7 @@ function ModulePanel({
                   type="button"
                   role="radio"
                   aria-checked={on}
-                  disabled={locked}
+                  disabled={locked || option.comingSoon}
                   onClick={() =>
                     onFeatures(
                       Object.fromEntries(options.map((o) => [o.key, o.key === option.key])),
@@ -396,6 +398,7 @@ function ModulePanel({
                       cardLayout,
                       'enabled:cursor-pointer enabled:hover:border-(--tile-color) disabled:cursor-not-allowed',
                       on && 'border-(--tile-color) ring-1 ring-(--tile-color)',
+                      option.comingSoon && 'opacity-60',
                     ),
                   )}
                 >

@@ -24,3 +24,10 @@ export interface LoginPayload {
   password: string;
   tenantSlug?: string;
 }
+
+/** Returned by login when a code has been emailed and must be entered first. */
+export interface LoginChallenge {
+  requiresMfa: true;
+  challengeToken: string;
+  maskedEmail: string;
+}
