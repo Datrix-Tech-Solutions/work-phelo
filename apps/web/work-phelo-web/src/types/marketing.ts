@@ -784,7 +784,7 @@ export interface TransportRequest {
   /** The places chosen, joined into one line (or the old typed destination). */
   destination: string;
   stops: TransportStop[];
-  /** The trip has been started and its return time has passed (or it had none). */
+  /** The trip has been started and not yet completed. */
   completable: boolean;
   /** Approved, not started, and its travel day has come. */
   startable: boolean;

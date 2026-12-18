@@ -68,12 +68,9 @@ export function isOverdue(now: WallClock, trip: TripWindow): boolean {
   return now.time >= trip.returnTime;
 }
 
-/**
- * A trip can be completed once it has been started and either its return time has passed, or it
- * never had one.
- */
-export function canComplete(now: WallClock, trip: TripWindow): boolean {
-  return trip.started && (!trip.returnTime || isOverdue(now, trip));
+/** A trip can be completed any time after it is started: a vehicle may get back early. */
+export function canComplete(trip: Pick<TripWindow, 'started'>): boolean {
+  return trip.started;
 }
 
 /** Whole minutes from one HH:mm to another on the same day (negative if `to` is earlier). */

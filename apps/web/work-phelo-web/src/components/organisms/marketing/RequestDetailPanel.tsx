@@ -136,7 +136,7 @@ export function RequestDetailPanel({
     >
       {request && (
         <div className="flex flex-col gap-3">
-          {request.status === 'ON_ROUTE' && request.completable && (
+          {request.status === 'ON_ROUTE' && (request.overdue || !request.returnTime) && (
             <p className="text-xs text-amber-700 bg-amber-50 rounded-input px-3 py-2">
               {request.returnTime
                 ? 'This trip is past its planned return time. Complete it once the vehicle is back, cancel it if nobody went, or reschedule it.'
