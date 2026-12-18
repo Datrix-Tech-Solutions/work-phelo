@@ -244,7 +244,11 @@ it('rechecks the exact first Auth migration and catalog and rejects pending migr
       `
     const assert = require('node:assert/strict');
     const { inspectDatabase, readPackage } = require(${JSON.stringify(runner)});
-    const packaged = readPackage('apps/auth-service');
+    const currentAuth = readPackage('apps/auth-service');
+    assert.equal(currentAuth.length, 37);
+    assert.equal(currentAuth[36].name, '20261218100000_add_login_challenge');
+    // Exercise the historical 36-migration first-rollout contract.
+    const packaged = currentAuth.slice(0, 36);
     assert.equal(packaged.length, 36);
     const ledger = packaged.map(({ name, checksum }) => ({
       migration_name: name, checksum, finished: true, rolled_back: false,
@@ -267,6 +271,7 @@ it('rechecks the exact first Auth migration and catalog and rejects pending migr
       await assert.rejects(check('apply', { entries: ledger }), /unexpected-first-rollout-auth-history/);
       await assert.rejects(check('preflight', { entries: ledger.slice(0, 34) }), /unexpected-first-rollout-auth-history/);
       await assert.rejects(check('preflight', { migrations: [...packaged, packaged[35]] }), /unexpected-first-rollout-auth-history/);
+       await assert.rejects(check('preflight', { migrations: currentAuth }), /unexpected-first-rollout-auth-history/);
       await assert.rejects(check('apply', { migrations: [...packaged.slice(0, 35), { ...packaged[35], checksum: 'wrong' }] }), /first-rollout-auth-checksum-mismatch/);
       await assert.rejects(check('preflight', { service: 'hr-service' }), /unexpected-first-rollout-pending-migrations/);
       await assert.rejects(check('verify', { entries: ledger }), /analytics-objects/);
@@ -378,7 +383,11 @@ it('pins the coordinated release to exact migrations and validates safe resume s
     const assert = require('node:assert/strict');
     const { readPackage, assertCoordinatedHistory, inspectDatabase } =
       require('./.github/scripts/dev-erp-migrations.cjs');
-    const auth = readPackage('apps/auth-service');
+    const currentAuth = readPackage('apps/auth-service');
+    assert.equal(currentAuth.length, 37);
+    assert.equal(currentAuth[36].name, '20261218100000_add_login_challenge');
+    // Historical coordinated mode must not admit new Auth migrations.
+    const auth = currentAuth.slice(0, 36);
     const marketing = readPackage('apps/marketing-service');
     const ledger = (pkg, n) => pkg.slice(0,n).map(({name,checksum}) => ({
       migration_name:name, checksum, finished:true, rolled_back:false,
@@ -399,6 +408,7 @@ it('pins the coordinated release to exact migrations and validates safe resume s
     const final = { ...first, event_installed:true };
     (async () => {
       assert.equal(auth.length,36); assert.equal(marketing.length,45);
+       await assert.rejects(check('auth-service','preflight',currentAuth,ledger(auth,36),{installed:true}), /unexpected-coordinated-auth-history/);
       assert.equal(await check('auth-service','preflight',auth,ledger(auth,35),{absent:true}),1);
       assert.equal(await check('auth-service','preflight',auth,ledger(auth,36),{installed:true}),0);
       assert.equal(await check('marketing-service','preflight',marketing,ledger(marketing,43),absent),2);
