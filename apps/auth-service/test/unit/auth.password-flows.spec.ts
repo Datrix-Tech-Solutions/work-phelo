@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import * as bcrypt from 'bcrypt';
 import { AuditService } from '../../src/audit/audit.service';
 import { AuthService } from '../../src/auth/auth.service';
+import { LoginCodeService } from '../../src/auth/login-code.service';
 import { RabbitMQPublisher } from '../../src/messaging/rabbitmq.publisher';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
@@ -68,6 +69,7 @@ describe('AuthService password flows', () => {
         },
         { provide: RabbitMQPublisher, useValue: rabbitmq },
         { provide: AuditService, useValue: { log: jest.fn() } },
+        { provide: LoginCodeService, useValue: {} },
       ],
     }).compile();
 
