@@ -840,7 +840,7 @@ export class RequestsService {
   }
 
   /**
-   * Closes a trip once it can be closed (its return time has passed, or it never had one),
+   * Closes a started trip, including one that got back before its return time,
    * recording when it really got back so on-time returns can be seen, and any further places
    * that were visited. Final: a completed trip can't be changed.
    */
@@ -858,27 +858,20 @@ export class RequestsService {
     }
 
     const now = this.trips.now();
-    const window = {
-      travelDate: this.fromDate(existing.travelDate),
-      departureTime: existing.departureTime,
-      returnTime: existing.returnTime,
-      started: existing.startedAt !== null,
-    };
-    if (!window.started) {
+    if (!canComplete({ started: existing.startedAt !== null })) {
       throw new ConflictException('Start the trip before completing it');
     }
-    if (!canComplete(now, window)) {
-      throw new ConflictException(
-        'A trip can only be completed after its return time',
-      );
-    }
-    const departed = existing.departureTime ?? existing.actualDepartureTime;
+    // A trip can start ahead of plan, so the time it really left comes first.
+    const departed = existing.actualDepartureTime ?? existing.departureTime;
     if (departed && dto.actualReturnTime <= departed) {
       throw new BadRequestException(
         'The actual return time must be after the departure time',
       );
     }
-    if (window.travelDate === now.date && dto.actualReturnTime > now.time) {
+    if (
+      this.fromDate(existing.travelDate) === now.date &&
+      dto.actualReturnTime > now.time
+    ) {
       throw new BadRequestException(
         'The actual return time cannot be in the future',
       );
@@ -1856,15 +1849,10 @@ export class RequestsService {
             note: row.reviewNote,
           }
         : null,
-      // The trip can be completed now: it has been started and its return time passed (or it had none).
+      // The trip can be completed now: it has been started.
       completable:
         row.status === Status.APPROVED &&
-        canComplete(now, {
-          travelDate: this.fromDate(row.travelDate),
-          departureTime: row.departureTime,
-          returnTime: row.returnTime,
-          started: row.startedAt !== null,
-        }),
+        canComplete({ started: row.startedAt !== null }),
       // Return time has passed on a trip nobody has completed yet.
       overdue:
         row.status === Status.APPROVED &&

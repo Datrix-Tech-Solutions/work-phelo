@@ -88,6 +88,8 @@ import {
   Lock,
   LockOpen,
   Target,
+  ShieldCheck,
+  MessageSquare,
 } from 'lucide-react';
 
 /** General-purpose icon map used throughout the app */
@@ -189,6 +191,12 @@ export const ModuleIcons = {
   operations: Handshake,
   ai: Sparkles,
   recruitment: UserPlus,
+  security: ShieldCheck,
+  emailOtp: Mail,
+  authenticatorApp: Smartphone,
+  smsOtp: MessageSquare,
+  google: KeyRound,
+  microsoft: KeyRound,
 
   // ── HR features (mirror hr-nav.tsx exactly) ───────────────────────────
   dashboard: LayoutDashboard,
@@ -220,6 +228,7 @@ export const MODULE_COLORS: Record<string, string> = {
   accounting: 'var(--module-accounting)',
   operations: 'var(--module-operations)',
   ai: 'var(--module-ai, #7c3aed)',
+  security: 'var(--module-security, #475569)',
 };
 
 /** Which module each HR feature belongs to — for inheriting the right color */

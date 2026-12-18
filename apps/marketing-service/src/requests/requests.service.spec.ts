@@ -920,17 +920,15 @@ describe('RequestsService', () => {
       ).not.toHaveBeenCalled();
     });
 
-    it('cannot complete a trip before its return time', async () => {
-      prisma.marketingTransportRequest.findFirst.mockResolvedValue(
-        overdueTrip({ returnTime: '12:01' }),
-      );
+    it('can complete a trip that got back before its return time', async () => {
+      arrange(overdueTrip({ returnTime: '12:01' }));
 
       await expect(
         service.complete(user(), 'req-1', {
           ...returnDetails,
           actualReturnTime: '11:00',
         }),
-      ).rejects.toThrow(/after its return time/);
+      ).resolves.toBeDefined();
     });
 
     it('can complete a trip on the minute it is due back', async () => {
@@ -2954,9 +2952,8 @@ describe('RequestsService', () => {
       expect((await viewOne({ startedAt: null })).completable).toBe(false);
     });
 
-    it('only becomes completable after the return time when it has one', async () => {
-      expect((await viewOne({ returnTime: '12:01' })).completable).toBe(false);
-      expect((await viewOne({ returnTime: '12:00' })).completable).toBe(true);
+    it('can be completed before its return time when it has one', async () => {
+      expect((await viewOne({ returnTime: '12:01' })).completable).toBe(true);
     });
 
     it('is completed without a planned return to compare against', async () => {

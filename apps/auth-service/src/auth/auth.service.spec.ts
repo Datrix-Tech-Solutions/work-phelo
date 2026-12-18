@@ -17,6 +17,7 @@ import { AuthService } from './auth.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RabbitMQPublisher } from '../messaging/rabbitmq.publisher';
 import { AuditService } from '../audit/audit.service';
+import { LoginCodeService } from './login-code.service';
 
 // ─── Shared test fixtures ──────────────────────────────────────────────────
 
@@ -125,8 +126,18 @@ describe('AuthService', () => {
   let jwt: ReturnType<typeof makeJwtMock>;
   let rabbitmq: ReturnType<typeof makeRabbitMock>;
   let audit: ReturnType<typeof makeAuditMock>;
+  let loginCodes: {
+    isRequired: jest.Mock;
+    start: jest.Mock;
+    verify: jest.Mock;
+  };
 
   beforeEach(async () => {
+    loginCodes = {
+      isRequired: jest.fn().mockReturnValue(false),
+      start: jest.fn().mockResolvedValue({ requiresMfa: true }),
+      verify: jest.fn(),
+    };
     prisma = makePrismaMock();
     jwt = makeJwtMock();
     rabbitmq = makeRabbitMock();
@@ -139,6 +150,7 @@ describe('AuthService', () => {
         { provide: JwtService, useValue: jwt },
         { provide: RabbitMQPublisher, useValue: rabbitmq },
         { provide: AuditService, useValue: audit },
+        { provide: LoginCodeService, useValue: loginCodes },
       ],
     }).compile();
 
@@ -208,6 +220,40 @@ describe('AuthService', () => {
   // ════════════════════════════════════════════════════════════════════════
   // LOGIN
   // ════════════════════════════════════════════════════════════════════════
+
+  describe('completeLogin()', () => {
+    beforeEach(() => {
+      loginCodes.verify.mockResolvedValue({
+        userId: USER_BASE.id,
+        sessionVersion: 0,
+      });
+      prisma.refreshToken.upsert.mockResolvedValue({});
+      prisma.user.update.mockResolvedValue({});
+    });
+
+    it('creates the session once the code is accepted', async () => {
+      prisma.user.findUnique.mockResolvedValue(USER_BASE);
+
+      const result = await service.completeLogin('ticket', '123456');
+
+      expect(loginCodes.verify).toHaveBeenCalledWith('ticket', '123456');
+      expect(result).toHaveProperty('accessToken');
+      expect(prisma.refreshToken.upsert).toHaveBeenCalled();
+    });
+
+    it.each([
+      ['was suspended', { status: 'SUSPENDED' }],
+      ['had its sessions revoked', { sessionVersion: 1 }],
+      ['belongs to a suspended company', { tenant: { status: 'SUSPENDED' } }],
+    ])('refuses an account that %s', async (_case, change) => {
+      prisma.user.findUnique.mockResolvedValue({ ...USER_BASE, ...change });
+
+      await expect(
+        service.completeLogin('ticket', '123456'),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(prisma.refreshToken.upsert).not.toHaveBeenCalled();
+    });
+  });
 
   describe('login()', () => {
     const loginDto = {
@@ -501,17 +547,45 @@ describe('AuthService', () => {
       expect(prisma.refreshToken.create).not.toHaveBeenCalled();
     });
 
-    it('returns requiresMfa flag when MFA is enabled', async () => {
-      setupHappyPath({ isMfaEnabled: true, mfaMethod: 'TOTP' as any });
+    it('asks for the emailed code, without a session, when required', async () => {
+      setupHappyPath();
+      loginCodes.isRequired.mockReturnValue(true);
 
-      const result = await service.login(loginDto);
-
-      expect(result).toEqual({
+      await expect(service.login(loginDto)).resolves.toEqual({
         requiresMfa: true,
-        mfaMethod: 'TOTP',
-        userId: USER_BASE.id,
       });
-      expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+      expect(loginCodes.start).toHaveBeenCalledWith(
+        expect.objectContaining({ id: USER_BASE.id }),
+        TENANT.name,
+      );
+      expect(prisma.refreshToken.upsert).not.toHaveBeenCalled();
+    });
+
+    it('sends no code when the password is wrong', async () => {
+      setupHappyPath();
+      loginCodes.isRequired.mockReturnValue(true);
+      (bcrypt.compare as jest.Mock).mockResolvedValue(false);
+      prisma.user.findUnique.mockResolvedValue(USER_BASE);
+
+      await expect(service.login(loginDto)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+      expect(loginCodes.start).not.toHaveBeenCalled();
+    });
+
+    it('does not ask careers site sign-ins for a code', async () => {
+      setupHappyPath();
+      loginCodes.isRequired.mockReturnValue(true);
+
+      const result = await service.login(
+        loginDto,
+        undefined,
+        undefined,
+        'careers',
+      );
+
+      expect(result).toHaveProperty('accessToken');
+      expect(loginCodes.start).not.toHaveBeenCalled();
     });
   });
 

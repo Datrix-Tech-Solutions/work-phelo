@@ -631,6 +631,11 @@ export class TenantsController {
         'You can only update features for your own company.',
       );
     }
+    if (req.user.role !== 'SUPER_ADMIN' && dto.module === 'security') {
+      throw new ForbiddenException(
+        'Only the platform admin can change security settings.',
+      );
+    }
     return this.config.updateFeatures(
       id,
       dto.module,

@@ -45,25 +45,12 @@ describe('trips with no return time', () => {
 });
 
 describe('canComplete', () => {
-  it('needs the return time to have passed when there is one', () => {
-    expect(canComplete(clock('2026-10-20', '09:00'), trip)).toBe(false);
-    expect(canComplete(clock('2026-10-20', '11:59'), trip)).toBe(false);
-    expect(canComplete(clock('2026-10-20', '12:00'), trip)).toBe(true);
-    expect(canComplete(clock('2026-10-21', '08:00'), trip)).toBe(true);
-  });
-
-  it('needs only the trip to be started when there is no return time', () => {
-    const open = { ...trip, returnTime: null };
-    expect(canComplete(clock('2026-10-20', '09:59'), open)).toBe(true);
-    expect(canComplete(clock('2026-10-25', '08:00'), open)).toBe(true);
+  it('allows any started trip, including before its return time', () => {
+    expect(canComplete(trip)).toBe(true);
   });
 
   it('never allows a trip that was not started', () => {
-    const idle = { ...trip, started: false };
-    expect(canComplete(clock('2026-10-21', '08:00'), idle)).toBe(false);
-    expect(
-      canComplete(clock('2026-10-25', '08:00'), { ...idle, returnTime: null }),
-    ).toBe(false);
+    expect(canComplete({ ...trip, started: false })).toBe(false);
   });
 });
 

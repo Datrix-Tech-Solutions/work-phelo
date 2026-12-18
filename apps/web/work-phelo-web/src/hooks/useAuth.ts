@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/auth.store';
-import { User, LoginPayload } from '@/types/auth';
+import { User, LoginPayload, LoginChallenge } from '@/types/auth';
 
 async function fetchMeWithProfileDetails(setPermissions: (p: string[]) => void): Promise<User> {
   const res = await api.get<{ user: User; permissions: string[] }>('/auth/me');
@@ -37,20 +37,50 @@ export function useMe() {
   });
 }
 
-export function useLogin() {
+/** What happens once the server has set the session cookies. */
+function useStartSession() {
   const { setUser, setPermissions } = useAuthStore();
   const queryClient = useQueryClient();
 
+  return async () => {
+    sessionStorage.removeItem('mood_selector_shown');
+    const user = await fetchMeWithProfileDetails(setPermissions);
+    setUser(user);
+    queryClient.invalidateQueries({ queryKey: ['me'] });
+  };
+}
+
+export function useLogin() {
+  const startSession = useStartSession();
+
   return useMutation({
     mutationFn: async (payload: LoginPayload) => {
-      const res = await api.post<{ user: User }>('/auth/login', payload);
+      const res = await api.post<LoginChallenge | { user: User }>('/auth/login', payload);
       return res.data;
     },
-    onSuccess: async () => {
-      sessionStorage.removeItem('mood_selector_shown');
-      const user = await fetchMeWithProfileDetails(setPermissions);
-      setUser(user);
-      queryClient.invalidateQueries({ queryKey: ['me'] });
+    onSuccess: async (data) => {
+      // With a code still to enter, there is no session yet.
+      if ('requiresMfa' in data) return;
+      await startSession();
+    },
+  });
+}
+
+export function useVerifyLoginCode() {
+  const startSession = useStartSession();
+
+  return useMutation({
+    mutationFn: async (payload: { challengeToken: string; code: string }) => {
+      await api.post('/auth/login/verify-otp', payload);
+    },
+    onSuccess: startSession,
+  });
+}
+
+export function useResendLoginCode() {
+  return useMutation({
+    mutationFn: async (payload: { challengeToken: string }) => {
+      await api.post('/auth/login/resend-otp', payload);
     },
   });
 }

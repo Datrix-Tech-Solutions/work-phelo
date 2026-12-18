@@ -194,4 +194,40 @@ describe('TenantConfigService.updateFeatures (exclusive modules)', () => {
       hr: { leave: true, payroll: true },
     });
   });
+
+  it('switches on Email OTP as the only security method', async () => {
+    prisma.tenant.findUnique.mockResolvedValue(
+      tenantWith({ moduleConfig: { security: true }, featureConfig: {} }),
+    );
+
+    const result = await service.updateFeatures(
+      't-1',
+      'security',
+      { emailOtp: true, authenticatorApp: false },
+      'admin-1',
+    );
+
+    expect(result.featureConfig).toEqual({
+      security: { emailOtp: true, authenticatorApp: false },
+    });
+  });
+
+  it.each(['authenticatorApp', 'smsOtp', 'google', 'microsoft'])(
+    'rejects %s until it is built',
+    async (feature) => {
+      prisma.tenant.findUnique.mockResolvedValue(
+        tenantWith({ moduleConfig: { security: true }, featureConfig: {} }),
+      );
+
+      await expect(
+        service.updateFeatures(
+          't-1',
+          'security',
+          { [feature]: true },
+          'admin-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.tenant.update).not.toHaveBeenCalled();
+    },
+  );
 });

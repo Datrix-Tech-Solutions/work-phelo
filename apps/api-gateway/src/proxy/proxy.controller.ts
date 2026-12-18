@@ -44,6 +44,7 @@ const AUTH_LOOKUP_TIMEOUT_MS = 5_000;
 
 const PUBLIC_PATTERNS = [
   /^\/api\/v1\/auth\/login$/,
+  /^\/api\/v1\/auth\/login\/(?:verify|resend)-otp$/,
   /^\/api\/v1\/auth\/admin\/login$/,
   /^\/api\/v1\/auth\/refresh$/,
   /^\/api\/v1\/auth\/verify-email$/,

@@ -1,15 +1,17 @@
 'use client';
 
+import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { extractError } from '@/lib/extractError';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { LoginPayload } from '@/types/auth';
+import { LoginChallenge, LoginPayload } from '@/types/auth';
 import { useLogin, useSuperAdminLogin } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/useToast';
 import { Button } from '@/components/atoms/Button';
 import { FormField } from '@/components/molecules/shared/FormField';
 import { AuthCard } from '@/components/organisms/login/AuthCard';
+import { TwoFactorVerification } from '@/components/organisms/login/TwoFactorVerification';
 
 interface LoginFormProps {
   showSocialLogin?: boolean;
@@ -37,22 +39,44 @@ export function LoginForm({
   const { mutate: login, isPending: isTenantPending } = useLogin();
   const { mutate: adminLogin, isPending: isAdminPending } = useSuperAdminLogin();
   const isPending = isTenantPending || isAdminPending;
+  const [challenge, setChallenge] = useState<LoginChallenge | null>(null);
+
+  const enterApp = () => {
+    router.push(isTenantLogin ? `/${tenantSlug}/hr` : (redirectTo ?? '/dashboard'));
+  };
 
   const onSubmit = (data: LoginPayload) => {
-    const onSuccess = () => {
-      const destination = isTenantLogin ? `/${tenantSlug}/hr` : (redirectTo ?? '/dashboard');
-      router.push(destination);
-    };
+    const onSuccess = enterApp;
     const onError = (err: unknown) => {
       toast.error(extractError(err, 'Invalid email or password'));
     };
 
     if (isTenantLogin) {
-      login({ ...data, tenantSlug }, { onSuccess, onError });
+      login(
+        { ...data, tenantSlug },
+        {
+          onSuccess: (result) => {
+            if ('requiresMfa' in result) setChallenge(result);
+            else enterApp();
+          },
+          onError,
+        },
+      );
     } else {
       adminLogin(data, { onSuccess, onError });
     }
   };
+
+  if (challenge) {
+    return (
+      <TwoFactorVerification
+        tenantSlug={tenantSlug}
+        challenge={challenge}
+        onVerified={enterApp}
+        onCancel={() => setChallenge(null)}
+      />
+    );
+  }
 
   return (
     <AuthCard title="Sign in" tenantSlug={tenantSlug}>

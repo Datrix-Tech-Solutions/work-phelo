@@ -82,6 +82,30 @@ export class NotificationService {
     });
   }
 
+  // Not de-duplicated: a resent code has to be delivered.
+  async sendLoginOtp(data: {
+    userId: string;
+    tenantId: string;
+    email: string;
+    firstName: string;
+    otp: string;
+  }) {
+    const success = await this.email.sendLoginOtp(
+      data.email,
+      data.firstName,
+      data.otp,
+    );
+    await this.log({
+      userId: data.userId,
+      tenantId: data.tenantId,
+      type: 'EMAIL_VERIFICATION',
+      channel: 'EMAIL',
+      recipient: data.email,
+      subject: 'Your sign-in code',
+      status: success ? 'SENT' : 'FAILED',
+    });
+  }
+
   async sendInvite(data: {
     userId?: string;
     tenantId?: string;

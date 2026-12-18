@@ -39,6 +39,7 @@ export const EventPatterns = {
 
   // Auth → Notification
   NOTIFICATION_EMAIL_VERIFICATION: 'notification.email_verification',
+  NOTIFICATION_LOGIN_OTP: 'notification.login_otp',
   NOTIFICATION_INVITE_USER: 'notification.invite_user',
   NOTIFICATION_PASSWORD_RESET_LINK: 'notification.password_reset_link',
   NOTIFICATION_PASSWORD_RESET_OTP: 'notification.password_reset_otp',
@@ -252,6 +253,15 @@ export interface PermissionRecipient {
 export interface EmailVerificationEvent {
   userId?: string;
   tenantId?: string;
+  email: string;
+  firstName: string;
+  otp: string;
+  tenantName: string;
+}
+
+export interface LoginOtpEvent {
+  userId: string;
+  tenantId: string;
   email: string;
   firstName: string;
   otp: string;

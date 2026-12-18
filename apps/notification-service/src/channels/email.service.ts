@@ -8,6 +8,7 @@ import {
   renderAppraisalSelfSubmittedTemplate,
   renderAnnouncementPublishedTemplate,
   renderEmailVerificationOtpTemplate,
+  renderLoginOtpTemplate,
   renderEmployeeInviteEmailTemplate,
   renderLeaveCancelledTemplate,
   renderLeaveRequestedTemplate,
@@ -334,6 +335,22 @@ export class EmailService {
       to,
       `${otp} is your ${this.appName} verification code`,
       renderEmailVerificationOtpTemplate({
+        appName: this.appName,
+        firstName: this.escapeHtml(firstName),
+        otp: this.escapeHtml(otp),
+      }),
+    );
+  }
+
+  async sendLoginOtp(
+    to: string,
+    firstName: string,
+    otp: string,
+  ): Promise<boolean> {
+    return this.send(
+      to,
+      `Your ${this.appName} sign-in code`,
+      renderLoginOtpTemplate({
         appName: this.appName,
         firstName: this.escapeHtml(firstName),
         otp: this.escapeHtml(otp),

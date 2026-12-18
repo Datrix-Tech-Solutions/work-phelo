@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { RequestUser } from '@work-phelo/types';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { LoginCodeService } from './login-code.service';
 import { TenantAssetStorageService } from '../tenants/tenant-asset-storage.service';
 
 describe('Auth current integration state for downstream verification', () => {
@@ -34,6 +35,7 @@ describe('Auth current integration state for downstream verification', () => {
       const controller = new AuthController(
         auth as unknown as AuthService,
         storage as unknown as TenantAssetStorageService,
+        {} as LoginCodeService,
       );
       const result = await controller.me(
         { user } as Request & { user: RequestUser },

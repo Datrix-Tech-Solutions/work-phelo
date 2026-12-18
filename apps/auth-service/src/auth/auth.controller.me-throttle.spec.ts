@@ -6,6 +6,7 @@ import { AddressInfo } from 'net';
 import { TenantAssetStorageService } from '../tenants/tenant-asset-storage.service';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { LoginCodeService } from './login-code.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 
 describe('Auth /me under load from the Gateway', () => {
@@ -24,6 +25,7 @@ describe('Auth /me under load from the Gateway', () => {
       controllers: [AuthController],
       providers: [
         { provide: APP_GUARD, useClass: ThrottlerGuard },
+        { provide: LoginCodeService, useValue: {} },
         {
           provide: AuthService,
           useValue: { signAccessToken: () => 'test-access-token' },
