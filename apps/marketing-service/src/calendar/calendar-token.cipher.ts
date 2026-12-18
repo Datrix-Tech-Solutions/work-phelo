@@ -47,7 +47,8 @@ export class CalendarTokenCipher {
   }
 
   private key(): Buffer | null {
-    const value = process.env[CALENDAR_KEY_ENV] ?? '';
+    // A pasted secret often carries a trailing space or line break.
+    const value = (process.env[CALENDAR_KEY_ENV] ?? '').trim();
     const key = /^[a-f0-9]{64}$/i.test(value)
       ? Buffer.from(value, 'hex')
       : Buffer.from(value, 'base64');

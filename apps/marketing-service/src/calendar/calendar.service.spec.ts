@@ -69,6 +69,13 @@ describe('CalendarService', () => {
     id_token: `x.${Buffer.from('{"email":"ama@example.com"}').toString('base64url')}.y`,
   };
 
+  it('accepts a key with stray whitespace around it', async () => {
+    process.env.CALENDAR_TOKEN_ENCRYPTION_KEY = ` ${'a'.repeat(64)}\n`;
+    table.findUnique.mockResolvedValue(null);
+    const status = await service.status(user);
+    expect(status.providers.GOOGLE).toBe(true);
+  });
+
   it('reports only the providers that are set up', async () => {
     table.findUnique.mockResolvedValue(null);
     await expect(service.status(user)).resolves.toEqual({
