@@ -49,11 +49,7 @@ export class CalendarService implements OnModuleInit {
   /** What a provider still needs before it can be offered. Names only, never values. */
   private setupIssues(provider: Provider): string[] {
     return [
-      ...(this.cipher.isConfigured()
-        ? []
-        : [
-            'CALENDAR_TOKEN_ENCRYPTION_KEY (must be 32 bytes as hex or base64)',
-          ]),
+      ...(this.cipher.problem() ? [this.cipher.problem()] : []),
       ...this.oauth.missingSettings(provider),
     ];
   }

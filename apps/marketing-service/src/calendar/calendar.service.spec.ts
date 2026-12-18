@@ -81,6 +81,20 @@ describe('CalendarService', () => {
     expect(JSON.stringify(setupIssues)).not.toContain('google-secret');
   });
 
+  it('says whether the key is missing or the wrong size, without showing it', async () => {
+    const admin = { ...user, role: 'TENANT_ADMIN' } as RequestUser;
+    table.findUnique.mockResolvedValue(null);
+
+    delete process.env.CALENDAR_TOKEN_ENCRYPTION_KEY;
+    let issues = (await service.status(admin)).setupIssues?.GOOGLE;
+    expect(issues).toEqual(['CALENDAR_TOKEN_ENCRYPTION_KEY is not set']);
+
+    process.env.CALENDAR_TOKEN_ENCRYPTION_KEY = '"short-secret-value"';
+    issues = (await service.status(admin)).setupIssues?.GOOGLE;
+    expect(issues?.[0]).toContain('is set but is not a 32-byte key');
+    expect(JSON.stringify(issues)).not.toContain('short-secret-value');
+  });
+
   it('accepts a key with stray whitespace around it', async () => {
     process.env.CALENDAR_TOKEN_ENCRYPTION_KEY = ` ${'a'.repeat(64)}\n`;
     table.findUnique.mockResolvedValue(null);
