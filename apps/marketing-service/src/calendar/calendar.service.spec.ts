@@ -69,6 +69,17 @@ describe('CalendarService', () => {
     id_token: `x.${Buffer.from('{"email":"ama@example.com"}').toString('base64url')}.y`,
   };
 
+  it('tells only administrators what a provider is missing', async () => {
+    table.findUnique.mockResolvedValue(null);
+    const admin = { ...user, role: 'TENANT_ADMIN' } as RequestUser;
+    const { setupIssues } = await service.status(admin);
+    expect(setupIssues).toEqual({
+      GOOGLE: [],
+      MICROSOFT: ['MICROSOFT_CALENDAR_CLIENT_ID'],
+    });
+    expect(JSON.stringify(setupIssues)).not.toContain('google-secret');
+  });
+
   it('accepts a key with stray whitespace around it', async () => {
     process.env.CALENDAR_TOKEN_ENCRYPTION_KEY = ` ${'a'.repeat(64)}\n`;
     table.findUnique.mockResolvedValue(null);
@@ -81,6 +92,7 @@ describe('CalendarService', () => {
     await expect(service.status(user)).resolves.toEqual({
       connection: null,
       providers: { GOOGLE: true, MICROSOFT: false },
+      setupIssues: null,
     });
     expect(() => service.start(user, Provider.MICROSOFT)).toThrow(
       ServiceUnavailableException,
