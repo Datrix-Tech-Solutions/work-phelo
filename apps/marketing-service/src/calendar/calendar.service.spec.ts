@@ -43,6 +43,7 @@ describe('CalendarService', () => {
       GOOGLE_CALENDAR_CLIENT_ID: 'google-id',
       GOOGLE_CALENDAR_CLIENT_SECRET: 'google-secret',
       MICROSOFT_CALENDAR_CLIENT_ID: '',
+      MICROSOFT_CALENDAR_CLIENT_SECRET: 'microsoft-secret',
     };
     fetchMock = jest.spyOn(global, 'fetch');
     table.upsert.mockImplementation(({ create }) =>
