@@ -35,5 +35,7 @@ COPY --from=builder /app/apps/reinsurance-service/node_modules ./apps/reinsuranc
 COPY --from=builder /app/apps/reinsurance-service/prisma ./apps/reinsurance-service/prisma
 COPY --from=builder /app/apps/reinsurance-service/dist ./apps/reinsurance-service/dist
 WORKDIR /app/apps/reinsurance-service
+# Fail the image build if Nest's optional RabbitMQ runtime peers are absent.
+RUN node -e "const load = require('node:module').createRequire(require.resolve('@nestjs/microservices/package.json')); load('amqplib'); load('amqp-connection-manager')"
 EXPOSE 4007
 CMD ["node", "dist/main"]
