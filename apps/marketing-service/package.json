@@ -37,6 +37,7 @@
     "@work-phelo/schemas": "file:../../packages/schemas",
     "@work-phelo/types": "file:../../packages/types",
     "@work-phelo/utils": "file:../../packages/utils",
+    "amqp-connection-manager": "^5.0.0",
     "amqplib": "^0.10.4",
     "bullmq": "^5.12.0",
     "class-transformer": "^0.5.1",

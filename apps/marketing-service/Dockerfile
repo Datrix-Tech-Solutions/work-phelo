@@ -51,6 +51,8 @@ COPY --from=builder /app/apps/marketing-service/node_modules ./apps/marketing-se
 COPY --from=builder /app/apps/marketing-service/dist ./apps/marketing-service/dist
 COPY --from=builder /app/apps/marketing-service/prisma ./apps/marketing-service/prisma
 WORKDIR /app/apps/marketing-service
+# Fail the image build if Nest's optional RabbitMQ runtime peers are absent.
+RUN node -e "const load = require('node:module').createRequire(require.resolve('@nestjs/microservices/package.json')); load('amqplib'); load('amqp-connection-manager')"
 EXPOSE 4006
 CMD ["node", "dist/main"]
 
