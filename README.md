@@ -121,7 +121,7 @@ verification.
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 24.24.0 LTS (see `.nvmrc`)
 - npm 10+
 - Docker Desktop or compatible Docker runtime
 - PostgreSQL 16
