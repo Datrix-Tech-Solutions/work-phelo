@@ -5,8 +5,8 @@ const root = join(__dirname, '..');
 const dockerfile = readFileSync(join(root, 'Dockerfile'), 'utf8');
 
 describe('AI Docker foundation contract', () => {
-  it('uses a pinned Node 20 base, locked workspace installs, and production-only dependencies', () => {
-    expect(dockerfile).toMatch(/FROM node:20-alpine@sha256:[a-f0-9]{64} AS base/);
+  it('uses a pinned Node 24 LTS base, locked workspace installs, and production-only dependencies', () => {
+    expect(dockerfile).toMatch(/FROM node:24\.24\.0-alpine@sha256:[a-f0-9]{64} AS base/);
     expect(dockerfile.match(/RUN npm ci /g)).toHaveLength(2);
     expect(dockerfile).toContain('--workspace=apps/ai-service --include-workspace-root=false');
     expect(dockerfile).toContain('--omit=dev --ignore-scripts');

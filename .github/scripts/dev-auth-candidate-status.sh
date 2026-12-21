@@ -77,7 +77,7 @@ directory=$(pwd -P 2>/dev/null) || fail working-directory-mismatch 1
 echo 'auth_candidate_stage=working-directory result=PASS'
 
 command -v node >/dev/null 2>&1 || fail missing-executable-or-file 127
-node -e 'if (process.versions.node.split(".")[0] !== "20") process.exit(1)' >/dev/null 2>&1 ||
+node -e 'if (process.versions.node.split(".")[0] !== "24") process.exit(1)' >/dev/null 2>&1 ||
   fail runtime-initialization-failed "$?"
 echo 'auth_candidate_stage=node-runtime result=PASS'
 

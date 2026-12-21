@@ -2,6 +2,9 @@
   "name": "work-phelo-web",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=24.24.0 <25"
+  },
   "scripts": {
     "predev": "node scripts/copy-maplibre-worker.mjs",
     "dev": "next dev",
@@ -48,7 +51,7 @@
     "@tailwindcss/postcss": "^4",
     "@types/js-cookie": "^3.0.6",
     "@types/jsbarcode": "^3.11.4",
-    "@types/node": "^20",
+    "@types/node": "^24.19.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
