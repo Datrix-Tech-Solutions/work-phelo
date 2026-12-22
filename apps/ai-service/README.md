@@ -100,10 +100,11 @@ directory, never local env files, credentials or dependency directories. The
 fallback checks the mirrored rules as a root ignore; service-directory context
 remains unsupported. Canary checks cannot detect secrets embedded deliberately
 in an otherwise approved source or manifest file.
-The Node 20 base digest follows this repository's current CI/service major.
-Node 20 is now [upstream end-of-life](https://nodejs.org/en/about/eol); this is
-an inherited platform risk, not production security approval. A separately
-approved runtime/dependency uplift is required before production rollout.
+The Docker base is pinned to Node.js 24.24.0 LTS using the official multi-platform
+image digest. Keep it aligned with `.nvmrc` and the CI setup-node configuration.
+Node 20 is [upstream end-of-life](https://nodejs.org/en/about/eol). Verify the
+container build, security controls and resource tests on the new runtime before
+any rollout; production deployment remains separately authorized.
 
 The optional verification script requires a local Docker daemon. It creates only
 uniquely named disposable containers, uses no external network or published

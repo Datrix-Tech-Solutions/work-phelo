@@ -1,9 +1,10 @@
 import { ValidationPipe } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
 import { json, urlencoded } from 'express';
 import { isSwaggerEnabled } from '@work-phelo/config';
 import { AppModule } from './app.module';
+import { MultipartExceptionFilter } from './common/multipart-exception.filter';
 import { assertReinsuranceRuntimeEnv } from './config/runtime-env';
 import { setupSwagger } from './swagger.config';
 
@@ -14,6 +15,9 @@ async function bootstrap() {
 
   const app = await NestFactory.create(AppModule, { bodyParser: false });
   app.enableShutdownHooks();
+  app.useGlobalFilters(
+    new MultipartExceptionFilter(app.get(HttpAdapterHost).httpAdapter),
+  );
   app.use(json({ limit: ORDINARY_BODY_LIMIT }));
   app.use(urlencoded({ extended: true, limit: ORDINARY_BODY_LIMIT }));
   app.use(cookieParser());

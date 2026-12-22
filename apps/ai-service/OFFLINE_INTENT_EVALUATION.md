@@ -20,7 +20,7 @@ history outside the provider envelope.
 
 ## Reproduce the evaluation
 
-Run from the repository root with Node.js 20 and the existing npm dependencies.
+Run from the repository root with Node.js 24 LTS and the existing npm dependencies.
 
 ```sh
 npm run build --workspace=@work-phelo/config

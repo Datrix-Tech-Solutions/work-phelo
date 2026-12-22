@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:20-alpine AS builder
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS builder
 RUN apk add --no-cache openssl
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
@@ -11,7 +11,7 @@ RUN npm run build --workspace=packages/types
 RUN npm run build --workspace=packages/config
 RUN npm run build --workspace=apps/reinsurance-service
 
-FROM node:20-alpine AS runner
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS runner
 RUN apk add --no-cache \
     ca-certificates \
     chromium \
@@ -35,5 +35,7 @@ COPY --from=builder /app/apps/reinsurance-service/node_modules ./apps/reinsuranc
 COPY --from=builder /app/apps/reinsurance-service/prisma ./apps/reinsurance-service/prisma
 COPY --from=builder /app/apps/reinsurance-service/dist ./apps/reinsurance-service/dist
 WORKDIR /app/apps/reinsurance-service
+# Fail the image build if Nest's optional RabbitMQ runtime peers are absent.
+RUN node -e "const load = require('node:module').createRequire(require.resolve('@nestjs/microservices/package.json')); load('amqplib'); load('amqp-connection-manager')"
 EXPOSE 4007
 CMD ["node", "dist/main"]

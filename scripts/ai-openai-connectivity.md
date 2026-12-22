@@ -1,10 +1,10 @@
 # Phase 9C isolated OpenAI connectivity diagnostic
 
-This Node.js 20 CLI loads the existing compiled Responses adapter directly. It runs outside the WorkPhelo application and has no Gateway, conversation, or deployment integration.
+This Node.js 24 LTS CLI loads the existing compiled Responses adapter directly. It runs outside the WorkPhelo application and has no Gateway, conversation, or deployment integration.
 
 ## Offline verification
 
-From the isolated repository checkout using Node.js 20:
+From the isolated repository checkout using Node.js 24 LTS:
 
 ```sh
 PATH="$(dirname "$VERIFIED_NODE20"):$PATH" npm run build --workspace=apps/ai-service

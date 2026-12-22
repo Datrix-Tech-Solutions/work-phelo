@@ -2,6 +2,9 @@
   "name": "work-phelo-web",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=24.24.0 <25"
+  },
   "scripts": {
     "predev": "node scripts/copy-maplibre-worker.mjs",
     "dev": "next dev",
@@ -32,7 +35,7 @@
     "jszip": "^3.10.1",
     "lucide-react": "^1.7.0",
     "maplibre-gl": "^6.11.2",
-    "next": "^16.3.4",
+    "next": "16.5.3",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-easy-crop": "^6.2.3",
@@ -48,7 +51,7 @@
     "@tailwindcss/postcss": "^4",
     "@types/js-cookie": "^3.0.6",
     "@types/jsbarcode": "^3.11.4",
-    "@types/node": "^20",
+    "@types/node": "^24.19.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

@@ -210,7 +210,7 @@ The candidate probe reports separate execution boundaries:
 | `image-identity`                       | The staged tag and archived digest resolve to the same local image.                                                               |
 | `container-creation`                   | Docker returned a valid disposable container ID.                                                                                  |
 | `container-process`                    | The fixed shell in the container emitted its first marker.                                                                        |
-| `working-directory` and `node-runtime` | The image directory matched the Auth workdir and a Node 20 subprocess exited successfully.                                        |
+| `working-directory` and `node-runtime` | The image directory matched the Auth workdir and a Node 24 subprocess exited successfully.                                        |
 | `packaged-cli`                         | The CLI, package metadata, schema and migrations directory were readable or present as applicable, and Prisma was exactly 5.22.0. |
 | `prisma-initialization`                | The packaged `migrate status --help` command completed successfully with the database URL removed.                                |
 | `migrate-status`                       | `ENTERED` records the handoff to the status command. `PASS` requires exit zero, and `FAIL` requires an observed nonzero CLI exit. |
