@@ -2,11 +2,13 @@ import {
   ExceptionFilter,
   Catch,
   ArgumentsHost,
+  BadRequestException,
   HttpException,
   HttpStatus,
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { multipartClientErrorMessage } from '@work-phelo/config';
 import { Prisma } from '../../prisma/generated/client';
 
 @Catch()
@@ -24,6 +26,14 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       return response
         .status(exception.getStatus())
         .json(exception.getResponse());
+    }
+
+    const multipartMessage = multipartClientErrorMessage(exception);
+    if (multipartMessage !== undefined) {
+      const badRequest = new BadRequestException(multipartMessage);
+      return response
+        .status(badRequest.getStatus())
+        .json(badRequest.getResponse());
     }
 
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {

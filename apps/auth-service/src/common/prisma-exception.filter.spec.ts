@@ -20,6 +20,47 @@ function createHost() {
 }
 
 describe('GlobalExceptionFilter', () => {
+  it.each([
+    ['LIMIT_UNEXPECTED_FILE', 'Unexpected field'],
+    ['LIMIT_FIELD_NESTING', 'Multipart field nesting limit exceeded'],
+    ['LIMIT_FIELD_ARRAY_INDEX', 'Multipart field array index limit exceeded'],
+    ['INVALID_FIELD_NAME', 'Invalid multipart field name'],
+  ])('maps Multer client code %s to 400', (code, message) => {
+    const filter = new GlobalExceptionFilter();
+    const { host, status, json } = createHost();
+    const error = Object.assign(new Error('Raw parser message'), {
+      name: 'MulterError',
+      code,
+    });
+
+    filter.catch(error, host);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 400,
+      message,
+      error: 'Bad Request',
+    });
+  });
+
+  it.each([
+    ['MulterError', 'STREAM_DESTROYED'],
+    ['Error', 'LIMIT_UNEXPECTED_FILE'],
+  ])('keeps unrecognized %s/%s errors as server failures', (name, code) => {
+    const filter = new GlobalExceptionFilter();
+    const { host, status, json } = createHost();
+    const error = Object.assign(new Error('Internal detail'), { name, code });
+
+    filter.catch(error, host);
+
+    expect(status).toHaveBeenCalledWith(500);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 500,
+      message: 'An unexpected error occurred',
+      error: 'Internal Server Error',
+    });
+  });
+
   it('returns an actionable message for missing database schema errors', () => {
     const filter = new GlobalExceptionFilter();
     const { host, status, json } = createHost();
