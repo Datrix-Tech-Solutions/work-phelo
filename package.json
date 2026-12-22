@@ -71,5 +71,10 @@
   "dependencies": {
     "@nestjs/microservices": "^10.4.0",
     "@nestjs/platform-express": "^10.4.0"
+  },
+  "overrides": {
+    "@nestjs/platform-express": {
+      "multer": "2.5.0"
+    }
   }
 }

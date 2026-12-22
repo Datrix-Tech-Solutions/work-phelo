@@ -12,6 +12,7 @@ import {
 import { RecruitmentDocumentsService } from './recruitment-documents.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { httpCorsOptions } from '../config/cors';
+import { GlobalExceptionFilter } from '../common/prisma-exception.filter';
 
 describe('Recruitment document HTTP contracts', () => {
   let app: INestApplication;
@@ -64,7 +65,8 @@ describe('Recruitment document HTTP contracts', () => {
       }),
     );
     app.enableCors(httpCorsOptions());
-    await app.init();
+    app.useGlobalFilters(new GlobalExceptionFilter());
+    await app.listen(0, '127.0.0.1');
   });
   afterAll(async () => {
     await app?.close();
@@ -114,6 +116,44 @@ describe('Recruitment document HTTP contracts', () => {
       })
       .expect(413);
     expect(documents.upload).not.toHaveBeenCalled();
+  });
+  it('rejects unexpected upload fields and multiple files before service/storage', async () => {
+    const fixture = Buffer.from('%PDF-1.7');
+    await request(app.getHttpServer())
+      .post(uploadPath)
+      .set('x-application-access-token', 'draft-token')
+      .field('type', 'RESUME')
+      .attach('unexpected', fixture, 'CV.pdf')
+      .expect(400)
+      .expect(({ body }) => expect(body.message).toBe('Unexpected field'));
+    await request(app.getHttpServer())
+      .post(uploadPath)
+      .set('x-application-access-token', 'draft-token')
+      .field('type', 'RESUME')
+      .attach('file', fixture, 'CV.pdf')
+      .attach('file', fixture, 'other.pdf')
+      .expect(400);
+    expect(documents.upload).not.toHaveBeenCalled();
+  });
+  it('rejects malformed multipart without preventing subsequent valid uploads', async () => {
+    await request(app.getHttpServer())
+      .post(uploadPath)
+      .set('x-application-access-token', 'draft-token')
+      .set('Content-Type', 'multipart/form-data')
+      .send('invalid multipart fixture')
+      .expect(400);
+    expect(documents.upload).not.toHaveBeenCalled();
+
+    await request(app.getHttpServer())
+      .post(uploadPath)
+      .set('x-application-access-token', 'draft-token')
+      .field('type', 'RESUME')
+      .attach('file', Buffer.from('%PDF-1.7'), {
+        filename: 'CV.pdf',
+        contentType: 'application/pdf',
+      })
+      .expect(201);
+    expect(documents.upload).toHaveBeenCalledTimes(1);
   });
   it('requires authentication, candidate permission and enabled HR for recruiter downloads', async () => {
     await request(app.getHttpServer()).get(downloadPath).expect(401);

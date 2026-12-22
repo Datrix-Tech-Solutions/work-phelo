@@ -29,6 +29,7 @@
     "@nestjs/platform-express": "^10.4.0",
     "@nestjs/swagger": "^7.4.2",
     "@prisma/client": "^5.22.0",
+    "@work-phelo/config": "file:../../packages/config",
     "@work-phelo/types": "file:../../packages/types",
     "amqp-connection-manager": "^5.0.0",
     "amqplib": "^0.10.9",
