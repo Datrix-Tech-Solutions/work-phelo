@@ -20,6 +20,9 @@ import {
   ReportType,
 } from '@work-phelo/report-engine';
 
+export const REPORT_VISIBILITIES = ['PRIVATE', 'EVERYONE'] as const;
+export type ReportVisibility = (typeof REPORT_VISIBILITIES)[number];
+
 export class SaveAnalyticsReportDto {
   @ApiProperty({ example: 'Monthly business performance' })
   @IsString()
@@ -32,6 +35,16 @@ export class SaveAnalyticsReportDto {
   @IsString()
   @MaxLength(500)
   description?: string;
+
+  @ApiPropertyOptional({
+    enum: REPORT_VISIBILITIES,
+    default: 'PRIVATE',
+    description:
+      'PRIVATE: only the author can see it, admins included. EVERYONE: anyone with Analytics access can open it.',
+  })
+  @IsOptional()
+  @IsIn(REPORT_VISIBILITIES)
+  visibility?: ReportVisibility;
 
   @ApiProperty({ enum: REPORT_TYPES })
   @IsIn(REPORT_TYPES)

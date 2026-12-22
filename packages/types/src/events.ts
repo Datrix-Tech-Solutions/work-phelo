@@ -40,6 +40,7 @@ export const EventPatterns = {
   // Auth → Notification
   NOTIFICATION_EMAIL_VERIFICATION: 'notification.email_verification',
   NOTIFICATION_LOGIN_OTP: 'notification.login_otp',
+  NOTIFICATION_APPROVAL_OTP: 'notification.approval_otp',
   NOTIFICATION_INVITE_USER: 'notification.invite_user',
   NOTIFICATION_PASSWORD_RESET_LINK: 'notification.password_reset_link',
   NOTIFICATION_PASSWORD_RESET_OTP: 'notification.password_reset_otp',
@@ -266,6 +267,17 @@ export interface LoginOtpEvent {
   firstName: string;
   otp: string;
   tenantName: string;
+}
+
+export interface ApprovalOtpEvent {
+  userId: string;
+  tenantId: string;
+  email: string;
+  firstName: string;
+  otp: string;
+  tenantName: string;
+  /** What the code is for, e.g. "approve purchase order PO-0001". */
+  subject: string;
 }
 
 export type InviteUserKind = 'EMPLOYEE' | 'TENANT_ADMIN' | 'RECRUITER' | 'RECRUITER_VERIFIED';

@@ -37,6 +37,23 @@ export function renderLoginOtpTemplate(input: {
 </div>`;
 }
 
+export function renderApprovalOtpTemplate(input: {
+  appName: string;
+  firstName: string;
+  otp: string;
+  subject: string;
+}): string {
+  return `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <h2 style="color: #f97316;">${input.appName}</h2>
+  <p>Hi ${input.firstName},</p>
+  <p>Your code to <strong>${input.subject}</strong> is:</p>
+  <div style="background: #f97316; color: white; font-size: 32px; font-weight: bold; text-align: center; padding: 20px; border-radius: 8px; letter-spacing: 8px; margin: 24px 0;">
+    ${input.otp}
+  </div>
+  <p style="color: #666;">This code expires in 5 minutes. Do not share it with anyone. If you did not ask for this, change your password.</p>
+</div>`;
+}
+
 export function renderEmployeeInviteEmailTemplate(input: {
   firstName: string;
   tenantName: string;

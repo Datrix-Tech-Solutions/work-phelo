@@ -9,6 +9,7 @@ import {
   renderAnnouncementPublishedTemplate,
   renderEmailVerificationOtpTemplate,
   renderLoginOtpTemplate,
+  renderApprovalOtpTemplate,
   renderEmployeeInviteEmailTemplate,
   renderLeaveCancelledTemplate,
   renderLeaveRequestedTemplate,
@@ -354,6 +355,24 @@ export class EmailService {
         appName: this.appName,
         firstName: this.escapeHtml(firstName),
         otp: this.escapeHtml(otp),
+      }),
+    );
+  }
+
+  async sendApprovalOtp(
+    to: string,
+    firstName: string,
+    otp: string,
+    subject: string,
+  ): Promise<boolean> {
+    return this.send(
+      to,
+      `Your ${this.appName} approval code`,
+      renderApprovalOtpTemplate({
+        appName: this.appName,
+        firstName: this.escapeHtml(firstName),
+        otp: this.escapeHtml(otp),
+        subject: this.escapeHtml(subject),
       }),
     );
   }

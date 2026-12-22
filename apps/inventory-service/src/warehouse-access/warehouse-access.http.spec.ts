@@ -8,6 +8,7 @@ import { AppModule } from '../app.module';
 import { configureApplication } from '../app.setup';
 import * as controllers from '../inventory.controller';
 import { InventoryService } from '../inventory.service';
+import { ApprovalCodeClient } from '../approval/approval-code.client';
 import { PrismaService } from '../prisma/prisma.service';
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -29,7 +30,6 @@ describe('Warehouse limits', () => {
     listLocation: jest.fn(),
     updateLocation: ok(),
     createReason: ok(),
-    stockInBatch: ok(),
     submitMovementRequest: ok(),
     balances: jest.fn(),
     movements: jest.fn(),
@@ -47,6 +47,8 @@ describe('Warehouse limits', () => {
     getMovementRequest: jest.fn(),
     approveMovementRequest: ok(),
   };
+
+  const proof = { challengeToken: 'a'.repeat(64), code: '123456' };
 
   function headers(permissions: string[]) {
     const token = jwt.sign({ sub: 'user-a', tenantId: 'tenant-a' }, secret);
@@ -100,12 +102,16 @@ describe('Warehouse limits', () => {
         stockLocation: {
           findMany: () => Promise.resolve(managerOf.map((id) => ({ id }))),
         },
+        inventorySettings: { findUnique: () => Promise.resolve(null) },
         stockLocationStaff: {
           findMany: () => Promise.resolve(staffOf.map((locationId) => ({ locationId }))),
         },
       })
       .overrideProvider(InventoryService)
       .useValue(service)
+      .overrideProvider(ApprovalCodeClient)
+      // The code step has its own tests; here every code is accepted.
+      .useValue({ verify: () => Promise.resolve({ ok: true }) })
       .compile();
     app = module.createNestApplication({ bodyParser: false, logger: false });
     configureApplication(app);
@@ -125,32 +131,38 @@ describe('Warehouse limits', () => {
       { id: B, itemCount: 7 },
     ]);
     service.balances.mockResolvedValue([{ locationId: A }, { locationId: B }]);
-    service.getTransfer.mockResolvedValue({ sourceLocationId: A, destinationLocationId: B });
+    service.getTransfer.mockResolvedValue({
+      updatedAt: new Date(0),
+      sourceLocationId: A,
+      destinationLocationId: B,
+    });
   });
 
   it('lets assigned staff receive stock only into their warehouse', async () => {
     const permissions = perm('stock-in:CREATE');
-    await post('stock-in-batches', permissions, stockIn(A)).expect(201);
-    await post('stock-in-batches', permissions, stockIn(B)).expect(403);
+    await post('stock-movement-requests/stock-in', permissions, stockIn(A)).expect(201);
     await post('stock-movement-requests/stock-in', permissions, stockIn(B)).expect(403);
-    expect(service.stockInBatch).toHaveBeenCalledTimes(1);
-    expect(service.submitMovementRequest).not.toHaveBeenCalled();
+    expect(service.submitMovementRequest).toHaveBeenCalledTimes(1);
   });
 
   it('does not limit someone assigned to no warehouse', async () => {
     staffOf = [];
-    await post('stock-in-batches', perm('stock-in:CREATE'), stockIn(B)).expect(201);
+    await post('stock-movement-requests/stock-in', perm('stock-in:CREATE'), stockIn(B)).expect(201);
   });
 
   it('does not limit an inventory admin who is assigned', async () => {
-    await post('stock-in-batches', perm('stock-in:CREATE', 'admin:VIEW'), stockIn(B)).expect(201);
+    await post(
+      'stock-movement-requests/stock-in',
+      perm('stock-in:CREATE', 'admin:VIEW'),
+      stockIn(B),
+    ).expect(201);
   });
 
   it('gives a manager movements in their own warehouse without any role permission', async () => {
     staffOf = [];
     managerOf = [A];
-    await post('stock-in-batches', [], stockIn(A)).expect(201);
-    await post('stock-in-batches', [], stockIn(B)).expect(403);
+    await post('stock-movement-requests/stock-in', [], stockIn(A)).expect(201);
+    await post('stock-movement-requests/stock-in', [], stockIn(B)).expect(403);
   });
 
   it('keeps shared records view only for a manager', async () => {
@@ -196,17 +208,17 @@ describe('Warehouse limits', () => {
 
   it('has the sending warehouse approve and the receiving warehouse receive', async () => {
     const permissions = perm('transfers:EDIT');
-    await post(`transfers/${ID}/approve`, permissions).expect(200);
+    await post(`transfers/${ID}/approve`, permissions, proof).expect(200);
     await post(`transfers/${ID}/close`, permissions).expect(403);
     staffOf = [B];
-    await post(`transfers/${ID}/approve`, permissions).expect(403);
+    await post(`transfers/${ID}/approve`, permissions, proof).expect(403);
     await post(`transfers/${ID}/close`, permissions).expect(200);
     expect(service.approveTransfer).toHaveBeenCalledTimes(1);
   });
 
   it('checks the receiving warehouse of a purchase order, and of every order being paid', async () => {
     service.getPurchaseOrder.mockResolvedValue({ locationId: B });
-    await post(`purchase-orders/${ID}/approve`, perm('stock-in:EDIT')).expect(403);
+    await post(`purchase-orders/${ID}/approve`, perm('stock-in:EDIT'), proof).expect(403);
     await post('supplier-payments', perm('stock-in:CREATE'), {
       supplierId: ID,
       paymentDate: '2026-12-07',
@@ -231,7 +243,7 @@ describe('Warehouse limits', () => {
       kind: 'TRANSFER',
       payload: { sourceLocationId: A, destinationLocationId: B },
     });
-    await post(`stock-movement-requests/${ID}/approve`, perm('transfers:EDIT')).expect(410);
+    await post(`stock-movement-requests/${ID}/approve`, perm('transfers:EDIT'), proof).expect(410);
     expect(service.approveMovementRequest).not.toHaveBeenCalled();
   });
 
@@ -268,7 +280,7 @@ describe('Warehouse limits', () => {
           .filter((method) => !noWarehouse.includes(`${name}.${method}`))
           .filter(
             (method) =>
-              !/warehouse|instantTransferRemoved|this\.require|this\.correct|canView/i.test(
+              !/warehouse|instantTransferRemoved|directPostingRemoved|this\.require|this\.correct|canView/i.test(
                 prototype[method].toString(),
               ),
           )

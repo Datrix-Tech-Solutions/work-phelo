@@ -1,5 +1,6 @@
 'use client';
 
+import { useApprovalVerification } from '@/hooks/inventory/useApprovalVerification';
 import { useOrderRights } from '@/hooks/inventory/useWarehouseAccess';
 import { useUnitSymbol } from '@/hooks/inventory/useUnitSymbol';
 import { useCrumbs } from '@/hooks/inventory/useCrumbs';
@@ -58,6 +59,7 @@ export default function PurchaseOrderDetailsPage({
   const base = `/${tenantSlug}/operations/inventory`;
   const { link } = useCrumbs();
   const { purchaseOrders, isLoading, approvePurchaseOrder, isApproving } = usePurchaseOrders();
+  const { verifyThen, verificationModal } = useApprovalVerification();
   const { items } = useInventoryItems();
   const unitSymbol = useUnitSymbol();
   const { warehouses } = useInventoryWarehouses();
@@ -75,14 +77,17 @@ export default function PurchaseOrderDetailsPage({
 
   const order = purchaseOrders.find((o) => o.id === id);
 
-  const approve = async () => {
+  const approve = () => {
     if (!order) return;
-    try {
-      await approvePurchaseOrder(order.id);
-      toast.success('Purchase order approved');
-    } catch (err) {
-      toast.error(extractError(err, 'Could not approve the order'));
-    }
+    verifyThen({
+      path: `/purchase-orders/${order.id}`,
+      subject: order.reference,
+      approve: async (proof) => {
+        await approvePurchaseOrder(order.id, proof);
+        toast.success('Purchase order approved');
+      },
+      onFailed: (err) => toast.error(extractError(err, 'Could not approve the order')),
+    });
   };
 
   // Stock ins posted when items were received against this order's lines.
@@ -523,6 +528,7 @@ export default function PurchaseOrderDetailsPage({
         order={cancelOpen ? order : null}
         onClose={() => setCancelOpen(false)}
       />
+      {verificationModal}
     </>
   );
 }

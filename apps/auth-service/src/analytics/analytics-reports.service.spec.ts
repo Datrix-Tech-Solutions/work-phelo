@@ -51,12 +51,29 @@ const body = (over: Partial<SaveAnalyticsReportDto> = {}) =>
   }) as SaveAnalyticsReportDto;
 
 describe('AnalyticsReportsService', () => {
-  it('lists only the caller’s company', async () => {
+  it('lists only the caller’s company, and only shared reports or their own', async () => {
     const { store, service } = setup();
-    await service.list('tenant-1');
+    await service.list(user());
     expect(store.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { tenantId: 'tenant-1' } }),
+      expect.objectContaining({
+        where: {
+          tenantId: 'tenant-1',
+          OR: [{ visibility: 'EVERYONE' }, { createdBy: 'user-1' }],
+        },
+      }),
     );
+  });
+
+  it('saves a new report as private unless told otherwise', async () => {
+    const { store, service } = setup();
+    await service.create(user(), body());
+    expect(store.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ visibility: 'PRIVATE' }),
+    });
+    await service.create(user(), body({ visibility: 'EVERYONE' }));
+    expect(store.create).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ visibility: 'EVERYONE' }),
+    });
   });
 
   it('saves analyses from different modules together, under the caller’s company', async () => {
@@ -178,12 +195,34 @@ describe('AnalyticsReportsService', () => {
   it('cannot open a report from another company', async () => {
     const { store, service } = setup();
     store.findFirst.mockResolvedValue(null);
-    await expect(service.get('tenant-2', 'report-1')).rejects.toThrow(
+    await expect(
+      service.get(user({ tenantId: 'tenant-2' }), 'report-1'),
+    ).rejects.toThrow(NotFoundException);
+    expect(store.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: 'report-1',
+        tenantId: 'tenant-2',
+        OR: [{ visibility: 'EVERYONE' }, { createdBy: 'user-1' }],
+      },
+    });
+  });
+
+  it('hides a private report from everyone but its author, admins included', async () => {
+    const { store, service } = setup();
+    // The query itself filters, so a private report that is not theirs is simply not found.
+    store.findFirst.mockResolvedValue(null);
+    const admin = user({ id: 'boss', role: 'TENANT_ADMIN' });
+    await expect(service.get(admin, 'private-1')).rejects.toThrow(
       NotFoundException,
     );
-    expect(store.findFirst).toHaveBeenCalledWith({
-      where: { id: 'report-1', tenantId: 'tenant-2' },
-    });
+    await expect(
+      service.update(admin, 'private-1', { description: 'x' }),
+    ).rejects.toThrow(NotFoundException);
+    await expect(service.remove(admin, 'private-1')).rejects.toThrow(
+      NotFoundException,
+    );
+    expect(store.update).not.toHaveBeenCalled();
+    expect(store.delete).not.toHaveBeenCalled();
   });
 
   describe('changing a report', () => {
@@ -215,6 +254,33 @@ describe('AnalyticsReportsService', () => {
       await expect(
         service.remove(user({ id: 'boss', role: 'TENANT_ADMIN' }), 'report-1'),
       ).resolves.toEqual({ message: 'Report deleted' });
+    });
+
+    it('lets only the author change who sees a report', async () => {
+      const { store, service } = setup();
+      store.findFirst.mockResolvedValue({
+        ...existing,
+        visibility: 'EVERYONE',
+      });
+      const admin = user({ id: 'boss', role: 'TENANT_ADMIN' });
+      await expect(
+        service.update(admin, 'report-1', { visibility: 'PRIVATE' }),
+      ).rejects.toThrow(ForbiddenException);
+      // An admin may still edit a shared report without touching who sees it.
+      await expect(
+        service.update(admin, 'report-1', {
+          description: 'x',
+          visibility: 'EVERYONE',
+        }),
+      ).resolves.toBeDefined();
+      await service.update(user({ id: 'author' }), 'report-1', {
+        visibility: 'PRIVATE',
+      });
+      expect(store.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ visibility: 'PRIVATE' }),
+        }),
+      );
     });
 
     it('keeps the saved analyses when only the name changes', async () => {

@@ -12,6 +12,7 @@ import {
   WithMeta,
   EmailVerificationEvent,
   LoginOtpEvent,
+  ApprovalOtpEvent,
   InviteUserEvent,
   PasswordResetLinkEvent,
   PasswordResetOtpEvent,
@@ -246,6 +247,27 @@ export class NotificationHandler {
       this.settleFailure(
         context,
         'notification.login_otp',
+        err,
+        `userId=${data.userId} | corrId=${data._meta?.correlationId}`,
+      );
+    }
+  }
+
+  @EventPattern('notification.approval_otp')
+  async handleApprovalOtp(
+    @Payload() data: WithMeta<ApprovalOtpEvent>,
+    @Ctx() context: RmqContext,
+  ) {
+    this.logger.log(
+      `[notification.approval_otp] Received | userId=${data.userId} | corrId=${data._meta?.correlationId}`,
+    );
+    try {
+      await this.notificationService.sendApprovalOtp(data);
+      this.ack(context);
+    } catch (err) {
+      this.settleFailure(
+        context,
+        'notification.approval_otp',
         err,
         `userId=${data.userId} | corrId=${data._meta?.correlationId}`,
       );

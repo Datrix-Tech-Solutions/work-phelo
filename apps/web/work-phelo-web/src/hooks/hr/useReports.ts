@@ -13,6 +13,7 @@ import {
   ReportResult,
   ReportSpec,
   ReportType,
+  ReportVisibility,
   SavedReport,
   SavedReportSource,
   SavedReportSummary,
@@ -155,12 +156,15 @@ export async function fetchSavedReport(id: string, source?: SavedReportSource) {
 interface SavePayload {
   name: string;
   description?: string;
+  /** Left out, a new report is private and a changed one keeps who sees it. */
+  visibility?: ReportVisibility;
   spec: ReportSpec;
 }
 
-const toBody = ({ name, description, spec }: SavePayload) => ({
+const toBody = ({ name, description, visibility, spec }: SavePayload) => ({
   name,
   description,
+  visibility,
   // Kept for reports saved before analyses could mix tables and charts: every report now is a
   // set of analyses, which is what 'CHART' has always meant.
   type: 'CHART' as const,
@@ -194,7 +198,11 @@ export function useUpdateSavedReport() {
       ...payload
     }: SavePayload & { id: string; source?: SavedReportSource }) => {
       if (source === 'hr') {
-        const created = await api.post<SavedReport>(SAVED_PATH, toBody(payload));
+        // Kept the old way it was seen by everyone, and stays so.
+        const created = await api.post<SavedReport>(
+          SAVED_PATH,
+          toBody({ ...payload, visibility: payload.visibility ?? 'EVERYONE' }),
+        );
         await api.delete(`${LEGACY_SAVED_PATH}/${id}`).catch(() => undefined);
         return created.data;
       }

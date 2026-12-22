@@ -103,27 +103,30 @@ export function useHrSidebarGroups(tenantSlug: string, currentModuleKey: string)
   const resolveHref = (href: string) =>
     href.startsWith('/') ? `/${tenantSlug}${href}` : `/${tenantSlug}/hr${href ? `/${href}` : ''}`;
 
-  // Reports and HR Settings belong to HR itself, so the parked rail in another module leaves the
-  // Management group out entirely.
+  // HR Settings belongs to HR itself, so the parked rail in another module drops it; Analytics is
+  // shared by every module, so it stays reachable from the rail.
   const isHrChrome = currentModuleKey === 'hr';
+  const RAIL_MANAGEMENT_KEYS = ['reports'];
 
-  return HR_NAV_GROUPS.filter((group) => isHrChrome || group.label !== 'Management').map(
-    (group) => ({
-      ...group,
-      items: group.items
-        .filter((item) => item.key !== currentModuleKey)
-        // The section entries (Hiring, Payroll, etc.) are kept out of the sidebar and rail.
-        .filter((item) => !HR_TAB_KEYS.includes(item.key))
-        .map((item) => ({
-          ...item,
-          // The operations link is named after, and shows the icon of, the selected feature.
-          ...(item.key === 'operations' && operationsFeature
-            ? { label: operationsFeature.navLabel, icon: operationsFeature.navIcon }
-            : {}),
-          href: resolveHref(item.href),
-          enabled: item.enabled !== false && (navAccess[item.key] ?? true),
-          active: true,
-        })),
-    }),
-  );
+  return HR_NAV_GROUPS.map((group) =>
+    group.label === 'Management' && !isHrChrome
+      ? { ...group, items: group.items.filter((item) => RAIL_MANAGEMENT_KEYS.includes(item.key)) }
+      : group,
+  ).map((group) => ({
+    ...group,
+    items: group.items
+      .filter((item) => item.key !== currentModuleKey)
+      // The section entries (Hiring, Payroll, etc.) are kept out of the sidebar and rail.
+      .filter((item) => !HR_TAB_KEYS.includes(item.key))
+      .map((item) => ({
+        ...item,
+        // The operations link is named after, and shows the icon of, the selected feature.
+        ...(item.key === 'operations' && operationsFeature
+          ? { label: operationsFeature.navLabel, icon: operationsFeature.navIcon }
+          : {}),
+        href: resolveHref(item.href),
+        enabled: item.enabled !== false && (navAccess[item.key] ?? true),
+        active: true,
+      })),
+  }));
 }

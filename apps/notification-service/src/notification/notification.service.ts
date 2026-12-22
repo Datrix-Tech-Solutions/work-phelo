@@ -106,6 +106,31 @@ export class NotificationService {
     });
   }
 
+  async sendApprovalOtp(data: {
+    userId: string;
+    tenantId: string;
+    email: string;
+    firstName: string;
+    otp: string;
+    subject: string;
+  }) {
+    const success = await this.email.sendApprovalOtp(
+      data.email,
+      data.firstName,
+      data.otp,
+      data.subject,
+    );
+    await this.log({
+      userId: data.userId,
+      tenantId: data.tenantId,
+      type: 'EMAIL_VERIFICATION',
+      channel: 'EMAIL',
+      recipient: data.email,
+      subject: 'Your approval code',
+      status: success ? 'SENT' : 'FAILED',
+    });
+  }
+
   async sendInvite(data: {
     userId?: string;
     tenantId?: string;

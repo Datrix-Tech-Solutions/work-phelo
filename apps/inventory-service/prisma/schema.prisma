@@ -702,3 +702,13 @@ model StockTransferPart {
   @@index([tenantId, lotId])
   @@schema("inventory")
 }
+
+/// One row per company that has changed an inventory setting; no row means the defaults.
+model InventorySettings {
+  tenantId            String   @id
+  requireApprovalCode Boolean  @default(true)
+  updatedBy           String
+  updatedAt           DateTime @updatedAt
+
+  @@schema("inventory")
+}
