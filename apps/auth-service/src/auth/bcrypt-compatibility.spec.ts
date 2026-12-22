@@ -12,6 +12,16 @@ describe('Real bcrypt compatibility (separate from recruiter orchestration)', ()
     expect(await bcrypt.compare('incorrect-fixture', hash)).toBe(false);
   });
 
+  it('verifies existing bcrypt 5.1.1 password hashes without rehashing', async () => {
+    // Generated using bcrypt 5.1.1 with a synthetic password.
+    const password = 'synthetic-legacy-bcrypt-fixture';
+    const legacyHash =
+      '$2b$04$PAwatFQAWuDwnbC03SS1gOjPDnq9CSogORKjP3SxLaaFXjUyUNSVi';
+
+    expect(await bcrypt.compare(password, legacyHash)).toBe(true);
+    expect(await bcrypt.compare('incorrect-fixture', legacyHash)).toBe(false);
+  });
+
   // One native cost-12 hash needs a bounded budget on CPU-contended CI runners.
   it('supports the production registration work factor of 12', async () => {
     const hash = await bcrypt.hash('synthetic-cost-policy-fixture', 12);

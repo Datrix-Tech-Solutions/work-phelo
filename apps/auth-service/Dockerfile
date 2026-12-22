@@ -55,7 +55,8 @@ COPY --from=builder /app/packages/internal-auth/dist ./packages/internal-auth/di
 COPY --from=builder /app/packages/report-engine/dist ./packages/report-engine/dist
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/apps/auth-service/node_modules ./apps/auth-service/node_modules
-RUN npm rebuild bcrypt --update-binary
+# bcrypt 6 ships prebuilt native binaries; verify the copied Alpine runtime can use them.
+RUN node -e 'const bcrypt = require("bcrypt"); const password = "synthetic-bcrypt-runtime-fixture"; const hash = bcrypt.hashSync(password, 4); if (!bcrypt.compareSync(password, hash)) process.exit(1)'
 # Copy built service (dist includes compiled seed.js and seed-resources.js)
 COPY --from=builder /app/apps/auth-service/dist ./apps/auth-service/dist
 # Runtime app code expects the generated client under apps/auth-service/prisma/generated/client.
