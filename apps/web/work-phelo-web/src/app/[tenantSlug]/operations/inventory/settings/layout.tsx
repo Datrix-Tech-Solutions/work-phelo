@@ -4,14 +4,19 @@ import { useParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { pagePx, pageHeader, pageContent } from '@/lib/layout';
 import { TabBar } from '@/components/molecules/shared/TabBar';
+import { useAuthStore } from '@/store/auth.store';
 
 export default function InventorySettingsLayout({ children }: { children: React.ReactNode }) {
   const { tenantSlug } = useParams<{ tenantSlug: string }>();
   const base = `/${tenantSlug}/operations/inventory/settings`;
 
+  const role = useAuthStore((s) => s.user?.role);
+  const isAdmin = role === 'TENANT_ADMIN' || role === 'SUPER_ADMIN';
+
   const tabs = [
     { key: 'categories', label: 'Categories', href: `${base}/categories` },
     { key: 'units-of-measure', label: 'Units of Measure', href: `${base}/units-of-measure` },
+    ...(isAdmin ? [{ key: 'approvals', label: 'Approvals', href: `${base}/approvals` }] : []),
   ];
 
   return (

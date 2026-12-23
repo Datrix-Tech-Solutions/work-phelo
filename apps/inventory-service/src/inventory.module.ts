@@ -1,5 +1,8 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from './auth/auth.module';
+import { ApprovalCodeClient } from './approval/approval-code.client';
+import { ApprovalCodeService } from './approval/approval-code.service';
+import { ApprovalSettingsController } from './approval/approval-settings.controller';
 import { PrismaService } from './prisma/prisma.service';
 import { InventoryService } from './inventory.service';
 import { AccountingModule } from './accounting/accounting.module';
@@ -31,6 +34,8 @@ import {
     PrismaService,
     InventoryService,
     AuthDirectoryClient,
+    ApprovalCodeClient,
+    ApprovalCodeService,
     WarehouseStaffService,
     WarehouseAccessGuard,
   ],
@@ -51,6 +56,7 @@ import {
     VariantsController,
     AdjustmentReasonsController,
     WarehouseStaffController,
+    ApprovalSettingsController,
   ],
 })
 export class InventoryModule {}

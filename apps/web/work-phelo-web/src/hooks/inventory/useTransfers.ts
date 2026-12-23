@@ -1,3 +1,4 @@
+import type { ApprovalProof } from '@/hooks/inventory/useApprovalVerification';
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { inventoryApi, inventoryKeys, toNumber } from '@/hooks/inventory/inventoryApi';
@@ -221,7 +222,8 @@ export function useTransfers() {
     onSuccess: refresh,
   });
   const approve = useMutation({
-    mutationFn: (id: string) => inventoryApi.post<ApiTransfer>(`/transfers/${id}/approve`, {}),
+    mutationFn: ({ id, proof }: { id: string; proof: ApprovalProof }) =>
+      inventoryApi.post<ApiTransfer>(`/transfers/${id}/approve`, proof),
     onSettled: refreshStock,
   });
   const reject = useMutation({
@@ -264,7 +266,7 @@ export function useTransfers() {
     isCreating: create.isPending,
     updateTransfer: (id: string, transfer: NewTransfer) => update.mutateAsync({ id, transfer }),
     isUpdating: update.isPending,
-    approveTransfer: approve.mutateAsync,
+    approveTransfer: (id: string, proof: ApprovalProof) => approve.mutateAsync({ id, proof }),
     isApproving: approve.isPending,
     rejectTransfer: (id: string, reason: string) => reject.mutateAsync({ id, reason }),
     isRejecting: reject.isPending,

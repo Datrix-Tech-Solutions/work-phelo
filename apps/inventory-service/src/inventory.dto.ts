@@ -1050,3 +1050,19 @@ export class ReceiveTransferDto {
   @batchLines(ReceiveTransferLineDto)
   lines!: ReceiveTransferLineDto[];
 }
+
+/** The emailed code. Left out only by a company that has turned approval codes off. */
+export class ApprovalDto {
+  @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  challengeToken?: string;
+
+  @IsOptional()
+  @Matches(/^\d{6}$/)
+  code?: string;
+}
+
+export class ApprovalSettingsDto extends ApprovalDto {
+  @IsBoolean()
+  requireCode!: boolean;
+}

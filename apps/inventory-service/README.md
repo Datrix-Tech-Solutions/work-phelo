@@ -10,8 +10,10 @@ External prefix: `/api/v1/operations/inventory`; service prefix: `/api`.
 
 - `/categories`, `/units`, `/locations`: POST, GET; `/:id`: GET, PATCH, DELETE.
 - `/items`: POST, GET; `/items/:id`: GET, PATCH (including status/reorder level).
-- `/stock-in`: POST; `/stock-balances`, `/stock-movements`: GET.
-- `/stock-out`, `/stock-transfers`, `/stock-adjustments`: POST.
+- `/stock-movement-requests/{stock-in|stock-out|adjustment}`: POST; `/:id/approve`, `/:id/reject`: POST.
+- `/stock-balances`, `/stock-movements`: GET.
+- `/stock-in`, `/stock-out`, `/stock-adjustments`, their `-batches` forms and `/stock-transfers`
+  answer 410: stock only changes through an approval.
 - DELETE returns 204; referenced categories, units and locations return 409.
 - Lists are deterministic arrays with no search/pagination contract in this batch.
 - Names/SKUs are trimmed, required and unique within the tenant (case-sensitive).
@@ -99,13 +101,13 @@ Stock In's existing dateReceived field and cost behavior are unchanged.
 
 ## Adjustments and Stock Status
 
-`POST /stock-adjustments` accepts itemId, locationId, type (INCREASE or DECREASE),
-positive quantity, required reason, date, and optional reference/notes. Reasons:
+`POST /stock-movement-requests/adjustment` accepts locationId, type (INCREASE or DECREASE),
+required reason, date, optional reference/notes, and lines of itemId and positive quantity. Reasons:
 DAMAGE, LOSS, THEFT, PHYSICAL_COUNT_DIFFERENCE, DATA_CORRECTION, EXPIRED_GOODS, OTHER.
 The item's configured UOM remains authoritative; tenant/creator/UOM/cost overrides
 are rejected. An ACTIVE tenant-owned item and tenant-owned location are required.
 
-One transaction locks the item, records ADJUSTMENT_INCREASE/ADJUSTMENT_DECREASE,
+On approval, one transaction locks the item, records ADJUSTMENT_INCREASE/ADJUSTMENT_DECREASE,
 and updates the balance. Increase creates/increments the location balance. Decrease
 reuses source balance locking and returns 409 for missing/insufficient availability.
 Any failure rolls back movement and balance. Costs remain null; no valuation.

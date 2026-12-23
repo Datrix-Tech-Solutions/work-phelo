@@ -1,5 +1,6 @@
 'use client';
 
+import { useApprovalVerification } from '@/hooks/inventory/useApprovalVerification';
 import { PERMISSION_AREA, useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useEffect, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
@@ -518,14 +519,19 @@ export function StockMovementPanel({ type, isOpen, onClose, draft }: StockMoveme
     );
   };
 
-  const approveNow = async () => {
+  const { verifyThen, isVerifying, verificationModal } = useApprovalVerification();
+  const approveNow = () => {
     if (!awaitingApproval) return;
-    try {
-      await approveMovement(awaitingApproval);
-      finishSubmit(true);
-    } catch (err) {
-      finishSubmit(false, extractError(err, 'Could not approve it.'));
-    }
+    const id = awaitingApproval;
+    verifyThen({
+      path: `/stock-movement-requests/${id}`,
+      subject: `this ${copy.title.toLowerCase()}`,
+      approve: async (proof) => {
+        await approveMovement(id, proof);
+        finishSubmit(true);
+      },
+      onFailed: (err) => finishSubmit(false, extractError(err, 'Could not approve it.')),
+    });
   };
 
   // Drafts skip validation and stay in this browser; nothing reaches the service.
@@ -1058,13 +1064,14 @@ export function StockMovementPanel({ type, isOpen, onClose, draft }: StockMoveme
         </div>
       </SidePanel>
       <ApprovePromptModal
-        isOpen={awaitingApproval !== null}
+        isOpen={awaitingApproval !== null && !isVerifying}
         title="Approve Now?"
         description={`This ${copy.title.toLowerCase()} is waiting for approval and does not change stock until it is approved. Approve it now?`}
         isApproving={isApproving}
         onApprove={approveNow}
         onLater={() => finishSubmit(false)}
       />
+      {verificationModal}
     </>
   );
 }

@@ -12,6 +12,7 @@ import {
   WithMeta,
   EmailVerificationEvent,
   LoginOtpEvent,
+  ApprovalOtpEvent,
   InviteUserEvent,
   PasswordResetLinkEvent,
   PasswordResetOtpEvent,
@@ -44,6 +45,7 @@ import {
   CampaignDispatchBatchEvent,
   PayrollApprovalRequestedEvent,
   PayrollDecisionEvent,
+  PayslipShareEvent,
   InAppNotificationCreateEvent,
   EventPatterns,
 } from '@work-phelo/types';
@@ -246,6 +248,27 @@ export class NotificationHandler {
       this.settleFailure(
         context,
         'notification.login_otp',
+        err,
+        `userId=${data.userId} | corrId=${data._meta?.correlationId}`,
+      );
+    }
+  }
+
+  @EventPattern('notification.approval_otp')
+  async handleApprovalOtp(
+    @Payload() data: WithMeta<ApprovalOtpEvent>,
+    @Ctx() context: RmqContext,
+  ) {
+    this.logger.log(
+      `[notification.approval_otp] Received | userId=${data.userId} | corrId=${data._meta?.correlationId}`,
+    );
+    try {
+      await this.notificationService.sendApprovalOtp(data);
+      this.ack(context);
+    } catch (err) {
+      this.settleFailure(
+        context,
+        'notification.approval_otp',
         err,
         `userId=${data.userId} | corrId=${data._meta?.correlationId}`,
       );
@@ -884,6 +907,28 @@ export class NotificationHandler {
         'notify.payroll_decision',
         err,
         `payrollRunId=${data.payrollRunId} | corrId=${data._meta?.correlationId}`,
+      );
+    }
+  }
+
+  @EventPattern('notify.payslip_share')
+  async handlePayslipShare(
+    @Payload() data: WithMeta<PayslipShareEvent>,
+    @Ctx() context: RmqContext,
+  ) {
+    // The message carries the PDF, so only identifiers are logged.
+    this.logger.log(
+      `[notify.payslip_share] Received | payrollItemId=${data.payrollItemId} | corrId=${data._meta?.correlationId}`,
+    );
+    try {
+      await this.notificationService.sendPayslipShare(data);
+      this.ack(context);
+    } catch (err) {
+      this.settleFailure(
+        context,
+        'notify.payslip_share',
+        err,
+        `payrollItemId=${data.payrollItemId} | corrId=${data._meta?.correlationId}`,
       );
     }
   }

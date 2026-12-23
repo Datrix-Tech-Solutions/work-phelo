@@ -20,6 +20,7 @@ import {
   LinkEmployeeIdentityResult,
   EmailVerificationEvent,
   LoginOtpEvent,
+  ApprovalOtpEvent,
   InviteUserEvent,
   PasswordResetLinkEvent,
   RecruitmentEmployerUpdatedEvent,
@@ -346,6 +347,18 @@ export class RabbitMQPublisher {
     return this.publish(
       this.notificationClient,
       EventPatterns.NOTIFICATION_LOGIN_OTP,
+      data,
+      correlationId,
+    );
+  }
+
+  notificationApprovalOtp(
+    data: ApprovalOtpEvent,
+    correlationId?: string,
+  ): Promise<void> {
+    return this.publish(
+      this.notificationClient,
+      EventPatterns.NOTIFICATION_APPROVAL_OTP,
       data,
       correlationId,
     );

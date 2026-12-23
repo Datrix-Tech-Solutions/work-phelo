@@ -31,6 +31,7 @@ const SUMMARY = {
   name: true,
   description: true,
   type: true,
+  visibility: true,
   createdBy: true,
   createdByName: true,
   createdAt: true,
@@ -48,18 +49,26 @@ const DEFINITION_VERSION = 1;
 export class AnalyticsReportsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Saved reports are shared: everyone who can open Analytics sees all of them. */
-  list(tenantId: string) {
+  /** Reports the person may see: everyone's shared ones, and their own private ones. Nobody else's. */
+  private visibleTo(user: RequestUser) {
+    return {
+      tenantId: user.tenantId,
+      OR: [{ visibility: 'EVERYONE' }, { createdBy: user.id }],
+    };
+  }
+
+  list(user: RequestUser) {
     return this.prisma.analyticsReport.findMany({
-      where: { tenantId },
+      where: this.visibleTo(user),
       select: SUMMARY,
       orderBy: { updatedAt: 'desc' },
     });
   }
 
-  async get(tenantId: string, id: string) {
+  /** A private report that isn't theirs is "not found", admins included. */
+  async get(user: RequestUser, id: string) {
     const report = await this.prisma.analyticsReport.findFirst({
-      where: { id, tenantId },
+      where: { id, ...this.visibleTo(user) },
     });
     if (!report) throw new NotFoundException('Report not found');
     return report;
@@ -77,6 +86,7 @@ export class AnalyticsReportsService {
           description: dto.description?.trim() || null,
           type: dto.type,
           schemaVersion: DEFINITION_VERSION,
+          visibility: dto.visibility ?? 'PRIVATE',
           definition: this.toDefinition(dto.period, dto.blocks, dto.filters),
           createdBy: user.id,
           createdByName: user.firstName || user.email,
@@ -88,8 +98,18 @@ export class AnalyticsReportsService {
   }
 
   async update(user: RequestUser, id: string, dto: UpdateAnalyticsReportDto) {
-    const existing = await this.get(user.tenantId, id);
+    const existing = await this.get(user, id);
     this.assertCanChange(user, existing.createdBy);
+    // Who can see a report is the author's call alone, whatever an admin may otherwise change.
+    if (
+      dto.visibility !== undefined &&
+      dto.visibility !== existing.visibility &&
+      user.id !== existing.createdBy
+    ) {
+      throw new ForbiddenException(
+        'Only the person who saved this report can change who sees it.',
+      );
+    }
 
     const current = existing.definition as unknown as ReportDefinition;
     const type = dto.type ?? (existing.type as SaveAnalyticsReportDto['type']);
@@ -115,6 +135,7 @@ export class AnalyticsReportsService {
             : {}),
           type,
           schemaVersion: DEFINITION_VERSION,
+          ...(dto.visibility ? { visibility: dto.visibility } : {}),
           definition: this.toDefinition(period ?? undefined, blocks, filters),
         },
       });
@@ -124,7 +145,7 @@ export class AnalyticsReportsService {
   }
 
   async remove(user: RequestUser, id: string) {
-    const existing = await this.get(user.tenantId, id);
+    const existing = await this.get(user, id);
     this.assertCanChange(user, existing.createdBy);
     await this.prisma.analyticsReport.delete({ where: { id } });
     return { message: 'Report deleted' };

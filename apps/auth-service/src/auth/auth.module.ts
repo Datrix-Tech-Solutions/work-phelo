@@ -3,6 +3,8 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { AuthService } from './auth.service';
+import { ApprovalCodeInternalController } from './approval-code-internal.controller';
+import { ApprovalCodeService } from './approval-code.service';
 import { LoginCodeService } from './login-code.service';
 import { AuthController } from './auth.controller';
 import { RecruiterAuthController } from './recruiter-auth.controller';
@@ -27,10 +29,15 @@ import { RabbitMQModule } from '../messaging/rabbitmq.module';
     TenantsModule,
     RabbitMQModule,
   ],
-  controllers: [AuthController, RecruiterAuthController],
+  controllers: [
+    AuthController,
+    RecruiterAuthController,
+    ApprovalCodeInternalController,
+  ],
   providers: [
     AuthService,
     LoginCodeService,
+    ApprovalCodeService,
     RecruiterAuthService,
     JwtStrategy,
     GoogleStrategy,

@@ -245,8 +245,9 @@ it('rechecks the exact first Auth migration and catalog and rejects pending migr
     const assert = require('node:assert/strict');
     const { inspectDatabase, readPackage } = require(${JSON.stringify(runner)});
     const currentAuth = readPackage('apps/auth-service');
-    assert.equal(currentAuth.length, 37);
+    assert.equal(currentAuth.length, 38);
     assert.equal(currentAuth[36].name, '20261218100000_add_login_challenge');
+    assert.equal(currentAuth[37].name, '20261222100000_add_action_challenge');
     // Exercise the historical 36-migration first-rollout contract.
     const packaged = currentAuth.slice(0, 36);
     assert.equal(packaged.length, 36);
@@ -384,8 +385,9 @@ it('pins the coordinated release to exact migrations and validates safe resume s
     const { readPackage, assertCoordinatedHistory, inspectDatabase } =
       require('./.github/scripts/dev-erp-migrations.cjs');
     const currentAuth = readPackage('apps/auth-service');
-    assert.equal(currentAuth.length, 37);
+    assert.equal(currentAuth.length, 38);
     assert.equal(currentAuth[36].name, '20261218100000_add_login_challenge');
+    assert.equal(currentAuth[37].name, '20261222100000_add_action_challenge');
     // Historical coordinated mode must not admit new Auth migrations.
     const auth = currentAuth.slice(0, 36);
     const marketing = readPackage('apps/marketing-service');

@@ -205,8 +205,13 @@ export type ReportResult = TableResult | ChartResult | PivotResult;
  */
 export type SavedReportSource = 'platform' | 'hr';
 
+/** PRIVATE: only the author sees it, admins included. EVERYONE: anyone who can open Analytics. */
+export type ReportVisibility = 'PRIVATE' | 'EVERYONE';
+
 export interface SavedReportSummary {
   id: string;
+  /** Reports kept the old way (by HR) have none: they have always been seen by everyone. */
+  visibility?: ReportVisibility;
   /** Set when the reports are listed; a report fetched on its own doesn't say. */
   source?: SavedReportSource;
   name: string;

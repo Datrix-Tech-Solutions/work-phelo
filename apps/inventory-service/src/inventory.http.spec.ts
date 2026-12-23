@@ -9,6 +9,7 @@ import { AppModule } from './app.module';
 import { configureApplication } from './app.setup';
 import { PrismaService } from './prisma/prisma.service';
 import { InventoryService } from './inventory.service';
+import { ApprovalCodeClient } from './approval/approval-code.client';
 import { StockOutPurpose } from '../prisma/generated/client';
 
 const ADJUSTMENT_REASONS = [
@@ -59,7 +60,16 @@ describe('Inventory HTTP authorization and validation', () => {
     listReasons: jest.fn().mockResolvedValue([]),
     createReason: jest.fn().mockResolvedValue({ id }),
     updateReason: jest.fn().mockResolvedValue({ id }),
+    getPurchaseOrder: jest.fn(),
+    approvePurchaseOrder: jest.fn(),
+    getTransfer: jest.fn(),
+    approveTransfer: jest.fn(),
+    getMovementRequest: jest.fn(),
+    submitMovementRequest: jest.fn().mockResolvedValue({ id }),
+    approveMovementRequest: jest.fn(),
   };
+  const codes = { start: jest.fn(), verify: jest.fn() };
+  const inventorySettings = { findUnique: jest.fn(), upsert: jest.fn() };
   function headers(permission: string | string[], tenantId = 'tenant-a', enabled = true) {
     const token = jwt.sign({ sub: 'user-a', tenantId }, secret);
     const permissions = JSON.stringify(
@@ -98,9 +108,12 @@ describe('Inventory HTTP authorization and validation', () => {
       .useValue({
         stockLocation: { findMany: () => Promise.resolve([]) },
         stockLocationStaff: { findMany: () => Promise.resolve([]) },
+        inventorySettings,
       })
       .overrideProvider(InventoryService)
       .useValue(service)
+      .overrideProvider(ApprovalCodeClient)
+      .useValue(codes)
       .compile();
     app = module.createNestApplication({ bodyParser: false, logger: false });
     configureApplication(app);
@@ -120,7 +133,7 @@ describe('Inventory HTTP authorization and validation', () => {
     expect(itemSchema).toHaveProperty('properties.unitOfMeasureId');
     expect(itemSchema).toHaveProperty('properties.reorderLevel');
     expect(itemSchema).toHaveProperty('properties.sellingPrice');
-    expect(document.components?.schemas?.StockInDto).toHaveProperty('properties.dateReceived');
+    expect(document.components?.schemas?.StockInBatchDto).toHaveProperty('properties.dateReceived');
   });
 
   it.each([
@@ -128,8 +141,8 @@ describe('Inventory HTTP authorization and validation', () => {
     'units',
     'locations',
     'items',
-    'stock-in',
-    'stock-out',
+    'stock-movement-requests/stock-in',
+    'stock-movement-requests/stock-out',
     'stock-transfers',
   ])('denies unauthenticated %s', async (route) => {
     await request(app.getHttpServer())
@@ -142,8 +155,8 @@ describe('Inventory HTTP authorization and validation', () => {
     'units',
     'locations',
     'items',
-    'stock-in',
-    'stock-out',
+    'stock-movement-requests/stock-in',
+    'stock-movement-requests/stock-out',
     'stock-transfers',
   ])('denies missing %s permission', async (route) => {
     await request(app.getHttpServer())
@@ -240,14 +253,19 @@ describe('Inventory HTTP authorization and validation', () => {
         .expect(400);
     }
   });
+  /** One item's fields, as the one-line request the service takes. */
+  const asRequest = ({ itemId, quantity, unitCost, ...header }: Record<string, unknown>) => ({
+    ...header,
+    lines: [{ itemId, quantity, ...(unitCost === undefined ? {} : { unitCost }) }],
+  });
   const receipt = { itemId: id, locationId: id, quantity: '1', dateReceived: '2026-11-02' };
   it.each(['0', '0.0000', '-1', '1.00001', '100000000000000'])(
     'rejects quantity %s',
     async (quantity) => {
       await request(app.getHttpServer())
-        .post('/api/stock-in')
+        .post('/api/stock-movement-requests/stock-in')
         .set(headers('operations.inventory.stock-in:CREATE'))
-        .send({ ...receipt, quantity })
+        .send(asRequest({ ...receipt, quantity }))
         .expect(400);
     },
   );
@@ -259,21 +277,24 @@ describe('Inventory HTTP authorization and validation', () => {
     { unitOfMeasureId: id },
   ])('rejects invalid receipt %j', async (extra) => {
     await request(app.getHttpServer())
-      .post('/api/stock-in')
+      .post('/api/stock-movement-requests/stock-in')
       .set(headers('operations.inventory.stock-in:CREATE'))
-      .send({ ...receipt, ...extra })
+      .send(asRequest({ ...receipt, ...extra }))
       .expect(400);
   });
   it('passes only trusted creator/tenant and valid exact-decimal receipt fields', async () => {
     await request(app.getHttpServer())
-      .post('/api/stock-in')
+      .post('/api/stock-movement-requests/stock-in')
       .set(headers('operations.inventory.stock-in:CREATE'))
-      .send({ ...receipt, quantity: 1.25, unitCost: '0.1' })
+      .send(asRequest({ ...receipt, quantity: 1.25, unitCost: '0.1' }))
       .expect(201);
-    expect(service.stockIn).toHaveBeenCalledWith(
+    expect(service.submitMovementRequest).toHaveBeenCalledWith(
       'tenant-a',
       'user-a',
-      expect.objectContaining({ quantity: '1.25', unitCost: '0.1' }),
+      'STOCK_IN',
+      expect.objectContaining({
+        lines: [expect.objectContaining({ quantity: '1.25', unitCost: '0.1' })],
+      }),
     );
   });
 
@@ -361,29 +382,33 @@ describe('Inventory HTTP authorization and validation', () => {
     reason: 'DATA_CORRECTION',
   };
   it('requires authentication, CREATE permission and Operations for adjustments', async () => {
-    await request(app.getHttpServer()).post('/api/stock-adjustments').send(adjustment).expect(401);
     await request(app.getHttpServer())
-      .post('/api/stock-adjustments')
+      .post('/api/stock-movement-requests/adjustment')
+      .send(asRequest(adjustment))
+      .expect(401);
+    await request(app.getHttpServer())
+      .post('/api/stock-movement-requests/adjustment')
       .set(headers(''))
-      .send(adjustment)
+      .send(asRequest(adjustment))
       .expect(403);
     await request(app.getHttpServer())
-      .post('/api/stock-adjustments')
+      .post('/api/stock-movement-requests/adjustment')
       .set(headers('operations.inventory.adjustments:CREATE', 'tenant-a', false))
-      .send(adjustment)
+      .send(asRequest(adjustment))
       .expect(403);
-    expect(service.adjust).not.toHaveBeenCalled();
+    expect(service.submitMovementRequest).not.toHaveBeenCalled();
   });
   it.each(ADJUSTMENT_REASONS)('accepts adjustment reason %s', async (reason) => {
     for (const type of ['INCREASE', 'DECREASE']) {
       await request(app.getHttpServer())
-        .post('/api/stock-adjustments')
+        .post('/api/stock-movement-requests/adjustment')
         .set(headers('operations.inventory.adjustments:CREATE', 'tenant-b'))
-        .send({ ...adjustment, type, reason })
+        .send(asRequest({ ...adjustment, type, reason }))
         .expect(201);
-      expect(service.adjust).toHaveBeenLastCalledWith(
+      expect(service.submitMovementRequest).toHaveBeenLastCalledWith(
         'tenant-b',
         'user-a',
+        'ADJUSTMENT',
         expect.objectContaining({ type, reason }),
       );
     }
@@ -407,11 +432,11 @@ describe('Inventory HTTP authorization and validation', () => {
     { createdBy: 'spoof' },
   ])('rejects invalid adjustment payload %j', async (extra) => {
     await request(app.getHttpServer())
-      .post('/api/stock-adjustments')
+      .post('/api/stock-movement-requests/adjustment')
       .set(headers('operations.inventory.adjustments:CREATE'))
-      .send({ ...adjustment, ...extra })
+      .send(asRequest({ ...adjustment, ...extra }))
       .expect(400);
-    expect(service.adjust).not.toHaveBeenCalled();
+    expect(service.submitMovementRequest).not.toHaveBeenCalled();
   });
   it('requires items VIEW for balance reporting and validates status', async () => {
     await request(app.getHttpServer()).get('/api/stock-balances').set(headers('')).expect(403);
@@ -469,24 +494,33 @@ describe('Inventory HTTP authorization and validation', () => {
     'accepts purpose %s and trusted tenant/creator',
     async (purpose) => {
       await request(app.getHttpServer())
-        .post('/api/stock-out')
+        .post('/api/stock-movement-requests/stock-out')
         .set(headers('operations.inventory.stock-out:CREATE', 'tenant-b'))
-        .send({ ...issue, purpose, recipient: 'Team', reference: 'ISSUE-1', notes: 'Approved use' })
+        .send(
+          asRequest({
+            ...issue,
+            purpose,
+            recipient: 'Team',
+            reference: 'ISSUE-1',
+            notes: 'Approved use',
+          }),
+        )
         .expect(201);
-      expect(service.stockOut).toHaveBeenCalledWith(
+      expect(service.submitMovementRequest).toHaveBeenCalledWith(
         'tenant-b',
         'user-a',
+        'STOCK_OUT',
         expect.objectContaining({ purpose, recipient: 'Team' }),
       );
     },
   );
   it.each([undefined, null, ''])('requires Stock Out purpose %p', async (purpose) => {
     await request(app.getHttpServer())
-      .post('/api/stock-out')
+      .post('/api/stock-movement-requests/stock-out')
       .set(headers('operations.inventory.stock-out:CREATE'))
-      .send({ ...issue, purpose })
+      .send(asRequest({ ...issue, purpose }))
       .expect(400);
-    expect(service.stockOut).not.toHaveBeenCalled();
+    expect(service.submitMovementRequest).not.toHaveBeenCalled();
   });
   it.each(['stock-transfers', 'stock-transfer-batches', 'stock-movement-requests/transfer'])(
     'no longer moves stock between warehouses in one step through %s',
@@ -500,19 +534,47 @@ describe('Inventory HTTP authorization and validation', () => {
       expect(service.transferBatch).not.toHaveBeenCalled();
     },
   );
-  it.each(['stock-out', 'stock-transfers'])('denies disabled Operations on %s', async (route) => {
-    const resource = route === 'stock-out' ? 'stock-out' : 'transfers';
+  it.each([
+    'stock-in',
+    'stock-in-batches',
+    'stock-out',
+    'stock-out-batches',
+    'stock-adjustments',
+    'stock-adjustment-batches',
+  ])('no longer changes stock without an approval through %s', async (route) => {
     await request(app.getHttpServer())
       .post('/api/' + route)
-      .set(headers('operations.inventory.' + resource + ':CREATE', 'tenant-a', false))
-      .send(route === 'stock-out' ? issue : transfer)
-      .expect(403);
+      .set(
+        headers(
+          ['stock-in', 'stock-out', 'adjustments'].map(
+            (area) => `operations.inventory.${area}:CREATE`,
+          ),
+        ),
+      )
+      .send({})
+      .expect(410);
+    for (const method of ['stockIn', 'stockInBatch', 'stockOut', 'stockOutBatch'] as const) {
+      expect(service[method]).not.toHaveBeenCalled();
+    }
+    expect(service.adjust).not.toHaveBeenCalled();
+    expect(service.adjustBatch).not.toHaveBeenCalled();
   });
+  it.each(['stock-movement-requests/stock-out', 'stock-transfers'])(
+    'denies disabled Operations on %s',
+    async (route) => {
+      const resource = route === 'stock-transfers' ? 'transfers' : 'stock-out';
+      await request(app.getHttpServer())
+        .post('/api/' + route)
+        .set(headers('operations.inventory.' + resource + ':CREATE', 'tenant-a', false))
+        .send(route === 'stock-transfers' ? transfer : asRequest(issue))
+        .expect(403);
+    },
+  );
   it.each(['0', '-1', '1.00001'])('rejects invalid issue quantity %s', async (quantity) => {
     await request(app.getHttpServer())
-      .post('/api/stock-out')
+      .post('/api/stock-movement-requests/stock-out')
       .set(headers('operations.inventory.stock-out:CREATE'))
-      .send({ ...issue, quantity })
+      .send(asRequest({ ...issue, quantity }))
       .expect(400);
   });
   it.each([
@@ -524,9 +586,9 @@ describe('Inventory HTTP authorization and validation', () => {
     { unitCost: '2' },
   ])('rejects invalid or caller-owned issue fields %j', async (extra) => {
     await request(app.getHttpServer())
-      .post('/api/stock-out')
+      .post('/api/stock-movement-requests/stock-out')
       .set(headers('operations.inventory.stock-out:CREATE'))
-      .send({ ...issue, ...extra })
+      .send(asRequest({ ...issue, ...extra }))
       .expect(400);
   });
   it.each([
@@ -572,9 +634,9 @@ describe('Inventory HTTP authorization and validation', () => {
     ];
     const batches = [
       {
-        route: 'stock-in-batches',
+        route: 'stock-movement-requests/stock-in',
         permission: 'operations.inventory.stock-in:CREATE',
-        method: 'stockInBatch' as const,
+        kind: 'STOCK_IN',
         body: {
           locationId: id,
           dateReceived: '2026-11-04',
@@ -582,15 +644,15 @@ describe('Inventory HTTP authorization and validation', () => {
         },
       },
       {
-        route: 'stock-out-batches',
+        route: 'stock-movement-requests/stock-out',
         permission: 'operations.inventory.stock-out:CREATE',
-        method: 'stockOutBatch' as const,
+        kind: 'STOCK_OUT',
         body: { locationId: id, date: '2026-11-04', purpose: StockOutPurpose.SALE, lines },
       },
       {
-        route: 'stock-adjustment-batches',
+        route: 'stock-movement-requests/adjustment',
         permission: 'operations.inventory.adjustments:CREATE',
-        method: 'adjustBatch' as const,
+        kind: 'ADJUSTMENT',
         body: {
           locationId: id,
           type: 'DECREASE',
@@ -603,7 +665,7 @@ describe('Inventory HTTP authorization and validation', () => {
 
     it.each(batches)(
       'requires authentication, CREATE permission and Operations on $route',
-      async ({ route, permission, method, body }) => {
+      async ({ route, permission, body }) => {
         await request(app.getHttpServer())
           .post('/api/' + route)
           .send(body)
@@ -618,24 +680,26 @@ describe('Inventory HTTP authorization and validation', () => {
           .set(headers(permission, 'tenant-a', false))
           .send(body)
           .expect(403);
-        expect(service[method]).not.toHaveBeenCalled();
+        expect(service.submitMovementRequest).not.toHaveBeenCalled();
       },
     );
 
     it.each(batches)(
       'accepts a valid batch on $route',
-      async ({ route, permission, method, body }) => {
+      async ({ route, permission, kind, body }) => {
         await request(app.getHttpServer())
           .post('/api/' + route)
           .set(headers(permission, 'tenant-b'))
           .send(body)
           .expect(201);
-        expect(service[method]).toHaveBeenCalledWith(
+        expect(service.submitMovementRequest).toHaveBeenCalledWith(
           'tenant-b',
           'user-a',
+          kind,
           expect.objectContaining({ lines: expect.any(Array) as unknown[] }),
         );
-        const [, , sent] = service[method].mock.calls[0] as [
+        const [, , , sent] = service.submitMovementRequest.mock.calls[0] as [
+          string,
           string,
           string,
           { lines: { itemId: string }[] },
@@ -645,41 +709,38 @@ describe('Inventory HTTP authorization and validation', () => {
       },
     );
 
-    it.each(batches)(
-      'rejects an invalid batch on $route',
-      async ({ route, permission, method, body }) => {
-        const bad: Record<string, unknown>[] = [
-          { ...body, lines: [] },
-          { ...body, lines: undefined },
-          { ...body, lines: 'nope' },
-          { ...body, lines: Array.from({ length: 101 }, () => ({ itemId: id, quantity: '1' })) },
-          { ...body, lines: [{ itemId: id, quantity: '0' }] },
-          { ...body, lines: [{ itemId: id, quantity: '-1' }] },
-          { ...body, lines: [{ itemId: id, quantity: '1.00001' }] },
-          { ...body, lines: [{ quantity: '1' }] },
-          { ...body, lines: [{ itemId: 'not-a-uuid', quantity: '1' }] },
-          { ...body, lines: [{ itemId: id, quantity: '1', tenantId: 'spoof' }] },
-          { ...body, lines: [{ itemId: id, quantity: '1', batchId: 'spoof' }] },
-          { ...body, itemId: id },
-          { ...body, quantity: '1' },
-          { ...body, batchId: 'spoof' },
-          { ...body, tenantId: 'spoof' },
-        ];
-        for (const payload of bad) {
-          await request(app.getHttpServer())
-            .post('/api/' + route)
-            .set(headers(permission))
-            .send(payload)
-            .expect(400);
-        }
-        expect(service[method]).not.toHaveBeenCalled();
-      },
-    );
+    it.each(batches)('rejects an invalid batch on $route', async ({ route, permission, body }) => {
+      const bad: Record<string, unknown>[] = [
+        { ...body, lines: [] },
+        { ...body, lines: undefined },
+        { ...body, lines: 'nope' },
+        { ...body, lines: Array.from({ length: 101 }, () => ({ itemId: id, quantity: '1' })) },
+        { ...body, lines: [{ itemId: id, quantity: '0' }] },
+        { ...body, lines: [{ itemId: id, quantity: '-1' }] },
+        { ...body, lines: [{ itemId: id, quantity: '1.00001' }] },
+        { ...body, lines: [{ quantity: '1' }] },
+        { ...body, lines: [{ itemId: 'not-a-uuid', quantity: '1' }] },
+        { ...body, lines: [{ itemId: id, quantity: '1', tenantId: 'spoof' }] },
+        { ...body, lines: [{ itemId: id, quantity: '1', batchId: 'spoof' }] },
+        { ...body, itemId: id },
+        { ...body, quantity: '1' },
+        { ...body, batchId: 'spoof' },
+        { ...body, tenantId: 'spoof' },
+      ];
+      for (const payload of bad) {
+        await request(app.getHttpServer())
+          .post('/api/' + route)
+          .set(headers(permission))
+          .send(payload)
+          .expect(400);
+      }
+      expect(service.submitMovementRequest).not.toHaveBeenCalled();
+    });
 
     it('allows a unit cost on stock-in batch lines only', async () => {
       const line = { itemId: id, quantity: '1', unitCost: '2' };
       await request(app.getHttpServer())
-        .post('/api/stock-out-batches')
+        .post('/api/stock-movement-requests/stock-out')
         .set(headers('operations.inventory.stock-out:CREATE'))
         .send({ ...batches[1].body, lines: [line] })
         .expect(400);
@@ -806,20 +867,21 @@ describe('Inventory HTTP authorization and validation', () => {
         lines: [{ itemId: id, quantity: '2', variant: 'Red' }],
       };
       await request(app.getHttpServer())
-        .post('/api/stock-in-batches')
+        .post('/api/stock-movement-requests/stock-in')
         .set(headers('operations.inventory.stock-in:CREATE', 'tenant-b'))
         .send(body)
         .expect(201);
-      expect(service.stockInBatch).toHaveBeenLastCalledWith(
+      expect(service.submitMovementRequest).toHaveBeenLastCalledWith(
         'tenant-b',
         'user-a',
+        'STOCK_IN',
         expect.objectContaining({
           lines: [expect.objectContaining({ itemId: id, variant: 'Red' })],
         }),
       );
       for (const variant of ['', 'V'.repeat(101)]) {
         await request(app.getHttpServer())
-          .post('/api/stock-in-batches')
+          .post('/api/stock-movement-requests/stock-in')
           .set(headers('operations.inventory.stock-in:CREATE'))
           .send({ ...body, lines: [{ itemId: id, quantity: '2', variant }] })
           .expect(400);
@@ -852,5 +914,90 @@ describe('Inventory HTTP authorization and validation', () => {
         .send({ name: '' })
         .expect(400);
     });
+  });
+
+  describe.each([
+    {
+      route: 'purchase-orders',
+      permission: 'operations.inventory.stock-in:EDIT',
+      action: 'PURCHASE_ORDER',
+      find: 'getPurchaseOrder',
+      approve: 'approvePurchaseOrder',
+      record: { locationId: id, reference: 'PO-1', updatedAt: new Date(0) },
+    },
+    {
+      route: 'transfers',
+      permission: 'operations.inventory.transfers:EDIT',
+      action: 'TRANSFER',
+      find: 'getTransfer',
+      approve: 'approveTransfer',
+      record: { sourceLocationId: id, reference: 'TR-1', updatedAt: new Date(0) },
+    },
+    {
+      route: 'stock-movement-requests',
+      permission: 'operations.inventory.stock-in:EDIT',
+      action: 'STOCK_MOVEMENT',
+      find: 'getMovementRequest',
+      approve: 'approveMovementRequest',
+      record: { kind: 'STOCK_IN', payload: { locationId: id }, createdAt: new Date(0) },
+    },
+  ] as const)('approving $route', ({ route, permission, action, find, approve, record }) => {
+    const proof = { challengeToken: 'a'.repeat(64), code: '123456' };
+    const post = (path: string, body: object, held: string = permission) =>
+      request(app.getHttpServer())
+        .post(`/api/${route}/${id}/${path}`)
+        .set(headers(held))
+        .send(body);
+
+    beforeEach(() => {
+      service[find].mockResolvedValue(record);
+      service[approve].mockResolvedValue({ id });
+    });
+
+    it('is refused without a code', async () => {
+      await post('approve', {}).expect(422);
+      expect(service[approve]).not.toHaveBeenCalled();
+    });
+
+    it('is refused with a wrong code', async () => {
+      codes.verify.mockResolvedValue({ ok: false, reason: 'WRONG_CODE', attemptsLeft: 4 });
+      await post('approve', proof).expect(422);
+      expect(service[approve]).not.toHaveBeenCalled();
+    });
+
+    it('goes through once the code is accepted for this record', async () => {
+      codes.verify.mockResolvedValue({ ok: true });
+      await post('approve', proof).expect(200);
+      expect(codes.verify).toHaveBeenCalledWith(
+        'tenant-a',
+        expect.objectContaining({ userId: 'user-a', action, subjectId: id, ...proof }),
+      );
+      expect(service[approve]).toHaveBeenCalled();
+    });
+
+    it('sends a code only to someone who may approve', async () => {
+      codes.start.mockResolvedValue({
+        ok: true,
+        challengeToken: proof.challengeToken,
+        maskedEmail: 'a***@example.test',
+      });
+      await post('approval-code', {}).expect(200);
+      codes.start.mockClear();
+      await post('approval-code', {}, permission.replace(':EDIT', ':CREATE')).expect(403);
+      expect(codes.start).not.toHaveBeenCalled();
+    });
+  });
+
+  it('lets only a company admin change whether codes are needed', async () => {
+    const held = 'operations.inventory.stock-in:EDIT';
+    const server = () => request(app.getHttpServer());
+    await server().get('/api/approval-settings').set(headers(held)).expect(200);
+    await server()
+      .put('/api/approval-settings')
+      .set(headers(held))
+      .send({ requireCode: false })
+      .expect(403);
+    await server().post('/api/approval-settings/approval-code').set(headers(held)).expect(403);
+    expect(inventorySettings.upsert).not.toHaveBeenCalled();
   });
 });

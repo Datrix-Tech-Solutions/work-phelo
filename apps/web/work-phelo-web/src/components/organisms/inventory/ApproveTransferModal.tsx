@@ -1,5 +1,6 @@
 'use client';
 
+import { useApprovalVerification } from '@/hooks/inventory/useApprovalVerification';
 import { Modal } from '@/components/organisms/shared/Modal';
 import { Button } from '@/components/atoms/Button';
 import { useInventoryItems } from '@/hooks/inventory/useInventoryItems';
@@ -24,83 +25,90 @@ export function ApproveTransferModal({ transfer, onClose }: ApproveTransferModal
   const unitSymbol = useUnitSymbol();
   const { approveTransfer, isApproving } = useTransfers();
 
-  const approve = async () => {
+  const { verifyThen, isVerifying, verificationModal } = useApprovalVerification();
+  const approve = () => {
     if (!transfer) return;
-    try {
-      await approveTransfer(transfer.id);
-      toast.success('Transfer approved and the stock sent');
-      onClose();
-    } catch (err) {
-      toast.error(extractError(err, 'Could not approve the transfer'));
-    }
+    verifyThen({
+      path: `/transfers/${transfer.id}`,
+      subject: transfer.reference,
+      approve: async (proof) => {
+        await approveTransfer(transfer.id, proof);
+        toast.success('Transfer approved and the stock sent');
+        onClose();
+      },
+      onFailed: (err) => toast.error(extractError(err, 'Could not approve the transfer')),
+    });
   };
 
   return (
-    <Modal
-      isOpen={transfer !== null}
-      onClose={onClose}
-      title={transfer ? `Approve ${transfer.reference}` : 'Approve Transfer'}
-      description={
-        transfer
-          ? `Approving sends the stock out of ${transfer.sourceName} now. It reaches ${transfer.destinationName} when it is received.`
-          : undefined
-      }
-      width="max-w-xl"
-      footer={
-        <div className="flex justify-end gap-3">
-          <Button variant="outline" onClick={onClose} disabled={isApproving}>
-            Close
-          </Button>
-          <Button onClick={approve} isLoading={isApproving} loadingText="Approving...">
-            Approve
-          </Button>
-        </div>
-      }
-    >
-      {transfer && (
-        <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-3 gap-4">
-            <Detail label="From" value={transfer.sourceName} />
-            <Detail label="To" value={transfer.destinationName} />
-            <Detail label="Transfer Date" value={formatDate(transfer.date)} />
+    <>
+      <Modal
+        isOpen={transfer !== null && !isVerifying}
+        onClose={onClose}
+        title={transfer ? `Approve ${transfer.reference}` : 'Approve Transfer'}
+        description={
+          transfer
+            ? `Approving sends the stock out of ${transfer.sourceName} now. It reaches ${transfer.destinationName} when it is received.`
+            : undefined
+        }
+        width="max-w-xl"
+        footer={
+          <div className="flex justify-end gap-3">
+            <Button variant="outline" onClick={onClose} disabled={isApproving}>
+              Close
+            </Button>
+            <Button onClick={approve} isLoading={isApproving} loadingText="Approving...">
+              Approve
+            </Button>
           </div>
-          <div className="overflow-hidden rounded-xl border border-gray-200">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-gray-50 text-xs font-bold text-gray-900">
-                <tr>
-                  <th className="px-3 py-2">Item</th>
-                  <th className="px-3 py-2 text-right">Quantity</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-200">
-                {transfer.lines.map((l) => {
-                  const item = items.find((i) => i.id === l.itemId);
-                  return (
-                    <tr key={l.id}>
-                      <td className="px-3 py-2">
-                        <span className="block font-semibold text-gray-900">
-                          {item?.name ?? 'Item'}
-                        </span>
-                        {l.variant && <span className="text-xs text-gray-500">{l.variant}</span>}
-                      </td>
-                      <td className="px-3 py-2 text-right font-semibold text-gray-900">
-                        {formatNumber(l.requestedQuantity)} {unitSymbol(item?.unitId)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        }
+      >
+        {transfer && (
+          <div className="flex flex-col gap-4">
+            <div className="grid grid-cols-3 gap-4">
+              <Detail label="From" value={transfer.sourceName} />
+              <Detail label="To" value={transfer.destinationName} />
+              <Detail label="Transfer Date" value={formatDate(transfer.date)} />
+            </div>
+            <div className="overflow-hidden rounded-xl border border-gray-200">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-gray-50 text-xs font-bold text-gray-900">
+                  <tr>
+                    <th className="px-3 py-2">Item</th>
+                    <th className="px-3 py-2 text-right">Quantity</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {transfer.lines.map((l) => {
+                    const item = items.find((i) => i.id === l.itemId);
+                    return (
+                      <tr key={l.id}>
+                        <td className="px-3 py-2">
+                          <span className="block font-semibold text-gray-900">
+                            {item?.name ?? 'Item'}
+                          </span>
+                          {l.variant && <span className="text-xs text-gray-500">{l.variant}</span>}
+                        </td>
+                        <td className="px-3 py-2 text-right font-semibold text-gray-900">
+                          {formatNumber(l.requestedQuantity)} {unitSymbol(item?.unitId)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {transfer.notes && (
+              <p className="text-sm text-gray-600">
+                <span className="font-semibold text-gray-900">Notes: </span>
+                {transfer.notes}
+              </p>
+            )}
           </div>
-          {transfer.notes && (
-            <p className="text-sm text-gray-600">
-              <span className="font-semibold text-gray-900">Notes: </span>
-              {transfer.notes}
-            </p>
-          )}
-        </div>
-      )}
-    </Modal>
+        )}
+      </Modal>
+      {verificationModal}
+    </>
   );
 }
 

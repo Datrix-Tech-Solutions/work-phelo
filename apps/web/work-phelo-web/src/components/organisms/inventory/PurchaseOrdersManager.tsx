@@ -1,5 +1,6 @@
 'use client';
 
+import { useApprovalVerification } from '@/hooks/inventory/useApprovalVerification';
 import { useCrumbs } from '@/hooks/inventory/useCrumbs';
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -44,14 +45,17 @@ export function PurchaseOrdersManager({
   const [rejectTarget, setRejectTarget] = useState<PurchaseOrder | null>(null);
   const toast = useToast();
   const { approvePurchaseOrder } = usePurchaseOrders();
-  const approve = async (order: PurchaseOrder) => {
-    try {
-      await approvePurchaseOrder(order.id);
-      toast.success('Purchase order approved');
-    } catch (err) {
-      toast.error(extractError(err, 'Could not approve the order'));
-    }
-  };
+  const { verifyThen, verificationModal } = useApprovalVerification();
+  const approve = (order: PurchaseOrder) =>
+    verifyThen({
+      path: `/purchase-orders/${order.id}`,
+      subject: order.reference,
+      approve: async (proof) => {
+        await approvePurchaseOrder(order.id, proof);
+        toast.success('Purchase order approved');
+      },
+      onFailed: (err) => toast.error(extractError(err, 'Could not approve the order')),
+    });
   const invoiceTarget = purchaseOrders.find((o) => o.id === invoiceId) ?? null;
   const receiveTarget = purchaseOrders.find((o) => o.id === receiveId) ?? null;
 
@@ -86,6 +90,7 @@ export function PurchaseOrdersManager({
       <ClosePurchaseOrderModal order={closeTarget} onClose={() => setCloseTarget(null)} />
       <RejectPurchaseOrderModal order={rejectTarget} onClose={() => setRejectTarget(null)} />
       <CancelPurchaseOrderModal order={cancelTarget} onClose={() => setCancelTarget(null)} />
+      {verificationModal}
     </>
   );
 }

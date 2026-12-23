@@ -6,7 +6,16 @@ import { Download, Loader2 } from 'lucide-react';
 import { Icons } from '@/components/atoms/icons';
 import { Button } from '@/components/atoms/Button';
 import { Column, DataTable } from '@/components/organisms/shared/DataTable';
-import { usePayrollRun, useMarkPayrollPaid, usePayrollSettlementStatus } from '@/hooks';
+import {
+  usePayrollRun,
+  useMarkPayrollPaid,
+  usePayrollSettlementStatus,
+  useSharePayslip,
+  useSharePayrollRunPayslips,
+} from '@/hooks';
+import { usePermission } from '@/hooks/hr/usePermission';
+import { Permission } from '@/lib/permissionMap';
+import { TableButton } from '@/components/atoms/TableButton';
 import { useToast } from '@/hooks/useToast';
 import { extractError } from '@/lib/extractError';
 import { PayrollItem, PayrollLedgerLineStatus, PayrollRunDetail } from '@/types/hr';
@@ -21,6 +30,7 @@ import {
   formatPayrollMoney,
   getPayrollLabels,
   normalizePayrollCountry,
+  itemTierAmount,
 } from '@/lib/payrollDisplay';
 
 function DownloadAllMenu({ detail, label }: { detail: PayrollRunDetail; label: string }) {
@@ -278,6 +288,66 @@ export default function PayrollHistoryDetailPage({
 
   const hasBoth = salaryItems.length > 0 && commissionItems.length > 0;
 
+  // ── Share payslips by email ─────────────────────────────────────────────────
+  // The server builds each PDF from the stored figures and emails it.
+  const canShare = usePermission(Permission.RUN_PAYROLL) && isPaid;
+  const { mutateAsync: sharePayslip } = useSharePayslip();
+  const { mutateAsync: shareRun, isPending: sharingAll } = useSharePayrollRunPayslips();
+  const [sharingIds, setSharingIds] = useState<string[]>([]);
+
+  const handleShareOne = async (item: PayrollItem) => {
+    const name = item.employee
+      ? `${item.employee.firstName} ${item.employee.lastName}`
+      : 'employee';
+    setSharingIds((ids) => [...ids, item.id]);
+    try {
+      await sharePayslip(item.id);
+      toast.success(`Payslip for ${name} is on its way`);
+    } catch (err) {
+      toast.error(extractError(err, `Could not share the payslip for ${name}`));
+    } finally {
+      setSharingIds((ids) => ids.filter((id) => id !== item.id));
+    }
+  };
+
+  const handleShareAll = async () => {
+    const count = run?.items?.length ?? 0;
+    if (count === 0) return;
+    if (!window.confirm(`Email each employee their ${periodLabel} payslip (${count})?`)) return;
+    try {
+      const { queued, noEmail, failed } = await shareRun(runId);
+      const problems = [
+        noEmail ? `${noEmail} without an email address` : '',
+        failed ? `${failed} failed` : '',
+      ].filter(Boolean);
+      if (problems.length) toast.error(`Sent ${queued} of ${count} (${problems.join(', ')})`);
+      else toast.success(`Sent ${queued} payslip${queued === 1 ? '' : 's'}`);
+    } catch (err) {
+      toast.error(extractError(err, 'Could not share the payslips'));
+    }
+  };
+
+  const shareColumn: Column<PayrollItem>[] = canShare
+    ? [
+        {
+          key: 'share',
+          label: '',
+          width: '90px',
+          render: (row) => (
+            <TableButton
+              variant="blue"
+              tooltip="Email this payslip to the employee"
+              isLoading={sharingIds.includes(row.id)}
+              disabled={sharingAll || sharingIds.includes(row.id)}
+              onClick={() => handleShareOne(row)}
+            >
+              Share
+            </TableButton>
+          ),
+        },
+      ]
+    : [];
+
   // ── Salary columns ──────────────────────────────────────────────────────────
   const salaryColumns: Column<PayrollItem>[] = [
     {
@@ -319,13 +389,13 @@ export default function PayrollHistoryDetailPage({
             key: 'tier1Contribution',
             label: 'Tier 1 (0.5%)',
             width: '100px',
-            render: (row: PayrollItem) => money(row.tier1Contribution),
+            render: (row: PayrollItem) => money(itemTierAmount(row, 1)),
           },
           {
             key: 'tier2Contribution',
             label: 'Tier 2 (5%)',
             width: '100px',
-            render: (row: PayrollItem) => money(row.tier2Contribution),
+            render: (row: PayrollItem) => money(itemTierAmount(row, 2)),
           },
         ]
       : [
@@ -428,7 +498,19 @@ export default function PayrollHistoryDetailPage({
 
         {run &&
           (isPaid ? (
-            <DownloadAllMenu detail={run} label={fileLabel} />
+            <div className="flex items-center gap-2">
+              {canShare && (
+                <Button
+                  variant="outline"
+                  onClick={handleShareAll}
+                  isLoading={sharingAll}
+                  loadingText="Sending…"
+                >
+                  Share payslips
+                </Button>
+              )}
+              <DownloadAllMenu detail={run} label={fileLabel} />
+            </div>
           ) : settlementStatus ? (
             <SettlementProgress
               netPay={settlementStatus.netPay}
@@ -449,7 +531,7 @@ export default function PayrollHistoryDetailPage({
             <p className="text-xs font-semibold text-gray-400 uppercase tracking-widest">Salary</p>
           )}
           <DataTable
-            columns={salaryColumns}
+            columns={[...salaryColumns, ...shareColumn]}
             data={salaryItems}
             isLoading={isLoading}
             currentPage={1}
@@ -468,7 +550,7 @@ export default function PayrollHistoryDetailPage({
             </p>
           )}
           <DataTable
-            columns={commissionColumns}
+            columns={[...commissionColumns, ...shareColumn]}
             data={commissionItems}
             isLoading={isLoading}
             currentPage={1}

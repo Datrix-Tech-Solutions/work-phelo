@@ -102,6 +102,9 @@ jobs:
       - name: Payroll engine copies
         run: npm run check-payroll-engine
 
+      - name: Payslip PDF copies
+        run: npm run check-payslip-pdf
+
   lint:
     runs-on: ubuntu-latest
     steps:

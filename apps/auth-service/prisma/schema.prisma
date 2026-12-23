@@ -490,6 +490,7 @@ model User {
   tenantBankAccountsUpdated TenantBankAccount[]      @relation("TenantBankAccountUpdatedBy")
   documents                 UserDocument[]
   loginChallenges           LoginChallenge[]
+  actionChallenges          ActionChallenge[]
 
   @@unique([tenantId, email])
   @@schema("w_auth")
@@ -574,6 +575,27 @@ model LoginChallenge {
   @@schema("w_auth")
 }
 
+/// An emailed code confirming one action on one record, such as approving an order.
+model ActionChallenge {
+  id             String    @id @default(uuid())
+  userId         String
+  tokenHash      String    @unique
+  codeHash       String
+  action         String
+  subjectId      String
+  /// Changes when the record is edited, which voids a code sent before the edit.
+  subjectVersion String
+  attempts       Int       @default(0)
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@schema("w_auth")
+}
+
 model SocialAccount {
   id         String         @id @default(uuid())
   userId     String
@@ -647,6 +669,9 @@ model AnalyticsReport {
   /// The shape of `definition`, so it can grow without breaking reports saved before.
   schemaVersion Int      @default(1)
   definition    Json
+  /// PRIVATE (only the author can see it, admins included) or EVERYONE (anyone who can open
+  /// Analytics can see it; only the author or an admin can change it).
+  visibility    String   @default("PRIVATE")
   createdBy     String
   createdByName String
   createdAt     DateTime @default(now())

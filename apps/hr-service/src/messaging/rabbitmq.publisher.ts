@@ -47,6 +47,7 @@ import {
   AnnouncementPublishedEvent,
   PayrollApprovalRequestedEvent,
   PayrollDecisionEvent,
+  PayslipShareEvent,
   InAppNotificationCreateEvent,
 } from '@work-phelo/types';
 
@@ -703,6 +704,18 @@ export class RabbitMQPublisher {
     return this.publish(
       this.notificationClient,
       EventPatterns.NOTIFY_PAYROLL_APPROVAL_REQUESTED,
+      data,
+      correlationId,
+    );
+  }
+
+  notificationPayslipShare(
+    data: PayslipShareEvent,
+    correlationId?: string,
+  ): Promise<void> {
+    return this.publish(
+      this.notificationClient,
+      EventPatterns.NOTIFY_PAYSLIP_SHARE,
       data,
       correlationId,
     );

@@ -1,5 +1,6 @@
 'use client';
 
+import { useApprovalVerification } from '@/hooks/inventory/useApprovalVerification';
 import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
@@ -214,15 +215,23 @@ export function TransferOrderPanel({ isOpen, onClose, transfer }: TransferOrderP
     }
   };
 
-  const approveNow = async () => {
+  const { verifyThen, isVerifying, verificationModal } = useApprovalVerification();
+  const approveNow = () => {
     if (!justPlaced) return;
-    try {
-      await approveTransfer(justPlaced.id);
-      toast.success('Transfer approved');
-    } catch (err) {
-      toast.error(extractError(err, 'Could not approve the transfer'));
-    }
-    setJustPlaced(null);
+    const { id, reference } = justPlaced;
+    verifyThen({
+      path: `/transfers/${id}`,
+      subject: reference ?? 'the transfer',
+      approve: async (proof) => {
+        await approveTransfer(id, proof);
+        toast.success('Transfer approved');
+        setJustPlaced(null);
+      },
+      onFailed: (err) => {
+        toast.error(extractError(err, 'Could not approve the transfer'));
+        setJustPlaced(null);
+      },
+    });
   };
 
   return (
@@ -425,7 +434,7 @@ export function TransferOrderPanel({ isOpen, onClose, transfer }: TransferOrderP
         </div>
       </SidePanel>
       <ApprovePromptModal
-        isOpen={justPlaced !== null}
+        isOpen={justPlaced !== null && !isVerifying}
         title="Transfer Created"
         description={`${justPlaced?.reference ?? 'The transfer'} is waiting for approval. Approving it sends the stock from the source. Approve it now?`}
         isApproving={isApproving}
@@ -435,6 +444,7 @@ export function TransferOrderPanel({ isOpen, onClose, transfer }: TransferOrderP
           setJustPlaced(null);
         }}
       />
+      {verificationModal}
     </>
   );
 }

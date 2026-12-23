@@ -23,6 +23,7 @@ import { RequireModule } from './auth/decorators/module.decorator';
 import { RequireAnyPermission, RequirePermissions } from './auth/decorators/permissions.decorator';
 import { StockMovementRequestKind, StockMovementType } from '../prisma/generated/client';
 import { InventoryService } from './inventory.service';
+import { ApprovalCodeService } from './approval/approval-code.service';
 import { assertAt, assertRole, canAt, WarehouseAccess } from './warehouse-access/warehouse-access';
 import { WarehouseAccessGuard, WarehouseRequest } from './warehouse-access/warehouse-access.guard';
 import {
@@ -35,13 +36,13 @@ import {
   ItemDto,
   BulkImportItemsDto,
   SupplierPaymentDto,
+  ApprovalDto,
   RejectionDto,
   PurchaseInvoiceDto,
   StockInCorrectionDto,
   StockOutCorrectionDto,
   StockAdjustmentCorrectionDto,
   UpdateItemDto,
-  StockInDto,
   PurchaseOrderDto,
   TransferOrderDto,
   ReceiveTransferDto,
@@ -50,8 +51,6 @@ import {
   StockInBatchDto,
   StockOutBatchDto,
   StockAdjustmentBatchDto,
-  StockOutDto,
-  StockAdjustmentDto,
   StockBalanceQueryDto,
   StockLotQueryDto,
   PartyDto,
@@ -72,6 +71,11 @@ type UserRequest = { user: RequestUser };
 const STOCK = 'operations.inventory';
 const TRANSFER_PROCESS =
   'Stock moves between warehouses through a transfer order: create it, approve it, then receive it.';
+const DIRECT_PROCESS =
+  'Stock only changes through an approval: submit a stock movement request and have it approved.';
+const directPostingRemoved = (): never => {
+  throw new GoneException(DIRECT_PROCESS);
+};
 const instantTransferRemoved = (): never => {
   throw new GoneException(TRANSFER_PROCESS);
 };
@@ -264,27 +268,23 @@ export class StockController {
   constructor(private readonly service: InventoryService) {}
   @Post('stock-in')
   @RequirePermissions('operations.inventory.stock-in:CREATE')
-  receive(@Req() req: WarehouseRequest, @Body() dto: StockInDto) {
-    assertAt(req.warehouse, [`${STOCK}.stock-in:CREATE`], dto.locationId);
-    return this.service.stockIn(req.user.tenantId, req.user.id, dto);
+  receive() {
+    return directPostingRemoved();
   }
   @Post('stock-in-batches')
   @RequirePermissions('operations.inventory.stock-in:CREATE')
-  receiveBatch(@Req() req: WarehouseRequest, @Body() dto: StockInBatchDto) {
-    assertAt(req.warehouse, [`${STOCK}.stock-in:CREATE`], dto.locationId);
-    return this.service.stockInBatch(req.user.tenantId, req.user.id, dto);
+  receiveBatch() {
+    return directPostingRemoved();
   }
   @Post('stock-out')
   @RequirePermissions('operations.inventory.stock-out:CREATE')
-  issue(@Req() req: WarehouseRequest, @Body() dto: StockOutDto) {
-    assertAt(req.warehouse, [`${STOCK}.stock-out:CREATE`], dto.locationId);
-    return this.service.stockOut(req.user.tenantId, req.user.id, dto);
+  issue() {
+    return directPostingRemoved();
   }
   @Post('stock-out-batches')
   @RequirePermissions('operations.inventory.stock-out:CREATE')
-  issueBatch(@Req() req: WarehouseRequest, @Body() dto: StockOutBatchDto) {
-    assertAt(req.warehouse, [`${STOCK}.stock-out:CREATE`], dto.locationId);
-    return this.service.stockOutBatch(req.user.tenantId, req.user.id, dto);
+  issueBatch() {
+    return directPostingRemoved();
   }
   @Post('stock-transfers')
   @RequirePermissions('operations.inventory.transfers:CREATE')
@@ -316,15 +316,13 @@ export class StockController {
   }
   @Post('stock-adjustments')
   @RequirePermissions('operations.inventory.adjustments:CREATE')
-  adjust(@Req() req: WarehouseRequest, @Body() dto: StockAdjustmentDto) {
-    assertAt(req.warehouse, [`${STOCK}.adjustments:CREATE`], dto.locationId);
-    return this.service.adjust(req.user.tenantId, req.user.id, dto);
+  adjust() {
+    return directPostingRemoved();
   }
   @Post('stock-adjustment-batches')
   @RequirePermissions('operations.inventory.adjustments:CREATE')
-  adjustBatch(@Req() req: WarehouseRequest, @Body() dto: StockAdjustmentBatchDto) {
-    assertAt(req.warehouse, [`${STOCK}.adjustments:CREATE`], dto.locationId);
-    return this.service.adjustBatch(req.user.tenantId, req.user.id, dto);
+  adjustBatch() {
+    return directPostingRemoved();
   }
   @Get('stock-lots')
   @RequireAnyPermission(
@@ -517,11 +515,15 @@ export class AdjustmentReasonsController {
 @UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class PurchaseOrdersController {
-  constructor(private readonly service: InventoryService) {}
+  constructor(
+    private readonly service: InventoryService,
+    private readonly codes: ApprovalCodeService,
+  ) {}
   /** An order belongs to the warehouse that receives it. */
   private async requireWarehouse(req: WarehouseRequest, id: string, action: 'CREATE' | 'EDIT') {
     const order = await this.service.getPurchaseOrder(req.user.tenantId, id);
     assertAt(req.warehouse, [`${STOCK}.stock-in:${action}`], order.locationId);
+    return order;
   }
   @Get()
   @RequirePermissions('operations.inventory.stock-in:VIEW')
@@ -565,11 +567,25 @@ export class PurchaseOrdersController {
     return this.service.receivePurchaseOrder(req.user.tenantId, req.user.id, id, dto);
   }
   // Approving needs the resource's EDIT permission, which keeps it apart from placing an order.
+  @Post(':id/approval-code')
+  @HttpCode(200)
+  @RequirePermissions('operations.inventory.stock-in:EDIT')
+  async approvalCode(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    const order = await this.requireWarehouse(req, id, 'EDIT');
+    const record = { action: 'PURCHASE_ORDER' as const, id, version: order.updatedAt };
+    return this.codes.send(req.user, record, `approve purchase order ${order.reference}`);
+  }
   @Post(':id/approve')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.stock-in:EDIT')
-  async approve(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
-    await this.requireWarehouse(req, id, 'EDIT');
+  async approve(
+    @Req() req: WarehouseRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ApprovalDto,
+  ) {
+    const order = await this.requireWarehouse(req, id, 'EDIT');
+    const record = { action: 'PURCHASE_ORDER' as const, id, version: order.updatedAt };
+    await this.codes.confirmApproval(req.user, record, dto);
     return this.service.approvePurchaseOrder(req.user.tenantId, req.user.id, id);
   }
   @Post(':id/reject')
@@ -605,7 +621,10 @@ export class PurchaseOrdersController {
 @UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class TransfersController {
-  constructor(private readonly service: InventoryService) {}
+  constructor(
+    private readonly service: InventoryService,
+    private readonly codes: ApprovalCodeService,
+  ) {}
   private canView(
     req: WarehouseRequest,
     transfer: { sourceLocationId: string; destinationLocationId: string },
@@ -623,6 +642,7 @@ export class TransfersController {
   ) {
     const transfer = await this.service.getTransfer(req.user.tenantId, id);
     assertAt(req.warehouse, [`${STOCK}.transfers:${action}`], transfer[`${end}LocationId`]);
+    return transfer;
   }
   @Get()
   @RequirePermissions('operations.inventory.transfers:VIEW')
@@ -658,11 +678,25 @@ export class TransfersController {
   }
   // Approving (which sends the stock), receiving and closing need the resource's EDIT permission, which keeps them
   // apart from placing a transfer.
+  @Post(':id/approval-code')
+  @HttpCode(200)
+  @RequirePermissions('operations.inventory.transfers:EDIT')
+  async approvalCode(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    const transfer = await this.requireEnd(req, id, 'source', 'EDIT');
+    const record = { action: 'TRANSFER' as const, id, version: transfer.updatedAt };
+    return this.codes.send(req.user, record, `approve transfer ${transfer.reference}`);
+  }
   @Post(':id/approve')
   @HttpCode(200)
   @RequirePermissions('operations.inventory.transfers:EDIT')
-  async approve(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
-    await this.requireEnd(req, id, 'source', 'EDIT');
+  async approve(
+    @Req() req: WarehouseRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ApprovalDto,
+  ) {
+    const transfer = await this.requireEnd(req, id, 'source', 'EDIT');
+    const record = { action: 'TRANSFER' as const, id, version: transfer.updatedAt };
+    await this.codes.confirmApproval(req.user, record, dto);
     return this.service.approveTransfer(req.user.tenantId, req.user.id, id);
   }
   @Post(':id/reject')
@@ -776,7 +810,10 @@ const can = (user: RequestUser, permission: string) =>
 @UseGuards(JwtAuthGuard, WarehouseAccessGuard, ModuleGuard, PermissionsGuard)
 @RequireModule('operations')
 export class StockMovementRequestsController {
-  constructor(private readonly service: InventoryService) {}
+  constructor(
+    private readonly service: InventoryService,
+    private readonly codes: ApprovalCodeService,
+  ) {}
   @Get()
   @RequireAnyPermission(
     'operations.inventory.stock-in:VIEW',
@@ -831,6 +868,24 @@ export class StockMovementRequestsController {
     assertAt(req.warehouse, [permission], ...requestLocations(request.payload).slice(0, 1));
     return request;
   }
+  @Post(':id/approval-code')
+  @HttpCode(200)
+  @RequireAnyPermission(
+    'operations.inventory.stock-in:EDIT',
+    'operations.inventory.stock-out:EDIT',
+    'operations.inventory.transfers:EDIT',
+    'operations.inventory.adjustments:EDIT',
+  )
+  async approvalCode(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+    const request = await this.requireApprover(req, id);
+    if (request.kind === 'TRANSFER') instantTransferRemoved();
+    const record = { action: 'STOCK_MOVEMENT' as const, id, version: request.createdAt };
+    const kind = request.kind.toLowerCase().replace('_', ' ');
+    const subject = request.reference
+      ? `approve ${kind} ${request.reference}`
+      : `approve a ${kind} request`;
+    return this.codes.send(req.user, record, subject);
+  }
   @Post(':id/approve')
   @HttpCode(200)
   @RequireAnyPermission(
@@ -839,9 +894,16 @@ export class StockMovementRequestsController {
     'operations.inventory.transfers:EDIT',
     'operations.inventory.adjustments:EDIT',
   )
-  async approve(@Req() req: WarehouseRequest, @Param('id', ParseUUIDPipe) id: string) {
+  async approve(
+    @Req() req: WarehouseRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ApprovalDto,
+  ) {
     const request = await this.requireApprover(req, id);
     if (request.kind === 'TRANSFER') instantTransferRemoved();
+    // A request cannot be edited, so when it was made is its only version.
+    const record = { action: 'STOCK_MOVEMENT' as const, id, version: request.createdAt };
+    await this.codes.confirmApproval(req.user, record, dto);
     return this.service.approveMovementRequest(req.user.tenantId, req.user.id, id);
   }
   @Post(':id/reject')

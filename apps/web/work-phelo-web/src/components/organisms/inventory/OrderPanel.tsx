@@ -1,5 +1,6 @@
 'use client';
 
+import { useApprovalVerification } from '@/hooks/inventory/useApprovalVerification';
 import { useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
@@ -213,15 +214,23 @@ export function OrderPanel({ kind, isOpen, onClose, partyName, partyId }: OrderP
     }
   };
 
-  const approveNow = async () => {
+  const { verifyThen, isVerifying, verificationModal } = useApprovalVerification();
+  const approveNow = () => {
     if (!justPlaced) return;
-    try {
-      await approvePurchaseOrder(justPlaced.id);
-      toast.success('Purchase order approved');
-    } catch (err) {
-      toast.error(extractError(err, 'Could not approve the order'));
-    }
-    setJustPlaced(null);
+    const { id, reference } = justPlaced;
+    verifyThen({
+      path: `/purchase-orders/${id}`,
+      subject: reference ?? 'the purchase order',
+      approve: async (proof) => {
+        await approvePurchaseOrder(id, proof);
+        toast.success('Purchase order approved');
+        setJustPlaced(null);
+      },
+      onFailed: (err) => {
+        toast.error(extractError(err, 'Could not approve the order'));
+        setJustPlaced(null);
+      },
+    });
   };
 
   return (
@@ -485,7 +494,7 @@ export function OrderPanel({ kind, isOpen, onClose, partyName, partyId }: OrderP
         </div>
       </SidePanel>
       <ApprovePromptModal
-        isOpen={justPlaced !== null}
+        isOpen={justPlaced !== null && !isVerifying}
         title="Purchase Order Created"
         description={`${justPlaced?.reference ?? 'The order'} is waiting for approval. Goods can only be received once it is approved. Approve it now?`}
         isApproving={isApproving}
@@ -495,6 +504,7 @@ export function OrderPanel({ kind, isOpen, onClose, partyName, partyId }: OrderP
           setJustPlaced(null);
         }}
       />
+      {verificationModal}
     </>
   );
 }

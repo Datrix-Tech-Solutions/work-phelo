@@ -39,16 +39,19 @@ export class AnalyticsReportsController {
   constructor(private readonly reports: AnalyticsReportsService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List saved reports (shared across the company)' })
+  @ApiOperation({
+    summary:
+      'List saved reports: those shared with everyone, and the caller’s own private ones',
+  })
   list(@Req() req: AuthenticatedRequest) {
-    return this.reports.list(req.user.tenantId);
+    return this.reports.list(req.user);
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get one saved report with its definition' })
   @ApiParam({ name: 'id', description: 'Saved report UUID' })
   get(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
-    return this.reports.get(req.user.tenantId, id);
+    return this.reports.get(req.user, id);
   }
 
   @Post()

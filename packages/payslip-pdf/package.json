@@ -1,0 +1,24 @@
+{
+  "name": "@work-phelo/payslip-pdf",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The payslip PDF layout. The one source of truth; the web app keeps a mirrored copy (see scripts/sync-payslip-pdf.mjs). jsPDF is handed in by the caller, so the same code draws in the browser and on the server.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "check-types": "tsc --noEmit -p tsconfig.json",
+    "test": "jest",
+    "test:unit": "jest"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.12",
+    "@types/node": "^24.19.5",
+    "jest": "^29.7.0",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.7",
+    "ts-jest": "^29.2.0",
+    "typescript": "^5.4.0"
+  }
+}

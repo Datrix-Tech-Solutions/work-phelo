@@ -130,3 +130,20 @@ export function currencyTag(
 export function maskNumber(value: string): string {
   return value.length <= 4 ? '••••' : `${'•'.repeat(value.length - 4)}${value.slice(-4)}`;
 }
+
+/** Tier 1 / Tier 2 figure for an item. Runs saved before these were filled in read from the lines. */
+export function itemTierAmount(
+  item: {
+    tier1Contribution?: string;
+    tier2Contribution?: string;
+    lines?: { code: string; amount: string }[];
+  },
+  tier: 1 | 2,
+): number {
+  const stored = parseFloat((tier === 1 ? item.tier1Contribution : item.tier2Contribution) || '0');
+  if (stored > 0) return stored;
+  const code = tier === 1 ? 'SSNIT_T1' : 'SSNIT_T2';
+  return (item.lines ?? [])
+    .filter((l) => l.code === code)
+    .reduce((t, l) => t + (parseFloat(l.amount) || 0), 0);
+}

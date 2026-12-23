@@ -1,5 +1,6 @@
 'use client';
 
+import { useApprovalVerification } from '@/hooks/inventory/useApprovalVerification';
 import { PERMISSION_AREA, useWarehouseAccess } from '@/hooks/inventory/useWarehouseAccess';
 import { useState } from 'react';
 import { RejectModal } from '@/components/organisms/inventory/RejectModal';
@@ -18,6 +19,7 @@ export function useMovementReview({ onDone }: { onDone?: () => void } = {}) {
   const toast = useToast();
   const { canAt } = useWarehouseAccess();
   const { approveMovement, rejectMovement, isApproving, isRejecting } = useMovementApproval();
+  const { verifyThen, verificationModal } = useApprovalVerification();
   const [rejectTarget, setRejectTarget] = useState<StockMovement | null>(null);
 
   // Whoever may approve may reject. The warehouse stock leaves from decides, when there is one.
@@ -27,15 +29,17 @@ export function useMovementReview({ onDone }: { onDone?: () => void } = {}) {
   // A transfer saved the old way can only be rejected; stock now moves by transfer order.
   const canApprove = (m: StockMovement) => canReview(m) && m.type !== 'TRANSFER';
 
-  const approve = async (m: StockMovement) => {
-    try {
-      await approveMovement(m.id);
-      toast.success('Approved. Stock has been updated.');
-      onDone?.();
-    } catch (err) {
-      toast.error(extractError(err, 'Could not approve it'));
-    }
-  };
+  const approve = (m: StockMovement) =>
+    verifyThen({
+      path: `/stock-movement-requests/${m.id}`,
+      subject: m.reference,
+      approve: async (proof) => {
+        await approveMovement(m.id, proof);
+        toast.success('Approved. Stock has been updated.');
+        onDone?.();
+      },
+      onFailed: (err) => toast.error(extractError(err, 'Could not approve it')),
+    });
 
   const confirmReject = async (reason: string) => {
     if (!rejectTarget) return;
@@ -49,14 +53,17 @@ export function useMovementReview({ onDone }: { onDone?: () => void } = {}) {
   };
 
   const modals = (
-    <RejectModal
-      isOpen={rejectTarget !== null}
-      title="Reject Movement"
-      description={`Reject ${rejectTarget?.reference ?? 'this movement'}? Stock is not changed.`}
-      isLoading={isRejecting}
-      onClose={() => setRejectTarget(null)}
-      onConfirm={confirmReject}
-    />
+    <>
+      <RejectModal
+        isOpen={rejectTarget !== null}
+        title="Reject Movement"
+        description={`Reject ${rejectTarget?.reference ?? 'this movement'}? Stock is not changed.`}
+        isLoading={isRejecting}
+        onClose={() => setRejectTarget(null)}
+        onConfirm={confirmReject}
+      />
+      {verificationModal}
+    </>
   );
 
   return { canReview, canApprove, approve, isApproving, requestReject: setRejectTarget, modals };

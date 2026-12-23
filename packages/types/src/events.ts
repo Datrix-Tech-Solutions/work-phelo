@@ -40,6 +40,7 @@ export const EventPatterns = {
   // Auth → Notification
   NOTIFICATION_EMAIL_VERIFICATION: 'notification.email_verification',
   NOTIFICATION_LOGIN_OTP: 'notification.login_otp',
+  NOTIFICATION_APPROVAL_OTP: 'notification.approval_otp',
   NOTIFICATION_INVITE_USER: 'notification.invite_user',
   NOTIFICATION_PASSWORD_RESET_LINK: 'notification.password_reset_link',
   NOTIFICATION_PASSWORD_RESET_OTP: 'notification.password_reset_otp',
@@ -89,6 +90,7 @@ export const EventPatterns = {
   NOTIFY_ANNOUNCEMENT_PUBLISHED: 'notify.announcement_published',
   NOTIFY_PAYROLL_APPROVAL_REQUESTED: 'notify.payroll_approval_requested',
   NOTIFY_PAYROLL_DECISION: 'notify.payroll_decision',
+  NOTIFY_PAYSLIP_SHARE: 'notify.payslip_share',
 
   // Marketing → Notification
   NOTIFY_CAMPAIGN_DISPATCH: 'notify.campaign_dispatch',
@@ -266,6 +268,17 @@ export interface LoginOtpEvent {
   firstName: string;
   otp: string;
   tenantName: string;
+}
+
+export interface ApprovalOtpEvent {
+  userId: string;
+  tenantId: string;
+  email: string;
+  firstName: string;
+  otp: string;
+  tenantName: string;
+  /** What the code is for, e.g. "approve purchase order PO-0001". */
+  subject: string;
 }
 
 export type InviteUserKind = 'EMPLOYEE' | 'TENANT_ADMIN' | 'RECRUITER' | 'RECRUITER_VERIFIED';
@@ -739,6 +752,18 @@ export interface PayrollDecisionEvent {
   totalNet: string;
   detailLink?: string;
   recipients: PayrollDecisionRecipientEvent[];
+}
+
+/** A payslip PDF to email to one employee. The PDF travels as base64. */
+export interface PayslipShareEvent {
+  tenantId: string;
+  payrollItemId: string;
+  to: string;
+  firstName: string;
+  companyName: string;
+  periodLabel: string;
+  fileName: string;
+  pdfBase64: string;
 }
 
 export interface AnnouncementPublishedEvent {

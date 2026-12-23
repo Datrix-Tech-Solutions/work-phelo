@@ -1,3 +1,4 @@
+import type { ApprovalProof } from '@/hooks/inventory/useApprovalVerification';
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCancelledMovementStore } from '@/hooks/inventory/useCancelledMovements';
@@ -617,8 +618,8 @@ export function useMovementCorrection() {
 export function useMovementApproval() {
   const queryClient = useQueryClient();
   const approve = useMutation({
-    mutationFn: (id: string) =>
-      inventoryApi.post<{ batchId: string }>(`/stock-movement-requests/${id}/approve`, {}),
+    mutationFn: ({ id, proof }: { id: string; proof: ApprovalProof }) =>
+      inventoryApi.post<{ batchId: string }>(`/stock-movement-requests/${id}/approve`, proof),
     onSettled: () => refreshStock(queryClient),
   });
   const reject = useMutation({
@@ -627,7 +628,7 @@ export function useMovementApproval() {
     onSettled: () => refreshStock(queryClient),
   });
   return {
-    approveMovement: approve.mutateAsync,
+    approveMovement: (id: string, proof: ApprovalProof) => approve.mutateAsync({ id, proof }),
     isApproving: approve.isPending,
     rejectMovement: (id: string, reason: string) => reject.mutateAsync({ id, reason }),
     isRejecting: reject.isPending,

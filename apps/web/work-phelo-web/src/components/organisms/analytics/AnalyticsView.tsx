@@ -35,6 +35,7 @@ import {
   ReportLevelFilter,
   ReportModule,
   ReportSpec,
+  ReportVisibility,
   SavedReportSummary,
 } from '@/types/reports';
 
@@ -91,6 +92,10 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
   const canChangeOpened =
     !!opened && (user?.role === 'TENANT_ADMIN' || opened.createdBy === user?.id);
 
+  // Who sees a report is the author's call alone, admins included.
+  const isAuthor = !!opened && opened.createdBy === user?.id;
+  const isShared = (opened?.visibility ?? 'EVERYONE') === 'EVERYONE';
+
   const setBlocks = (next: ReportBlock[]) => setSpec((current) => ({ ...current, blocks: next }));
   const changeBlock = (id: string, change: (block: ReportBlock) => ReportBlock) =>
     setSpec((current) => ({
@@ -133,7 +138,11 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
     }
   };
 
-  const saveNew = (values: { name: string; description?: string }) => {
+  const saveNew = (values: {
+    name: string;
+    description?: string;
+    visibility: ReportVisibility;
+  }) => {
     setSaveError(undefined);
     save.mutate(
       { ...values, spec },
@@ -169,6 +178,29 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
     );
   };
 
+  const changeVisibility = (visibility: ReportVisibility) => {
+    if (!opened) return;
+    update.mutate(
+      {
+        id: opened.id,
+        source: opened.source,
+        name: opened.name,
+        description: opened.description ?? undefined,
+        visibility,
+        spec,
+      },
+      {
+        onSuccess: (report) => {
+          toast.success(
+            visibility === 'EVERYONE' ? 'Now available to everyone' : 'Now only visible to you',
+          );
+          setOpened({ ...report, source: 'platform' });
+        },
+        onError: (error) => toast.error(apiErrorMessage(error, 'That could not be changed.')),
+      },
+    );
+  };
+
   const confirmDelete = () => {
     if (!opened) return;
     remove.mutate(
@@ -195,7 +227,7 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
           <p className="text-sm text-gray-500 mt-0.5">
             {opened?.description ||
               (opened
-                ? `Saved by ${opened.createdByName}`
+                ? `Saved by ${opened.createdByName} · ${isShared ? 'Available to everyone' : 'Only you'}`
                 : 'Build tables and charts from your data')}
           </p>
         </div>
@@ -208,7 +240,7 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
                 options={saved.map((r) => ({
                   value: r.id,
                   label: r.name,
-                  sublabel: r.createdByName,
+                  sublabel: `${r.createdByName}${r.visibility === 'PRIVATE' ? ' · Private' : ''}`,
                 }))}
                 value={opened?.id ?? ''}
                 onChange={(id) => {
@@ -224,6 +256,15 @@ export function AnalyticsView({ tenantSlug, home }: AnalyticsViewProps) {
           {opened && canChangeOpened && (
             <Button variant="outline" isLoading={update.isPending} onClick={saveChanges}>
               Save changes
+            </Button>
+          )}
+          {opened && isAuthor && (
+            <Button
+              variant="outline"
+              isLoading={update.isPending}
+              onClick={() => changeVisibility(isShared ? 'PRIVATE' : 'EVERYONE')}
+            >
+              {isShared ? 'Make private' : 'Make available to everyone'}
             </Button>
           )}
           {opened && canChangeOpened && (
