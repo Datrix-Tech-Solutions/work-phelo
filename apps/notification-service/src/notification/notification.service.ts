@@ -564,6 +564,26 @@ export class NotificationService {
     );
   }
 
+  /** Emails one payslip PDF. A failed send throws so the message is retried. */
+  async sendPayslipShare(data: {
+    tenantId: string;
+    payrollItemId: string;
+    to: string;
+    firstName: string;
+    companyName: string;
+    periodLabel: string;
+    fileName: string;
+    pdfBase64: string;
+  }) {
+    const sent = await this.email.sendPayslipEmail(
+      data.to,
+      data,
+      `payslip-${data.payrollItemId}`,
+    );
+    if (!sent)
+      throw new Error('Payslip email was not accepted by the provider');
+  }
+
   async sendPayrollDecisionNotification(data: {
     tenantId: string;
     payrollRunId: string;

@@ -22,6 +22,7 @@ import { PayrollService } from './payroll.service';
 import { RunPayrollDto } from './dto/run-payroll.dto';
 import { UpdatePayrollItemDto } from './dto/update-payroll-item.dto';
 import { PayrollDecisionDto } from './dto/payroll-decision.dto';
+import { PayslipShareService } from './payslip-share.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ModuleGuard } from '../auth/guards/module.guard';
 import { FeatureGuard } from '../auth/guards/feature.guard';
@@ -40,7 +41,10 @@ import { RequestUser } from '@work-phelo/types';
 @RequireFeature('hr', 'payroll')
 @ApiBearerAuth('access-token')
 export class PayrollController {
-  constructor(private readonly payrollService: PayrollService) {}
+  constructor(
+    private readonly payrollService: PayrollService,
+    private readonly payslipShare: PayslipShareService,
+  ) {}
 
   @Post('run')
   @HttpCode(HttpStatus.CREATED)
@@ -192,6 +196,42 @@ export class PayrollController {
       req.user,
       dto,
     );
+  }
+
+  @Post('items/:itemId/share-payslip')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @RequirePermissions(Permission.RUN_PAYROLL)
+  @ApiOperation({
+    summary: "Email an employee's payslip PDF (paid payroll runs only)",
+  })
+  @ApiParam({ name: 'itemId', description: 'Payroll item UUID' })
+  @ApiResponse({ status: 202, description: 'Payslip email queued' })
+  @ApiResponse({ status: 400, description: 'Payroll not paid' })
+  @ApiResponse({ status: 422, description: 'Employee has no email address' })
+  sharePayslip(
+    @Param('itemId') itemId: string,
+    @Req() req: Request & { user: RequestUser },
+  ) {
+    return this.payslipShare.shareItem(req.user.tenantId, itemId, req.user);
+  }
+
+  @Post(':id/share-payslips')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @RequirePermissions(Permission.RUN_PAYROLL)
+  @ApiOperation({
+    summary: 'Email every employee in a paid payroll run their payslip PDF',
+  })
+  @ApiParam({ name: 'id', description: 'Payroll run UUID' })
+  @ApiResponse({
+    status: 202,
+    description: 'Counts of payslips queued, skipped for no email, and failed',
+  })
+  @ApiResponse({ status: 400, description: 'Payroll not paid' })
+  sharePayrollRunPayslips(
+    @Param('id') id: string,
+    @Req() req: Request & { user: RequestUser },
+  ) {
+    return this.payslipShare.shareRun(req.user.tenantId, id, req.user);
   }
 
   @Patch(':id/mark-paid')

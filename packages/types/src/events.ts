@@ -90,6 +90,7 @@ export const EventPatterns = {
   NOTIFY_ANNOUNCEMENT_PUBLISHED: 'notify.announcement_published',
   NOTIFY_PAYROLL_APPROVAL_REQUESTED: 'notify.payroll_approval_requested',
   NOTIFY_PAYROLL_DECISION: 'notify.payroll_decision',
+  NOTIFY_PAYSLIP_SHARE: 'notify.payslip_share',
 
   // Marketing → Notification
   NOTIFY_CAMPAIGN_DISPATCH: 'notify.campaign_dispatch',
@@ -751,6 +752,18 @@ export interface PayrollDecisionEvent {
   totalNet: string;
   detailLink?: string;
   recipients: PayrollDecisionRecipientEvent[];
+}
+
+/** A payslip PDF to email to one employee. The PDF travels as base64. */
+export interface PayslipShareEvent {
+  tenantId: string;
+  payrollItemId: string;
+  to: string;
+  firstName: string;
+  companyName: string;
+  periodLabel: string;
+  fileName: string;
+  pdfBase64: string;
 }
 
 export interface AnnouncementPublishedEvent {

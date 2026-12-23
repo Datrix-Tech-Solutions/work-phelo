@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { PayrollService } from './payroll.service';
+import { PayslipShareService } from './payslip-share.service';
 import { PayrollController } from './payroll.controller';
 import { InternalPayrollSettlementController } from './internal-payroll-settlement.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -15,7 +16,7 @@ import { AccountingIntegrationModule } from '../accounting-integration/accountin
     AccountingIntegrationModule,
   ],
   controllers: [PayrollController, InternalPayrollSettlementController],
-  providers: [PayrollService],
+  providers: [PayrollService, PayslipShareService],
   exports: [PayrollService],
 })
 export class PayrollModule {}

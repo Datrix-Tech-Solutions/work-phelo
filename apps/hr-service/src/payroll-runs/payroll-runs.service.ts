@@ -368,6 +368,18 @@ export class PayrollRunsService {
                     p.totals.employerSocialSecurity,
                   ),
                   employeeSSNIT: money(p.totals.employeeSocialSecurity),
+                  // The Tier 1 / Tier 2 columns are read by history and exports, so fill them from
+                  // the matching lines (the default Ghana components use these codes).
+                  tier1Contribution: money(
+                    p.lines
+                      .filter((l) => l.code === 'SSNIT_T1')
+                      .reduce((t, l) => t + Number(l.amount), 0),
+                  ),
+                  tier2Contribution: money(
+                    p.lines
+                      .filter((l) => l.code === 'SSNIT_T2')
+                      .reduce((t, l) => t + Number(l.amount), 0),
+                  ),
                   employerSSNIT: money(p.totals.employerSocialSecurity),
                   payeTax: money(p.totals.incomeTax),
                   compensationTypeSnapshot: p.employee.compensationType,

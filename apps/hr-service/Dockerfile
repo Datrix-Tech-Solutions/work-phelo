@@ -9,6 +9,7 @@ COPY packages/utils ./packages/utils
 COPY packages/config ./packages/config
 COPY packages/internal-auth ./packages/internal-auth
 COPY packages/payroll-engine ./packages/payroll-engine
+COPY packages/payslip-pdf ./packages/payslip-pdf
 COPY packages/report-engine ./packages/report-engine
 COPY apps/hr-service ./apps/hr-service
 RUN npm ci
@@ -19,6 +20,7 @@ RUN npm run build --workspace=packages/utils
 RUN npm run build --workspace=packages/config
 RUN npm run build --workspace=packages/internal-auth
 RUN npm run build --workspace=packages/payroll-engine
+RUN npm run build --workspace=packages/payslip-pdf
 RUN npm run build --workspace=packages/report-engine
 RUN npm run build --workspace=apps/hr-service
 # Compile seed.ts to JavaScript so it can be run with node in the runner stage.
@@ -45,6 +47,7 @@ COPY --from=builder /app/packages/utils/package.json ./packages/utils/
 COPY --from=builder /app/packages/config/package.json ./packages/config/
 COPY --from=builder /app/packages/internal-auth/package.json ./packages/internal-auth/
 COPY --from=builder /app/packages/payroll-engine/package.json ./packages/payroll-engine/
+COPY --from=builder /app/packages/payslip-pdf/package.json ./packages/payslip-pdf/
 COPY --from=builder /app/packages/report-engine/package.json ./packages/report-engine/
 COPY --from=builder /app/apps/hr-service/package.json ./apps/hr-service/
 COPY --from=builder /app/packages/types/dist ./packages/types/dist
@@ -53,6 +56,7 @@ COPY --from=builder /app/packages/utils/dist ./packages/utils/dist
 COPY --from=builder /app/packages/config/dist ./packages/config/dist
 COPY --from=builder /app/packages/internal-auth/dist ./packages/internal-auth/dist
 COPY --from=builder /app/packages/payroll-engine/dist ./packages/payroll-engine/dist
+COPY --from=builder /app/packages/payslip-pdf/dist ./packages/payslip-pdf/dist
 COPY --from=builder /app/packages/report-engine/dist ./packages/report-engine/dist
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/apps/hr-service/node_modules ./apps/hr-service/node_modules

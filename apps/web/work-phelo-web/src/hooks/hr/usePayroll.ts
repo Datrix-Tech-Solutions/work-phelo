@@ -248,6 +248,32 @@ export function useMarkPayrollPaid() {
   });
 }
 
+/** Emails one employee their payslip. The server builds the PDF. */
+export function useSharePayslip() {
+  return useMutation({
+    mutationFn: async (itemId: string) => {
+      const res = await api.post(`/hr/payroll/items/${itemId}/share-payslip`);
+      return res.data;
+    },
+  });
+}
+
+export interface SharePayslipsResult {
+  queued: number;
+  noEmail: number;
+  failed: number;
+}
+
+/** Emails every employee in a paid run their payslip. The server builds the PDFs. */
+export function useSharePayrollRunPayslips() {
+  return useMutation({
+    mutationFn: async (runId: string) => {
+      const res = await api.post<SharePayslipsResult>(`/hr/payroll/${runId}/share-payslips`);
+      return res.data;
+    },
+  });
+}
+
 export function usePayrollSettings() {
   return useQuery({
     queryKey: ['payroll', 'settings'],

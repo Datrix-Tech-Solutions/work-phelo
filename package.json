@@ -31,6 +31,8 @@
     "check-rbac": "node scripts/check-rbac-alignment.mjs",
     "sync:payroll-engine": "node scripts/sync-payroll-engine.mjs",
     "check-payroll-engine": "node scripts/sync-payroll-engine.mjs --check",
+    "sync:payslip-pdf": "node scripts/sync-payslip-pdf.mjs",
+    "check-payslip-pdf": "node scripts/sync-payslip-pdf.mjs --check",
     "verify:codex": "node scripts/verify-codex.mjs"
   },
   "devDependencies": {

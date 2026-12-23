@@ -17,6 +17,7 @@ import {
   renderPasswordResetLinkTemplate,
   renderPayrollApprovalRequestedTemplate,
   renderPayrollDecisionTemplate,
+  renderPayslipEmailTemplate,
   renderRecruiterConfirmationEmailTemplate,
   renderRecruiterVerifiedEmailTemplate,
   renderRecruitmentApplicationReceivedTemplate,
@@ -265,11 +266,18 @@ export class EmailService {
     subject: string,
     html: string,
     idempotencyKey?: string,
+    attachments?: { filename: string; content: string }[],
   ): Promise<boolean> {
     try {
       const res = await axios.post(
         'https://api.resend.com/emails',
-        { from: this.fromEmail, to, subject, html },
+        {
+          from: this.fromEmail,
+          to,
+          subject,
+          html,
+          ...(attachments?.length ? { attachments } : {}),
+        },
         {
           headers: {
             Authorization: `Bearer ${this.apiKey}`,
@@ -393,6 +401,30 @@ export class EmailService {
         acceptInviteUrl: this.sanitizeUrl(acceptInviteUrl),
       }),
       idempotencyKey,
+    );
+  }
+
+  async sendPayslipEmail(
+    to: string,
+    data: {
+      firstName: string;
+      companyName: string;
+      periodLabel: string;
+      fileName: string;
+      pdfBase64: string;
+    },
+    idempotencyKey?: string,
+  ): Promise<boolean> {
+    return this.send(
+      to,
+      `Your payslip for ${data.periodLabel} — ${data.companyName}`,
+      renderPayslipEmailTemplate({
+        recipientFirstName: this.escapeHtml(data.firstName),
+        companyName: this.escapeHtml(data.companyName),
+        periodLabel: this.escapeHtml(data.periodLabel),
+      }),
+      idempotencyKey,
+      [{ filename: data.fileName, content: data.pdfBase64 }],
     );
   }
 
