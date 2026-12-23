@@ -20,8 +20,6 @@
     "@nestjs/platform-express": "^10.4.0",
     "@nestjs/swagger": "^7.4.2",
     "@nestjs/throttler": "^5.2.0",
-    "@sentry/nestjs": "^8.26.0",
-    "@sentry/node": "^8.26.0",
     "@work-phelo/config": "file:../../packages/config",
     "@work-phelo/schemas": "file:../../packages/schemas",
     "@work-phelo/types": "file:../../packages/types",
