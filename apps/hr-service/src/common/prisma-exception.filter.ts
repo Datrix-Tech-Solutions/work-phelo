@@ -8,7 +8,10 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
-import { multipartClientErrorMessage } from '@work-phelo/config';
+import {
+  multipartBadRequestMessage,
+  multipartClientErrorMessage,
+} from '@work-phelo/config';
 import { Prisma } from '../../prisma/generated/client';
 
 @Catch()
@@ -22,18 +25,21 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
 
-    if (exception instanceof HttpException) {
-      return response
-        .status(exception.getStatus())
-        .json(exception.getResponse());
-    }
-
-    const multipartMessage = multipartClientErrorMessage(exception);
+    const multipartMessage =
+      exception instanceof BadRequestException
+        ? multipartBadRequestMessage(exception.message)
+        : multipartClientErrorMessage(exception);
     if (multipartMessage !== undefined) {
       const badRequest = new BadRequestException(multipartMessage);
       return response
         .status(badRequest.getStatus())
         .json(badRequest.getResponse());
+    }
+
+    if (exception instanceof HttpException) {
+      return response
+        .status(exception.getStatus())
+        .json(exception.getResponse());
     }
 
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {

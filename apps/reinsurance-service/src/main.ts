@@ -1,4 +1,5 @@
 import { ValidationPipe } from '@nestjs/common';
+import type { Express } from 'express';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
 import { json, urlencoded } from 'express';
@@ -14,6 +15,9 @@ async function bootstrap() {
   assertReinsuranceRuntimeEnv();
 
   const app = await NestFactory.create(AppModule, { bodyParser: false });
+  // Preserve Express 4 nested/array query parsing on Express 5.
+  const expressApp = app.getHttpAdapter().getInstance() as Express;
+  expressApp.set('query parser', 'extended');
   app.enableShutdownHooks();
   app.useGlobalFilters(
     new MultipartExceptionFilter(app.get(HttpAdapterHost).httpAdapter),

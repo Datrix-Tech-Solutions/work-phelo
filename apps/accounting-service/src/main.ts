@@ -1,4 +1,5 @@
 import { ValidationPipe } from '@nestjs/common';
+import type { Express } from 'express';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
 import { json, urlencoded } from 'express';
@@ -16,6 +17,9 @@ const ORDINARY_BODY_LIMIT = process.env.HTTP_BODY_LIMIT ?? '1mb';
 async function bootstrap() {
   assertAccountingRuntimeEnv();
   const app = await NestFactory.create(AppModule, { bodyParser: false });
+  // Preserve Express 4 nested/array query parsing on Express 5.
+  const expressApp = app.getHttpAdapter().getInstance() as Express;
+  expressApp.set('query parser', 'extended');
   app.enableShutdownHooks();
   app.use(json({ limit: ORDINARY_BODY_LIMIT }));
   app.use(urlencoded({ extended: true, limit: ORDINARY_BODY_LIMIT }));

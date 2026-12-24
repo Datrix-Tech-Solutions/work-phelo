@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import type { Express } from 'express';
 import { RequestMethod, ValidationPipe } from '@nestjs/common';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import cookieParser from 'cookie-parser';
@@ -11,6 +12,9 @@ async function bootstrap() {
   assertMarketingRuntimeEnv();
 
   const app = await NestFactory.create(AppModule);
+  // Preserve Express 4 nested/array query parsing on Express 5.
+  const expressApp = app.getHttpAdapter().getInstance() as Express;
+  expressApp.set('query parser', 'extended');
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   // Service-to-service routes are called by their bare path, not under /api.

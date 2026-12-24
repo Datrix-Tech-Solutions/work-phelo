@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { Body, Controller, Get, INestApplication, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, INestApplication, Param, Post, Query } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { IsString } from 'class-validator';
 import { Server } from 'http';
@@ -23,6 +23,11 @@ class FixtureController {
   @Get()
   fail(): never {
     throw new Error('private-stack-or-token');
+  }
+
+  @Get('query')
+  query(@Query() query: Record<string, unknown>) {
+    return query;
   }
 
   @Get('provider/:code')
@@ -70,6 +75,12 @@ describe('AI HTTP bootstrap hardening', () => {
       .send({ name: 'test' })
       .expect(201, { name: 'test' });
     await request(app.getHttpServer()).get('/fixture').expect(404);
+  });
+
+  it('preserves nested and array query parameters after the Express upgrade', async () => {
+    await request(app.getHttpServer())
+      .get('/api/fixture/query?filter%5Bstatus%5D=active&ids%5B%5D=one&ids%5B%5D=two')
+      .expect(200, { filter: { status: 'active' }, ids: ['one', 'two'] });
   });
 
   it('rejects unknown DTO fields and invalid values', async () => {

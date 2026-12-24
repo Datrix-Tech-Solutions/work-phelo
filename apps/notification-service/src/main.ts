@@ -19,6 +19,8 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bodyParser: false,
   });
+  // Preserve Express 4 nested/array query parsing on Express 5.
+  app.set('query parser', 'extended');
   app.enableShutdownHooks();
   app.use(json({ limit: ORDINARY_BODY_LIMIT }));
   app.use(urlencoded({ extended: true, limit: ORDINARY_BODY_LIMIT }));

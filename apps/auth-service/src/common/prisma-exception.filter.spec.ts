@@ -1,4 +1,8 @@
-import { ArgumentsHost } from '@nestjs/common';
+import {
+  ArgumentsHost,
+  BadRequestException,
+  PayloadTooLargeException,
+} from '@nestjs/common';
 import { Prisma } from '../../prisma/generated/client';
 import { GlobalExceptionFilter } from './prisma-exception.filter';
 
@@ -40,6 +44,55 @@ describe('GlobalExceptionFilter', () => {
       statusCode: 400,
       message,
       error: 'Bad Request',
+    });
+  });
+
+  it.each([
+    ['Unexpected file field', 'Unexpected field'],
+    ['Field name nesting too deep', 'Multipart field nesting limit exceeded'],
+    [
+      'Field name array index too large',
+      'Multipart field array index limit exceeded',
+    ],
+    ['Invalid field name', 'Invalid multipart field name'],
+  ])('normalizes the Nest 11 multipart message %s', (rawMessage, message) => {
+    for (const suffix of ['', ' - client-field - suffix']) {
+      const { host, status, json } = createHost();
+      new GlobalExceptionFilter().catch(
+        new BadRequestException(rawMessage + suffix),
+        host,
+      );
+      expect(status).toHaveBeenCalledWith(400);
+      expect(json).toHaveBeenCalledWith({
+        statusCode: 400,
+        message,
+        error: 'Bad Request',
+      });
+    }
+  });
+
+  it.each([
+    new BadRequestException(['Required value missing']),
+    new BadRequestException('Unexpected file field configuration invalid'),
+    new PayloadTooLargeException('File too large'),
+  ])('preserves unrelated HTTP exceptions: %s', (exception) => {
+    const { host, status, json } = createHost();
+    new GlobalExceptionFilter().catch(exception, host);
+    expect(status).toHaveBeenCalledWith(exception.getStatus());
+    expect(json).toHaveBeenCalledWith(exception.getResponse());
+  });
+
+  it('does not classify a plain Error with a parser-like message as a client error', () => {
+    const { host, status, json } = createHost();
+    new GlobalExceptionFilter().catch(
+      new Error('Unexpected file field - internal detail'),
+      host,
+    );
+    expect(status).toHaveBeenCalledWith(500);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 500,
+      message: 'An unexpected error occurred',
+      error: 'Internal Server Error',
     });
   });
 
