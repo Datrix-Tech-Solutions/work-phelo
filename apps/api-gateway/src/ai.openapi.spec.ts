@@ -518,6 +518,16 @@ describe('Generated Gateway AI OpenAPI contract', () => {
     ])
       expect(document.paths[path]).toBeUndefined();
   });
+  it('keeps the gateway catch-all behavior for empty and nested paths', async () => {
+    for (const path of ['/api/v1/', '/api/v1/hr/employees']) {
+      const response = await fetch(origin + path, {
+        headers: { Connection: 'close' },
+      });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ statusCode: 503 });
+    }
+  });
+
   it('does not register public AI handlers, bypass authentication or enable execution', async () => {
     const eligibility = await fetch(origin + root + '/eligibility', {
       headers: { Connection: 'close' },
@@ -533,15 +543,15 @@ describe('Generated Gateway AI OpenAPI contract', () => {
     expect(process.env.AI_INTERNAL_DEMO_ENABLED).toBeUndefined();
     expect(process.env.AI_CONVERSATION_HTTP_ENABLED).toBeUndefined();
     const router = app.getHttpAdapter().getInstance() as {
-      _router: { stack: { route?: { path: string } }[] };
+      router: { stack: { route?: { path: string } }[] };
     };
-    const routes = router._router.stack
+    const routes = router.router.stack
       .map((layer) => layer.route?.path)
       .filter((path): path is string => Boolean(path?.startsWith('/api/v1')));
-    expect(routes.filter((path) => path === '/api/v1/*')).toHaveLength(1);
+    expect(routes.filter((path) => path === '/api/v1/{*path}')).toHaveLength(1);
     expect(
       routes.every(
-        (path) => path === '/api/v1/*' || path.startsWith(root + '/docs'),
+        (path) => path === '/api/v1/{*path}' || path.startsWith(root + '/docs'),
       ),
     ).toBe(true);
   });

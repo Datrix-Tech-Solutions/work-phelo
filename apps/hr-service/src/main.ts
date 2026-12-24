@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import type { Express } from 'express';
 import helmet from 'helmet';
 import { ValidationPipe } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
@@ -18,6 +19,9 @@ async function bootstrap() {
   const rabbitMqUrl = process.env.RABBITMQ_URL as string;
 
   const app = await NestFactory.create(AppModule, { bodyParser: false });
+  // Preserve Express 4 nested/array query parsing on Express 5.
+  const expressApp = app.getHttpAdapter().getInstance() as Express;
+  expressApp.set('query parser', 'extended');
   app.enableShutdownHooks();
   app.use(json({ limit: ORDINARY_BODY_LIMIT }));
   app.use(urlencoded({ extended: true, limit: ORDINARY_BODY_LIMIT }));

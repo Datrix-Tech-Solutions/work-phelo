@@ -449,7 +449,7 @@ export class ProxyController {
     }
   }
 
-  @All('api/v1/*')
+  @All('api/v1/{*path}')
   async proxy(@Req() req: Request, @Res() res: Response) {
     // Reserve the entire assistance namespace, including request aliases, before generic logging/proxying.
     let decodedPath = req.path;

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import type { Express } from 'express';
 import { NestFactory } from '@nestjs/core';
 import helmet from 'helmet';
 import { ValidationPipe } from '@nestjs/common';
@@ -27,6 +28,9 @@ function gatewayTrustProxyHops(): number {
 async function bootstrap() {
   assertGatewayRuntimeEnv();
   const app = await NestFactory.create(AppModule, { bodyParser: false });
+  // Preserve Express 4 nested/array query parsing on Express 5.
+  const expressApp = app.getHttpAdapter().getInstance() as Express;
+  expressApp.set('query parser', 'extended');
   app.enableShutdownHooks();
   app.use(aiConversationJsonBoundary());
   app.use(json({ limit: ORDINARY_BODY_LIMIT }));
